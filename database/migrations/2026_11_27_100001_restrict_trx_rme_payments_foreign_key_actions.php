@@ -45,8 +45,15 @@ use Illuminate\Support\Facades\DB;
 |    the parent: reads and writes go on).
 | A lock that cannot be taken in time fails the migration; every step is
 | idempotent, so it simply runs again (a key left NOT VALID is validated then).
-| A key whose shape is neither the previous nor the target one, or a missing
-| key, is refused: drift is escalated, never overwritten.
+|
+| Drift is escalated, never overwritten: before the first DDL statement all six
+| keys are read, and if any one has neither the previous nor the target shape
+| (validated or NOT VALID), or is missing, the migration refuses and changes no
+| key. Each swap step checks its own key again before it drops it.
+|
+| migrate --pretend reads no catalog (a pretended SELECT returns nothing), so it
+| prints the full intended DDL without the shape checks, as 2026_11_23_100001
+| does.
 */
 return new class extends Migration
 {
@@ -79,9 +86,7 @@ return new class extends Migration
             return;
         }
 
-        foreach (self::FOREIGN_KEYS as $constraint => [$column, $referenced, $previousUpdate, $previousDelete]) {
-            $this->swap($constraint, $column, $referenced, [$previousUpdate, $previousDelete], self::TARGET);
-        }
+        $this->swapAll(fn (array $previous): array => [$previous, self::TARGET]);
     }
 
     public function down(): void
@@ -90,8 +95,39 @@ return new class extends Migration
             return;
         }
 
+        $this->swapAll(fn (array $previous): array => [self::TARGET, $previous]);
+    }
+
+    /**
+     * Swaps every key, refusing before any DDL when one of them has drifted.
+     *
+     * @param  Closure(array{0: string, 1: string}): array{0: array{0: string, 1: string}, 1: array{0: string, 1: string}}  $direction  previous actions => [from, to]
+     */
+    private function swapAll(Closure $direction): void
+    {
+        $plan = [];
         foreach (self::FOREIGN_KEYS as $constraint => [$column, $referenced, $previousUpdate, $previousDelete]) {
-            $this->swap($constraint, $column, $referenced, self::TARGET, [$previousUpdate, $previousDelete]);
+            [$from, $to] = $direction([$previousUpdate, $previousDelete]);
+            $plan[$constraint] = [$column, $referenced, $from, $to];
+        }
+
+        $pretending = DB::connection()->pretending();
+        if (! $pretending) {
+            $shapes = $this->shapes();
+            $drift = [];
+            foreach ($plan as $constraint => [$column, $referenced, $from, $to]) {
+                $shape = $shapes[$constraint] ?? null;
+                if ($shape !== $this->expectedShape($column, $referenced, $from) && $shape !== $this->expectedShape($column, $referenced, $to)) {
+                    $drift[] = "{$constraint} has neither the previous nor the target shape (found: ".($shape ?? 'missing').')';
+                }
+            }
+            if ($drift !== []) {
+                throw new RuntimeException(implode('; ', $drift).'; refusing to change any key (escalate the drift).');
+            }
+        }
+
+        foreach ($plan as $constraint => [$column, $referenced, $from, $to]) {
+            $this->swap($constraint, $column, $referenced, $from, $to, $pretending);
         }
     }
 
@@ -101,17 +137,19 @@ return new class extends Migration
      * @param  array{0: string, 1: string}  $from
      * @param  array{0: string, 1: string}  $to
      */
-    private function swap(string $constraint, string $column, string $referenced, array $from, array $to): void
+    private function swap(string $constraint, string $column, string $referenced, array $from, array $to, bool $pretending): void
     {
         $table = self::TABLE;
 
-        $this->step(function () use ($table, $constraint, $column, $referenced, $from, $to): void {
-            $shape = $this->shape($constraint);
-            if ($shape === $this->expectedShape($column, $referenced, $to)) {
-                return;
-            }
-            if ($shape !== $this->expectedShape($column, $referenced, $from)) {
-                throw new RuntimeException("{$constraint} has neither the previous nor the target shape (found: ".($shape ?? 'missing').'); refusing to replace it (escalate the drift).');
+        $this->step(function () use ($table, $constraint, $column, $referenced, $from, $to, $pretending): void {
+            if (! $pretending) {
+                $shape = $this->shapes()[$constraint] ?? null;
+                if ($shape === $this->expectedShape($column, $referenced, $to)) {
+                    return;
+                }
+                if ($shape !== $this->expectedShape($column, $referenced, $from)) {
+                    throw new RuntimeException("{$constraint} has neither the previous nor the target shape (found: ".($shape ?? 'missing').'); it changed after the check of all keys; refusing to replace it (escalate the drift).');
+                }
             }
 
             DB::statement("ALTER TABLE {$table} DROP CONSTRAINT {$constraint}");
@@ -132,11 +170,20 @@ return new class extends Migration
         });
     }
 
-    /** The key's shape from pg_catalog (independent of NOT VALID), or null when it is missing. */
-    private function shape(string $constraint): ?string
+    /**
+     * The shape of each of the six keys that exists, from pg_catalog, in one read
+     * (independent of NOT VALID); a missing key has no entry.
+     *
+     * @return array<string, string> constraint => shape
+     */
+    private function shapes(): array
     {
-        $row = DB::selectOne(<<<'SQL'
-            SELECT a.attname || ' -> ' || pc.relname || '(' || pa.attname || ')'
+        $names = array_keys(self::FOREIGN_KEYS);
+        $placeholders = implode(', ', array_fill(0, count($names), '?'));
+        $shapes = [];
+        foreach (DB::select(<<<SQL
+            SELECT k.conname,
+                   a.attname || ' -> ' || pc.relname || '(' || pa.attname || ')'
                    || ' same_schema=' || (pc.relnamespace = c.relnamespace)::text
                    || ' update=' || k.confupdtype::text || ' delete=' || k.confdeltype::text
                    || ' match=' || k.confmatchtype::text || ' deferrable=' || k.condeferrable::text
@@ -146,10 +193,12 @@ return new class extends Migration
             JOIN pg_catalog.pg_class pc ON pc.oid = k.confrelid
             JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
             JOIN pg_catalog.pg_attribute pa ON pa.attrelid = k.confrelid AND pa.attnum = k.confkey[1]
-            WHERE k.contype = 'f' AND k.conname = ? AND k.conrelid = ?::regclass
-            SQL, [$constraint, self::TABLE]);
+            WHERE k.contype = 'f' AND k.conrelid = ?::regclass AND k.conname IN ({$placeholders})
+            SQL, [self::TABLE, ...$names]) as $row) {
+            $shapes[(string) $row->conname] = (string) $row->shape;
+        }
 
-        return $row === null ? null : (string) $row->shape;
+        return $shapes;
     }
 
     /** @param  array{0: string, 1: string}  $actions */

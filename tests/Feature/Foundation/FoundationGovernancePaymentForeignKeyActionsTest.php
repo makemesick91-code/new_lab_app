@@ -17,8 +17,9 @@
 |   visit cancellation, a method rename, a hard delete of an unused method, a
 |   new payment, and the patient-merge re-point of patient_id;
 | - the migration is idempotent, recovers a half-applied key, refuses a key of
-|   any other shape (or a missing key) without touching it, and down() restores
-|   the create migration's exact definitions.
+|   any other shape (or a missing key) before its first DDL statement, so no key
+|   is switched, prints its DDL under --pretend without a false drift, and
+|   down() restores the create migration's exact definitions.
 |
 | PostgreSQL only (the migration returns early on SQLite): elsewhere these cases
 | SKIP with a visible reason, never pass. Synthetic rows only. Selected by the
@@ -34,6 +35,7 @@ use App\Modules\PaymentMethod\Models\PaymentMethod;
 use App\Modules\RmeInvoice\Models\RmeInvoice;
 use App\Support\Database\RuntimePrivilegeRegistry;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\Database\NonOwnerRole;
 
@@ -322,4 +324,78 @@ it('runs again as a no-op, recovers a half-applied key, refuses any other shape,
     expect(fgpfkDefinitions())->toBe($target)
         // No row is changed in either direction.
         ->and(fgpfkRow($id))->toBe($before);
+})->skip(fn () => ! fgpfkPg(), 'PostgreSQL foreign-key actions (the migration returns early on SQLite)');
+
+it('refuses before any DDL when a later key has drifted, so no key is switched (review #1)', function () {
+    [$id] = fgpfkPayment();
+    $before = fgpfkRow($id);
+    $migration = fgpfkMigration();
+
+    // Every key back at the previous shape, so a key-by-key run would switch the first three.
+    $migration->down();
+    // The fourth key in the migration's order drifts.
+    fgpfkReplace('trx_rme_payments_patient_id_foreign', 'FOREIGN KEY (patient_id) REFERENCES mst_patients(id) ON UPDATE CASCADE ON DELETE CASCADE');
+    $snapshot = fgpfkDefinitions();
+    expect($snapshot['trx_rme_payments_branch_id_foreign'])->toBe(FGPFK_ORIGINAL['trx_rme_payments_branch_id_foreign']);
+
+    expect(fn () => $migration->up())->toThrow(RuntimeException::class, 'trx_rme_payments_patient_id_foreign has neither the previous nor the target shape (found: patient_id -> mst_patients(id) same_schema=true update=c delete=c');
+    expect(fgpfkDefinitions())->toBe($snapshot);
+
+    // Two drifted keys and one missing key are all named in one refusal; still nothing changes.
+    fgpfkReplace('trx_rme_payments_cashier_id_foreign', null);
+    fgpfkReplace('trx_rme_payments_payment_method_id_foreign', 'FOREIGN KEY (payment_method_id) REFERENCES mst_payment_methods(id) ON UPDATE RESTRICT ON DELETE SET NULL');
+    $snapshot = fgpfkDefinitions();
+    try {
+        $migration->up();
+        $message = 'NO EXCEPTION';
+    } catch (RuntimeException $exception) {
+        $message = $exception->getMessage();
+    }
+    expect($message)->toContain('trx_rme_payments_patient_id_foreign has neither')
+        ->and($message)->toContain('trx_rme_payments_cashier_id_foreign has neither the previous nor the target shape (found: missing)')
+        ->and($message)->toContain('trx_rme_payments_payment_method_id_foreign has neither')
+        ->and($message)->toEndWith('refusing to change any key (escalate the drift).')
+        ->and(fgpfkDefinitions())->toBe($snapshot);
+
+    // down() refuses the same way.
+    expect(fn () => $migration->down())->toThrow(RuntimeException::class, 'refusing to change any key')
+        ->and(fgpfkDefinitions())->toBe($snapshot);
+
+    // Once the drift is repaired by hand, the same run completes.
+    fgpfkReplace('trx_rme_payments_patient_id_foreign', FGPFK_ORIGINAL['trx_rme_payments_patient_id_foreign']);
+    fgpfkReplace('trx_rme_payments_cashier_id_foreign', FGPFK_ORIGINAL['trx_rme_payments_cashier_id_foreign']);
+    fgpfkReplace('trx_rme_payments_payment_method_id_foreign', FGPFK_ORIGINAL['trx_rme_payments_payment_method_id_foreign']);
+    $migration->up();
+    expect(fgpfkDefinitions())->toBe(fgpfkTarget())
+        ->and(fgpfkRow($id))->toBe($before);
+})->skip(fn () => ! fgpfkPg(), 'PostgreSQL foreign-key actions (the migration returns early on SQLite)');
+
+it('prints the intended DDL under --pretend without reading the catalog or changing a key (review #2)', function () {
+    $target = fgpfkTarget();
+
+    // A pretended SELECT returns nothing; the migration must not read that as six missing keys.
+    $up = collect(DB::pretend(fn () => fgpfkMigration()->up()))->pluck('query');
+    $down = collect(DB::pretend(fn () => fgpfkMigration()->down()))->pluck('query');
+
+    foreach ([[$up, 'ON UPDATE RESTRICT ON DELETE RESTRICT'], [$down, null]] as [$queries, $actions]) {
+        expect($queries->filter(fn (string $q): bool => str_contains($q, 'DROP CONSTRAINT'))->count())->toBe(6)
+            ->and($queries->filter(fn (string $q): bool => str_contains($q, 'ADD CONSTRAINT') && str_ends_with($q, ' NOT VALID'))->count())->toBe(6)
+            ->and($queries->filter(fn (string $q): bool => str_contains($q, 'VALIDATE CONSTRAINT'))->count())->toBe(6)
+            ->and($queries->filter(fn (string $q): bool => str_starts_with(ltrim($q), 'SELECT'))->count())->toBe(0);
+        if ($actions !== null) {
+            expect($queries->filter(fn (string $q): bool => str_contains($q, $actions))->count())->toBe(6);
+        }
+    }
+    expect($down->contains('ALTER TABLE trx_rme_payments ADD CONSTRAINT trx_rme_payments_payment_method_id_foreign FOREIGN KEY (payment_method_id) REFERENCES mst_payment_methods (id) ON UPDATE CASCADE ON DELETE SET NULL NOT VALID'))->toBeTrue()
+        ->and(fgpfkDefinitions())->toBe($target);
+
+    // The artisan path: a pretended rollback exits 0, prints the statements and leaves the keys and the record.
+    $code = Artisan::call('migrate:rollback', ['--pretend' => true, '--force' => true, '--path' => 'database/migrations/'.FGPFK_MIGRATION.'.php']);
+    $output = Artisan::output();
+
+    expect($code)->toBe(0, $output)
+        ->and($output)->toContain('ALTER TABLE trx_rme_payments ADD CONSTRAINT trx_rme_payments_branch_id_foreign FOREIGN KEY (branch_id) REFERENCES mst_branches (id) ON UPDATE CASCADE ON DELETE RESTRICT NOT VALID')
+        ->and($output)->not->toContain('neither the previous nor the target shape')
+        ->and(fgpfkDefinitions())->toBe($target)
+        ->and(DB::table('migrations')->where('migration', FGPFK_MIGRATION)->exists())->toBeTrue();
 })->skip(fn () => ! fgpfkPg(), 'PostgreSQL foreign-key actions (the migration returns early on SQLite)');
