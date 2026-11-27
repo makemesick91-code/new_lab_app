@@ -904,8 +904,11 @@ final class DatabasePrivilegeCheck
         // Round 2, N5 (pre-existing schema, an owner decision): a foreign-key action
         // runs with the referencing table owner's rights, so on a table that is
         // not FULL_DML and has no guard trigger it changes rows the class forbids.
-        // Reported as a NOTE: it does not change the verdict until the owner decides.
+        // Owner decision OD-N5-3 (2026-11-27): a problem, no longer a NOTE, so a
+        // migration that brings such an action back fails the check. The keys of
+        // trx_rme_payments restrict since 2026_11_27_100001 (OD-N5-1).
         $notes = [];
+        $actions = [];
         $restricted = array_keys(array_filter($entries, fn (array $e): bool => $e['class'] !== RuntimePrivilegeClass::FULL_DML));
         if ($restricted !== []) {
             $placeholders = implode(', ', array_fill(0, count($restricted), '?'));
@@ -919,9 +922,10 @@ final class DatabasePrivilegeCheck
                   and not exists (select 1 from pg_catalog.pg_trigger t where t.tgrelid = c.oid and not t.tgisinternal)
                 order by 1, 2
                 SQL, $restricted) as $row) {
-                $notes[] = "foreign key {$row->conname} on {$row->relname} (not FULL_DML, no guard trigger) has ON UPDATE {$row->confupdtype} / ON DELETE {$row->confdeltype}: the action changes rows with the owner's rights (owner decision pending)";
+                $actions[] = "foreign key {$row->conname} on {$row->relname} (not FULL_DML, no guard trigger) has ON UPDATE {$row->confupdtype} / ON DELETE {$row->confdeltype}: the action changes rows with the owner's rights";
             }
         }
+        $record('every foreign key of a table that is not FULL_DML and has no guard trigger is RESTRICT or NO ACTION on update and on delete (round 2, N5; OD-N5-3)', $actions);
 
         $roles = array_values(array_filter(
             array_map(fn (object $r): string => (string) $r->rolname, $connection->select('select rolname from pg_catalog.pg_roles')),
