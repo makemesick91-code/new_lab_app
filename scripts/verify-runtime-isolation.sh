@@ -498,6 +498,34 @@ for rel in ${DMS_PRIVATE_PATHS:-}; do
   fi
 done
 
+# R6-B4 / F-1: the compiled configuration carries the runtime secrets (rule 211).
+# A default ACL on its directory when `config:cache` wrote it overrides the
+# runtime's umask and leaves it group-writable once the ACL itself is stripped —
+# which neither the directory mode nor the ACL count above can see. Declared or
+# not, the file must be 0640 or stricter: no execute, no group write, no set-id
+# or sticky bit, nothing for "other". Its mode is never printed.
+CONFIG_CACHE_DIR="${APP_DIR}/bootstrap/cache"
+CONFIG_CACHE_FILE="${CONFIG_CACHE_DIR}/config.php"
+if [ -d "$CONFIG_CACHE_DIR" ] && [ ! -x "$CONFIG_CACHE_DIR" ]; then
+  skip "bootstrap/cache/config.php mode (its directory cannot be traversed from here)"
+elif [ -L "$CONFIG_CACHE_FILE" ]; then
+  bad "bootstrap/cache/config.php is a symlink — the compiled configuration must be a regular file"
+elif [ -e "$CONFIG_CACHE_FILE" ]; then
+  C_MODE="$(stat -c '%a' -- "$CONFIG_CACHE_FILE" 2>/dev/null || true)"
+  case "$C_MODE" in
+    '' | *[!0-7]*)
+      bad "bootstrap/cache/config.php mode cannot be read — its permissions are unproven"
+      ;;
+    *)
+      if [ $(( 8#${C_MODE} & 8#7137 )) -ne 0 ]; then
+        bad "bootstrap/cache/config.php carries a permission bit beyond 0640 (group write, execute, set-id or an 'other' bit) — the compiled configuration must be 0640 or stricter"
+      else
+        ok "bootstrap/cache/config.php is 0640 or stricter"
+      fi
+      ;;
+  esac
+fi
+
 # ── 10. Live co-tenant denial ───────────────────────────────────────────────
 # The core acceptance proof. Only root can assume another identity, so this runs
 # on the production host during deploy; elsewhere it is reported as SKIP rather

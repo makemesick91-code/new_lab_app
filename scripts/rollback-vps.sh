@@ -465,6 +465,13 @@ as_runtime php artisan foundation:release-safety-check
 as_runtime php artisan architecture:foundation-governance-summary
 
 echo "== Laravel cache rebuild =="
+# R6-B4 / F-1: a default ACL left on bootstrap/cache would override the runtime's
+# umask, and `config:cache` would write the compiled configuration group-writable
+# and readable by the account the ACL names until the normalization below. Every
+# extended ACL is stripped from that tree first, by the runtime user, and only
+# while it is a declared private path (dms_privsep_strip_cache_acls).
+read -r -a cache_private_paths <<< "${DMS_PRIVATE_PATHS:-}"
+dms_privsep_as_runtime_fn "$RUNTIME_USER" "" dms_privsep_strip_cache_acls "${cache_private_paths[@]}"
 as_runtime php artisan optimize:clear
 as_runtime php artisan config:cache
 as_runtime php artisan route:cache
@@ -485,6 +492,9 @@ echo "== Permissions =="
 read -r -a private_paths <<< "${DMS_PRIVATE_PATHS:-}"
 dms_privsep_repair_runtime_ownership "$RUNTIME_USER" "$RUNTIME_GROUP" storage bootstrap/cache
 dms_privsep_as_runtime_fn "$RUNTIME_USER" "" dms_privsep_normalize_modes "${private_paths[@]}"
+# R6-B4 / F-1: the compiled configuration ends 0640 or stricter whatever created
+# it (bits are only ever cleared); the isolation gate proves it.
+dms_privsep_as_runtime_fn "$RUNTIME_USER" "" dms_privsep_restrict_file_mode 0640 bootstrap/cache/config.php
 
 # ─── INFRA-SEC-ENV-1 ────────────────────────────────────────────────────────
 # Rolling back to an older ref must never restore a world-readable secret file.

@@ -487,14 +487,78 @@ it('fails the gate when the declared configuration cache is world-readable', fun
     [$exposedExit, $exposedOut] = isoVerify($fx, ['--additional-private-paths', 'bootstrap/cache']);
 
     chmod($cache, 02770);
+    // R6-B4 / F-1: a private directory no longer excuses the file itself.
+    [$fileExit, $fileOut] = isoVerify($fx, ['--additional-private-paths', 'bootstrap/cache']);
+
+    chmod($cache.'/config.php', 0640);
     [$privateExit, $privateOut] = isoVerify($fx, ['--additional-private-paths', 'bootstrap/cache']);
 
     isoCleanup($fx);
 
     expect($exposedExit)->toBe(1, $exposedOut)
         ->and($exposedOut)->toContain('bootstrap/cache is world-readable')
+        ->and($fileExit)->toBe(1, $fileOut)
+        ->and($fileOut)->toContain('bootstrap/cache is private')
+        ->and($fileOut)->toContain('FAIL bootstrap/cache/config.php carries a permission bit beyond 0640')
         ->and($privateExit)->toBe(0, $privateOut)
         ->and($privateOut)->toContain('bootstrap/cache is private');
+});
+
+// R6-B4 / F-1: a default ACL on bootstrap/cache when `config:cache` ran leaves
+// the compiled configuration 0660 once the ACL is stripped. The gate refuses any
+// bit beyond 0640 on the file — whether or not bootstrap/cache is declared (this
+// fixture does not declare it) — and never prints the mode it found.
+it('refuses a compiled configuration beyond 0640 and never prints its mode (F-1)', function (int $mode, bool $go) {
+    $fx = isoFixture();
+    $cache = $fx['app'].'/bootstrap/cache';
+    chmod($cache, 02770);
+    file_put_contents($cache.'/config.php', "<?php return [];\n");
+    chmod($cache.'/config.php', $mode);
+
+    [$exit, $out] = isoVerify($fx);
+
+    isoCleanup($fx);
+
+    $lines = array_values(array_filter(explode("\n", $out), fn (string $l) => str_contains($l, 'bootstrap/cache/config.php')));
+    expect($lines)->toHaveCount(1, $out);
+    if ($go) {
+        expect($exit)->toBe(0, $out)
+            ->and($lines[0])->toBe('  GO   bootstrap/cache/config.php is 0640 or stricter');
+    } else {
+        expect($exit)->toBe(1, $out)
+            ->and($out)->toContain('RUNTIME ISOLATION: NOT GO')
+            ->and($lines[0])->toStartWith('  FAIL bootstrap/cache/config.php carries a permission bit beyond 0640')
+            ->and($lines[0])->not->toContain(sprintf('%o', $mode));
+    }
+})->with([
+    '0660 (the F-1 outcome)' => [0660, false],
+    '0664' => [0664, false],
+    '0644 (an "other" bit)' => [0644, false],
+    '0740 (an execute bit)' => [0740, false],
+    '02640 (a set-id bit)' => [02640, false],
+    '0640' => [0640, true],
+    '0600' => [0600, true],
+    '0400' => [0400, true],
+]);
+
+it('refuses a symlinked compiled configuration and checks nothing when it is absent (F-1)', function () {
+    $fx = isoFixture();
+    $cache = $fx['app'].'/bootstrap/cache';
+    chmod($cache, 02770);
+
+    [$absentExit, $absentOut] = isoVerify($fx);
+
+    file_put_contents($fx['root'].'/elsewhere.php', "<?php return [];\n");
+    chmod($fx['root'].'/elsewhere.php', 0600);
+    symlink($fx['root'].'/elsewhere.php', $cache.'/config.php');
+    [$linkExit, $linkOut] = isoVerify($fx);
+
+    isoCleanup($fx);
+
+    expect($absentExit)->toBe(0, $absentOut)
+        ->and($absentOut)->not->toContain('bootstrap/cache/config.php')
+        ->and($linkExit)->toBe(1, $linkOut)
+        ->and($linkOut)->toContain('FAIL bootstrap/cache/config.php is a symlink');
 });
 
 // ── 5. Functional: the negative matrix ──────────────────────────────────────

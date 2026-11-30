@@ -883,9 +883,247 @@ it('detects extended ACLs, traverse access, primary-group and same-gid accounts 
         // Round 3, R3-3: a check that cannot start as an account fails that account's isolation, never passes it.
         ->and($gate)->toContain("if ! _gate_as \"\$intruder\" true 2>/dev/null; then\n      bad \"a check cannot be run as '\${intruder}' — its isolation is unproven\"");
 
-    // Normalisation strips extended ACLs inside the declared private trees only.
+    // Normalisation strips extended ACLs inside the declared private trees only;
+    // F-1 adds the one pre-rebuild strip, of bootstrap/cache, under the same rule.
     preg_match('/dms_privsep_normalize_modes\(\) \{(.*?)\n\}/s', $privsep, $body);
     $loop = substr($body[1], (int) strrpos($body[1], 'for rel in "$@"; do'));
-    expect(substr_count($privsep, 'setfacl'))->toBe(2)
-        ->and($loop)->toContain('setfacl -R -b -- "$rel"');
+    preg_match('/^dms_privsep_strip_cache_acls\(\) \{(.*?)\n\}/ms', $privsep, $strip);
+    expect(substr_count($privsep, 'setfacl'))->toBe(4)
+        ->and($loop)->toContain('setfacl -R -b -- "$rel"')
+        ->and($strip[1] ?? '')->toContain('[ "$rel" = "bootstrap/cache" ] || continue')
+        ->and($strip[1] ?? '')->toContain('setfacl -R -b -- "$rel"');
 });
+
+// ── F-1: the compiled configuration under a default ACL (harness run 46367823993) ─
+
+/** A `setfacl` stand-in that records its arguments in $log, and fails when asked. */
+function r6mFakeSetfacl(string $dir, string $log, bool $fail = false): string
+{
+    mkdir($dir.'/acl-bin', 0700, true);
+    file_put_contents($dir.'/acl-bin/setfacl', "#!/bin/sh\nprintf 'SETFACL %s\\n' \"\$*\" >> ".escapeshellarg($log)."\nexit ".($fail ? '1' : '0')."\n");
+    chmod($dir.'/acl-bin/setfacl', 0755);
+
+    return $dir.'/acl-bin';
+}
+
+/** An application directory holding a private bootstrap/cache (2770) and a private storage tree. */
+function r6mCacheApp(): string
+{
+    $app = tempArtifactDir('r6m-f1-', 0755);
+    mkdir($app.'/bootstrap/cache', 0700, true);
+    mkdir($app.'/storage/app/private', 0700, true);
+    chmod($app.'/bootstrap', 0755);
+    chmod($app.'/bootstrap/cache', 02770);
+
+    return $app;
+}
+
+/** The cache-rebuild block of a script: from its banner up to the next step's banner. */
+function r6mRebuildBlock(string $script): string
+{
+    $code = (string) file_get_contents(base_path($script));
+    [$from, $to] = $script === 'scripts/deploy-vps.sh'
+        ? ['echo "== Laravel cache rebuild (as PHP-FPM runtime user) =="', 'echo "== Functional runtime permission']
+        : ['echo "== Laravel cache rebuild =="', 'echo "== Permissions =="'];
+    $start = strpos($code, $from);
+    $end = $start === false ? false : strpos($code, $to, $start);
+    expect($start)->not->toBeFalse()->and($end)->not->toBeFalse();
+
+    return substr($code, (int) $start, (int) $end - (int) $start);
+}
+
+/**
+ * Runs a script's real cache-rebuild block as the test user (the runtime): every
+ * artisan step is recorded, and `config:cache` writes the compiled configuration
+ * the way Laravel does (a plain file write) through the real runtime hop, umask 027.
+ */
+function r6mRunRebuild(string $script, string $app, string $log, string $path, string $privatePaths = 'storage/app/private bootstrap/cache'): array
+{
+    $stub = 'as_runtime() {
+  printf "RUN %s\n" "$*" >> "$LOG"
+  if [ "$*" = "php artisan config:cache" ]; then
+    dms_privsep_as_runtime "$RUNTIME_USER" sh -c '."'".'printf "<?php return [];\n" > bootstrap/cache/config.php'."'".'
+  fi
+}';
+
+    return r6mRun(implode("\n", [
+        'RUNTIME_USER='.escapeshellarg(trim((string) shell_exec('id -un'))),
+        'DMS_PRIVATE_PATHS='.escapeshellarg($privatePaths),
+        $stub,
+        r6mRebuildBlock($script),
+    ]), ['LOG' => $log, 'PATH' => $path], $app);
+}
+
+function r6mFileMode(string $path): string
+{
+    clearstatcache(true, $path);
+
+    return substr(sprintf('%o', fileperms($path)), -4);
+}
+
+it('strips the cache ACLs immediately before the rebuild and restricts the compiled configuration after the normalization (F-1)', function (string $script, string $normalized) {
+    $code = (string) preg_replace('/^\s*#.*$/m', '', (string) file_get_contents(base_path($script)));
+    $read = 'read -r -a cache_private_paths <<< "${DMS_PRIVATE_PATHS:-}"';
+    $strip = 'dms_privsep_as_runtime_fn "$RUNTIME_USER" "" dms_privsep_strip_cache_acls "${cache_private_paths[@]}"';
+    $normalize = 'dms_privsep_as_runtime_fn "$RUNTIME_USER" "" dms_privsep_normalize_modes "${private_paths[@]}"';
+    $restrict = 'dms_privsep_as_runtime_fn "$RUNTIME_USER" "" dms_privsep_restrict_file_mode 0640 bootstrap/cache/config.php';
+    $optimize = (int) strpos($code, 'as_runtime php artisan optimize:clear');
+    $gate = strpos($code, 'echo "== Verify runtime identity isolation (INFRA-SEC-RUNTIME-1) =="');
+
+    expect(substr_count($code, 'dms_privsep_strip_cache_acls'))->toBe(1)
+        ->and(substr_count($code, 'as_runtime php artisan optimize:clear'))->toBe(1)
+        ->and(substr_count($code, 'as_runtime php artisan config:cache'))->toBe(1)
+        // Nothing runs between the strip and the rebuild, and nothing after the last
+        // config:clear before it could write the compiled configuration.
+        ->and(substr($code, (int) strpos($code, $read), $optimize - (int) strpos($code, $read)))->toBe($read."\n".$strip."\n")
+        ->and(strrpos(substr($code, 0, $optimize), 'as_runtime php artisan config:clear'))->toBeLessThan(strpos($code, $strip))
+        ->and($optimize)->toBeLessThan(strpos($code, 'as_runtime php artisan config:cache'))
+        // The restriction follows the normalization directly, by the runtime user...
+        ->and(substr_count($code, 'dms_privsep_restrict_file_mode'))->toBe(1)
+        ->and(preg_match('/'.preg_quote($normalize, '/').'\n\s*'.preg_quote($restrict, '/').'\n/', $code))->toBe(1)
+        // ...and that normalization runs after the rebuild and before the isolation gate.
+        ->and($gate)->not->toBeFalse()
+        ->and(strpos($code, $normalized, $optimize))->toBeGreaterThan(strpos($code, 'as_runtime php artisan event:cache'))
+        ->and(strpos($code, $normalized, $optimize))->toBeLessThan($gate);
+})->with([
+    'deploy' => ['scripts/deploy-vps.sh', "\nnormalize_runtime_ownership\n"],
+    'rollback' => ['scripts/rollback-vps.sh', 'dms_privsep_as_runtime_fn "$RUNTIME_USER" "" dms_privsep_restrict_file_mode 0640'],
+]);
+
+it('runs the real rebuild block with the ACL strip first, and the file is written under the umask (F-1)', function (string $script) {
+    $app = r6mCacheApp();
+    $dir = tempArtifactDir('r6m-f1-tools-');
+    $log = $dir.'/calls.log';
+    $bin = r6mFakeSetfacl($dir, $log);
+
+    [$code, $out] = r6mRunRebuild($script, $app, $log, $bin.':'.getenv('PATH'));
+    $calls = array_values(array_filter(explode("\n", (string) @file_get_contents($log))));
+
+    expect($code)->toBe(0, $out)
+        // Exactly one strip, of bootstrap/cache only, before optimize:clear and config:cache.
+        ->and($calls[0] ?? '')->toBe('SETFACL -R -b -- bootstrap/cache')
+        ->and(array_slice($calls, 1, 2))->toBe(['RUN php artisan optimize:clear', 'RUN php artisan config:cache'])
+        ->and(count(array_filter($calls, fn (string $c) => str_starts_with($c, 'SETFACL'))))->toBe(1)
+        ->and(r6mFileMode($app.'/bootstrap/cache/config.php'))->toBe('0640');
+})->with([
+    'deploy' => ['scripts/deploy-vps.sh'],
+    'rollback' => ['scripts/rollback-vps.sh'],
+]);
+
+it('strips ACLs from bootstrap/cache only, only while it is declared private, and leaves the decision to the gate without the ACL tools (F-1)', function () {
+    $app = r6mCacheApp();
+    $dir = tempArtifactDir('r6m-f1-tools-');
+    $log = $dir.'/setfacl.log';
+    $me = escapeshellarg(trim((string) shell_exec('id -un')));
+    $hop = "dms_privsep_as_runtime_fn {$me} '' dms_privsep_strip_cache_acls";
+    $calls = fn () => array_values(array_filter(explode("\n", (string) @file_get_contents($log))));
+
+    $bin = r6mFakeSetfacl($dir, $log);
+    [$code, $out] = r6mRun("{$hop} storage/app/private storage/logs", ['PATH' => $bin.':'.getenv('PATH')], $app);
+    expect($code)->toBe(0, $out)->and($calls())->toBe([]);
+
+    [$code, $out] = r6mRun("{$hop} storage/app/private bootstrap/cache storage/logs", ['PATH' => $bin.':'.getenv('PATH')], $app);
+    expect($code)->toBe(0, $out)->and($calls())->toBe(['SETFACL -R -b -- bootstrap/cache']);
+
+    // A setfacl that fails stops nothing: the isolation gate decides.
+    $failing = r6mFakeSetfacl($dir.'/failing', $dir.'/failing.log', true);
+    [$code, $out] = r6mRun("{$hop} bootstrap/cache", ['PATH' => $failing.':'.getenv('PATH')], $app);
+    expect($code)->toBe(0, $out)
+        ->and($out)->toContain('an extended ACL could not be removed from bootstrap/cache; the isolation gate decides');
+
+    // Without the ACL tools nothing is removed and nothing fails (`id` is the only tool it needs).
+    mkdir($dir.'/no-acl-bin', 0700);
+    symlink(trim((string) shell_exec('command -v id')), $dir.'/no-acl-bin/id');
+    [$code, $out] = r6mRun('PATH='.escapeshellarg($dir.'/no-acl-bin').' dms_privsep_strip_cache_acls bootstrap/cache; echo "rc=$?"', [], $app);
+    expect($code)->toBe(0, $out)->and(trim($out))->toBe('rc=0');
+
+    // A symlinked cache tree is refused before any ACL call.
+    rename($app.'/bootstrap/cache', $app.'/bootstrap/cache-real');
+    symlink('cache-real', $app.'/bootstrap/cache');
+    file_put_contents($log, '');
+    [$code, $out] = r6mRun("{$hop} bootstrap/cache", ['PATH' => $bin.':'.getenv('PATH')], $app);
+    expect($code)->toBe(1)
+        ->and($out)->toContain('bootstrap/cache is a symlink — NOT GO')
+        ->and($calls())->toBe([]);
+
+    $lib = (string) file_get_contents(base_path('scripts/lib/runtime-privsep.sh'));
+    preg_match('/^dms_privsep_strip_cache_acls\(\) \{\n.*?^\}$/ms', $lib, $fn);
+    expect($fn[0] ?? '')->toContain('refusing to strip runtime ACLs as root (rule 233) — NOT GO');
+});
+
+it('restricts a file by clearing bits only, never widening it, and refuses a symlink or a non-regular file (F-1)', function () {
+    $app = r6mCacheApp();
+    $config = $app.'/bootstrap/cache/config.php';
+    $me = escapeshellarg(trim((string) shell_exec('id -un')));
+    $restrict = fn (string $args) => r6mRun("dms_privsep_as_runtime_fn {$me} '' dms_privsep_restrict_file_mode {$args}", [], $app);
+
+    foreach ([0660 => '0640', 0664 => '0640', 0640 => '0640', 0600 => '0600', 0400 => '0400', 0750 => '0640', 02660 => '0640'] as $created => $expected) {
+        @unlink($config);
+        file_put_contents($config, "<?php return [];\n");
+        chmod($config, $created);
+        [$code, $out] = $restrict('0640 bootstrap/cache/config.php');
+        expect($code)->toBe(0, $out)->and(r6mFileMode($config))->toBe($expected, sprintf('created %o', $created));
+    }
+
+    // A missing file is skipped.
+    unlink($config);
+    [$code, $out] = $restrict('0640 bootstrap/cache/config.php');
+    expect($code)->toBe(0, $out);
+
+    // A symlink is refused and its target is untouched.
+    $target = $app.'/elsewhere.txt';
+    file_put_contents($target, 'host file');
+    chmod($target, 0664);
+    symlink('../../elsewhere.txt', $config);
+    [$code, $out] = $restrict('0640 bootstrap/cache/config.php');
+    expect($code)->toBe(1)
+        ->and($out)->toContain('bootstrap/cache/config.php is a symlink — NOT GO')
+        ->and(r6mFileMode($target))->toBe('0664');
+    unlink($config);
+
+    // Anything but a regular file, a path that leaves the tree, or a bad mode is refused.
+    mkdir($config, 0770);
+    [$code, $out] = $restrict('0640 bootstrap/cache/config.php');
+    expect($code)->toBe(1)->and($out)->toContain('is not a regular file — NOT GO');
+    [$code, $out] = $restrict('0640 bootstrap/../elsewhere.txt');
+    expect($code)->toBe(1)->and($out)->toContain('invalid path')->and(r6mFileMode($target))->toBe('0664');
+    [$code, $out] = $restrict('640x bootstrap/cache/config.php');
+    expect($code)->toBe(2)->and($out)->toContain('usage: dms_privsep_restrict_file_mode');
+
+    $lib = (string) file_get_contents(base_path('scripts/lib/runtime-privsep.sh'));
+    preg_match('/^dms_privsep_restrict_file_mode\(\) \{\n.*?^\}$/ms', $lib, $fn);
+    expect($fn[0] ?? '')->toContain('refusing to restrict runtime file modes as root (rule 233) — NOT GO')
+        ->and($fn[0] ?? '')->not->toContain('chmod -R');
+});
+
+// The real kernel behaviour, where the ACL tools exist (the disposable harness
+// installs them; a workstation without them skips): a planted default ACL makes
+// the compiled configuration 0660 (F-1 reproduced), and the real rebuild block,
+// with the real setfacl, writes it 0640 with no extended ACL left.
+it('reproduces F-1 under a real default ACL and closes it through the real rebuild block', function (string $script) {
+    if (trim((string) shell_exec('command -v setfacl')) === '' || trim((string) shell_exec('command -v getfacl')) === '') {
+        test()->markTestSkipped('the ACL tools are not installed; the kernel ACL path cannot be exercised here.');
+    }
+    $app = r6mCacheApp();
+    $me = trim((string) shell_exec('id -un'));
+    exec('setfacl -d -m '.escapeshellarg('u:'.$me.':r--').' '.escapeshellarg($app.'/bootstrap/cache').' 2>&1', $o, $rc);
+    if ($rc !== 0) {
+        test()->markTestSkipped('this filesystem does not take a default ACL.');
+    }
+
+    // F-1 reproduced: a plain write under the runtime umask, with the default ACL in place.
+    [$code, $out] = r6mRun('dms_privsep_as_runtime '.escapeshellarg($me).' sh -c '.escapeshellarg('printf x > bootstrap/cache/config.php'), [], $app);
+    expect($code)->toBe(0, $out)->and(r6mFileMode($app.'/bootstrap/cache/config.php'))->toBe('0660');
+    unlink($app.'/bootstrap/cache/config.php');
+
+    $log = tempArtifactDir('r6m-f1-log-').'/calls.log';
+    [$code, $out] = r6mRunRebuild($script, $app, $log, (string) getenv('PATH'));
+    $acl = trim((string) shell_exec('getfacl -R -p --skip-base --omit-header '.escapeshellarg($app.'/bootstrap/cache').' 2>/dev/null'));
+
+    expect($code)->toBe(0, $out)
+        ->and(r6mFileMode($app.'/bootstrap/cache/config.php'))->toBe('0640')
+        ->and($acl)->toBe('');
+})->with([
+    'deploy' => ['scripts/deploy-vps.sh'],
+    'rollback' => ['scripts/rollback-vps.sh'],
+]);
