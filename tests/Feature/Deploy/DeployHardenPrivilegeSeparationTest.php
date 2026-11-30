@@ -507,7 +507,16 @@ it('normalizes modes as the runtime user without widening a private tree or foll
         ->and(psMode($app.'/storage/app/private/document.pdf'))->toBe('0640')
         ->and(psMode($app.'/storage/app/backups/deploy/dump.sql'))->toBe('0640')
         ->and(psMode($app.'/storage/app/backups/deploy'))->toBe('2750')
+        // The normalization keeps a private tree's group bits as found (rule 209);
+        // the deploy and the rollback restrict the compiled configuration right
+        // after it (R6-B4 / F-1), clearing every bit beyond 0640 — here the group write.
         ->and(psMode($app.'/bootstrap/cache/config.php'))->toBe('0660')
+        ->and(psMode($outside))->toBe('0600');
+
+    [$exit, , $err] = psRun($app, 'dms_privsep_as_runtime_fn '.escapeshellarg($me['user'])." '' dms_privsep_restrict_secret_file bootstrap/cache/config.php");
+    expect($exit)->toBe(0, $err)
+        ->and(psMode($app.'/bootstrap/cache/config.php'))->toBe('0640')
+        ->and(psMode($app.'/storage/app/private/document.pdf'))->toBe('0640')
         ->and(psMode($outside))->toBe('0600');
 });
 

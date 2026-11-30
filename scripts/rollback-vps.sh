@@ -256,6 +256,13 @@ as_runtime() {
     dms_privsep_as_runtime "$RUNTIME_USER" "$@"
 }
 
+# R6-B4 / F-1 (review N1): an ACL already on bootstrap/cache refuses the rollback
+# here, before the first mutation. Read-only, walked by the runtime user.
+if ! dms_privsep_cache_acl_preflight "$RUNTIME_USER"; then
+  echo "FATAL: the configuration cache ACL preflight refused the rollback — nothing was backed up or checked out — NOT GO" >&2
+  exit 2
+fi
+
 echo "== Privilege separation preflight (rule 233) =="
 dms_privsep_prepare 0 0 "$RUNTIME_USER" "$RUNTIME_GROUP"
 
@@ -281,6 +288,19 @@ git status -sb
 # between the hand-over and here.
 if ! git merge-base --is-ancestor "$ROLLBACK_TARGET_SHA" "$CURRENT_HEAD"; then
   echo "FATAL: rollback target ${ROLLBACK_TARGET_SHA} is not an ancestor of the running checkout ${CURRENT_HEAD} — nothing was backed up or checked out — NOT GO" >&2
+  exit 2
+fi
+
+# R6-B4 (IAR-A12): while the database role split is active (the host switch
+# DMS_R6_MIGRATOR=1, or the database not unsplit by the read-only probe of the
+# current release), a target that predates R6-B4 is refused before anything is
+# backed up or checked out: its deploy would migrate as the runtime user, which can
+# no longer create anything. Unsplit with the switch off, this changes nothing.
+# shellcheck source=lib/r6-migrate.sh
+source "${DEPLOY_TOOLS_DIR}/scripts/lib/r6-migrate.sh"
+dms_r6_lock_constants
+if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$APP_DIR" dms_r6_rollback_guard "$ROLLBACK_TARGET_SHA" "$RUNTIME_USER"; then
+  echo "FATAL: the R6 rollback guard refused target ${ROLLBACK_TARGET_SHA} — nothing was backed up or checked out — NOT GO" >&2
   exit 2
 fi
 
@@ -452,6 +472,18 @@ as_runtime php artisan foundation:release-safety-check
 as_runtime php artisan architecture:foundation-governance-summary
 
 echo "== Laravel cache rebuild =="
+# R6-B4 / F-1: a default ACL left on bootstrap/cache would override the runtime's
+# umask, and `config:cache` would write the compiled configuration group-writable
+# and readable by the account the ACL names until the normalization below. Every
+# extended ACL is stripped from that tree first, by the runtime user, and only
+# while it is a declared private path (dms_privsep_strip_cache_acls). An ACL that
+# survives (no ACL tools, or a failed removal) stops the run HERE, before the
+# compiled configuration is written (review LOW #1).
+read -r -a cache_private_paths <<< "${DMS_PRIVATE_PATHS:-}"
+if ! dms_privsep_as_runtime_fn "$RUNTIME_USER" "" dms_privsep_strip_cache_acls "${cache_private_paths[@]}"; then
+  echo "FATAL: an extended ACL remains on the configuration cache directory before the cache rebuild — NOT GO" >&2
+  exit 1
+fi
 as_runtime php artisan optimize:clear
 as_runtime php artisan config:cache
 as_runtime php artisan route:cache
@@ -472,6 +504,9 @@ echo "== Permissions =="
 read -r -a private_paths <<< "${DMS_PRIVATE_PATHS:-}"
 dms_privsep_repair_runtime_ownership "$RUNTIME_USER" "$RUNTIME_GROUP" storage bootstrap/cache
 dms_privsep_as_runtime_fn "$RUNTIME_USER" "" dms_privsep_normalize_modes "${private_paths[@]}"
+# R6-B4 / F-1: the compiled configuration ends 0640 or stricter whatever created
+# it (bits are only ever cleared); the isolation gate proves it, its ACL included.
+dms_privsep_as_runtime_fn "$RUNTIME_USER" "" dms_privsep_restrict_secret_file bootstrap/cache/config.php
 
 # ─── INFRA-SEC-ENV-1 ────────────────────────────────────────────────────────
 # Rolling back to an older ref must never restore a world-readable secret file.
@@ -491,9 +526,17 @@ fi
 # A rollback must not silently drop co-tenant isolation. The verifier was staged
 # before the checkout so this gate runs even when the target ref predates it.
 echo "== Verify runtime identity isolation (INFRA-SEC-RUNTIME-1) =="
+# R6-B4 review round 3 (R3-6): the environment file was sourced since the guard
+# read the switch; read it again so no environment key decides whether the
+# migration account is among the accounts the gate proves isolated.
+if ! _dms_r6_switch_value_read "$(_dms_r6_trusted_uid)"; then
+  echo "FATAL: the migrator switch file cannot be trusted — NOT GO" >&2
+  exit 2
+fi
 if ! bash "${DEPLOY_TOOLS_DIR}/scripts/verify-runtime-isolation.sh" \
       --app-dir "$APP_DIR" \
       --identity-file "${DEPLOY_TOOLS_DIR}/deploy/runtime-identity.conf" \
+      --additional-forbidden-users "$([ "${DMS_R6_MIGRATOR:-0}" = 1 ] && printf '%s' "${DMS_R6_MIGRATION_OS_USER:-}")" \
       --require-host; then
   echo "FATAL: runtime identity isolation is broken after rollback — NOT GO" >&2
   exit 1
