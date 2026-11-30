@@ -2093,7 +2093,7 @@ function fgdpS1App(): array
     // Loading it leaves a marker outside the cache, then fails: the marker is the proof either way.
     // Loaded by the APPLICATION (artisan defines LARAVEL_START) it leaves a marker and fails. Read by the
     // D-16 guard's inline reader (no LARAVEL_START) it is a configuration without a database URL.
-    file_put_contents($live, "<?php\nif (defined('LARAVEL_START')) {\n    file_put_contents(".var_export($dir.'/live-cache-loaded', true).", '1');\n    throw new RuntimeException('fgdp-s1: the live configuration cache was loaded');\n}\nreturn ['database' => ['default' => 'pgsql', 'connections' => ['pgsql' => ['url' => null]]]];\n");
+    file_put_contents($live, "<?php\nif (defined('LARAVEL_START') || class_exists('Illuminate\\Foundation\\Application', false)) {\n    file_put_contents(".var_export($dir.'/live-cache-loaded', true).", '1');\n    throw new RuntimeException('fgdp-s1: the live configuration cache was loaded');\n}\nreturn ['database' => ['default' => 'pgsql', 'connections' => ['pgsql' => ['url' => null]]]];\n");
     touch($live, 1700000000);
     mkdir($dir.'/cacheroot', 0700);
 
@@ -2257,8 +2257,10 @@ it('writes nothing to the live storage/logs when an exception reaches Laravel\'s
 
         // The verification: the same exception reaches the handler in its hop; nothing lands in storage/logs.
         [$code, $out] = fgdpS1Verify($s1);
-        // The first hop (D-16's --url-state) already fails while booting: CANNOT VERIFY, no check.
+        // The first hop (D-16's --url-state) already fails while booting: CANNOT VERIFY, no check — and the
+        // live compiled configuration was never loaded by it (a second M-1 detector; verify review, INFO 3).
         expect($code)->toBe(2, $out)->and($out)->toContain('cannot be determined (D-16); the check is not run')
+            ->and(file_exists($s1['dir'].'/live-cache-loaded'))->toBeFalse()
             ->and($out)->toContain('R6 PRIVILEGE VERIFY: CANNOT VERIFY')
             ->and(glob($logs.'/*'))->toBe([])
             // The report went to the hop's stderr, which the verification withholds.

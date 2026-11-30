@@ -605,6 +605,8 @@ it('answers CANNOT VERIFY before any hop when a database URL is set, in any form
 
     expect($code)->toBe(2, $out)->and($out)->toContain('CANNOT VERIFY: a database URL is set (D-16); the check is not run')
         ->and($out)->toContain('R6 PRIVILEGE VERIFY: CANNOT VERIFY')
+        // The guard speaks the verification's language here, not the deploy's (verify review, LOW-3).
+        ->and($out)->not->toContain('NOT GO')
         ->and(r6vHops($f))->toBe(0)->and(glob($f['cacheRoot'].'/*'))->toBe([])
         ->and($out)->not->toContain('r6v-url-secret')->and($out)->not->toContain('pgsql://');
     r6vNoValue($out);
@@ -618,6 +620,7 @@ it('answers CANNOT VERIFY before any hop when a database URL is set, in any form
         'a byte-order mark on line 1' => ["\xEF\xBB\xBFDB_URL={$u}\n", '', null],
         'a quote mismatch the shell sources cleanly' => ["APP_NAME=it's\n\"DB_URL\"={$u}\nAPP_TAG=v1'\n", '', null],
         'a shell-only assignment' => ["FOO=1 DB_URL={$u}\n", '', null],
+        'a DB_URL after a bare carriage return' => ["APP_X=1\rDB_URL={$u}\n", '', null],
         'the root process environment' => ['', "export DB_URL='{$u}'\n", null],
         'the live compiled configuration' => ['', '', "<?php return ['database' => ['default' => 'pgsql', 'connections' => ['pgsql' => ['url' => '{$u}']]]];\n"],
     ];
@@ -640,3 +643,12 @@ it('answers CANNOT VERIFY after the first hop when the hop\'s effective configur
     'empty, but the command failed' => ['url_state=empty', 2],
     'an error line' => ['In Connection.php line 1:', 1],
 ]);
+
+it('never prints the output of a command inside an environment-file value while it reads the file (verify review, LOW-2)', function () {
+    $f = r6vFixture();
+    file_put_contents($f['app'].'/.env', (string) file_get_contents($f['app'].'/.env')."APP_X=1 echo r6v-url-secret-from-a-value\n");
+    [$code, $out] = r6vVerify($f);
+
+    expect($code)->toBe(0, $out)->and($out)->toContain('R6 PRIVILEGE VERIFY: MATCH')
+        ->and($out)->not->toContain('r6v-url-secret-from-a-value');
+});

@@ -11,18 +11,22 @@
 # It takes no argument and no value from the environment. It reads the two
 # role names from the trusted, root-owned migrator switch file with the
 # deploy's own reader (scripts/lib/r6-migrate.sh), trust-checks the environment
-# file without reading it, and runs, as the runtime account with an empty
-# environment plus an allowlist and a fresh private configuration path:
-#   1. F-PB8-2 — the switch file's runtime role must be the application's actual
+# file and reads it (with D-16's guard, never printing it) to refuse a database
+# URL there, in root's environment or in the live compiled configuration, and
+# runs, as the runtime account with an empty environment plus an allowlist and
+# a fresh private configuration path:
+#   1. D-16 — --url-state: the effective configuration has no database URL;
+#   2. F-PB8-2 — the switch file's runtime role must be the application's actual
 #      database login acting as itself (session_user and current_user);
-#   2. php artisan foundation:db-privilege-check.
+#   3. php artisan foundation:db-privilege-check.
 # The live bootstrap/cache is never written, regenerated or deleted. No value,
 # role name or credential is printed.
 #
 # Exit 0 and "R6 PRIVILEGE VERIFY: MATCH"; 1 and DRIFT; 2 and CANNOT VERIFY for
 # everything else: not root, not the application directory, an argument, an
 # untrusted source, an absent, untrusted, malformed or off switch, a missing
-# name, an untrusted environment file, a runtime identity mismatch, a failed
+# name, an untrusted environment file, a database URL anywhere (D-16), a
+# runtime identity mismatch, a failed
 # hop, or an answer it cannot read. Before R6-D the switch file is absent, so
 # the answer is CANNOT VERIFY by design; CANNOT VERIFY is never a pass.
 set -uo pipefail

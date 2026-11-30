@@ -1537,6 +1537,8 @@ it('refuses a database URL before the first mutation, whatever the switch, witho
             "switch {$sw}: null refuses (fail closed)" => [$sw, "DB_URL=null\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
             "switch {$sw}: a CRLF empty line refuses (the shell assigns a carriage return)" => [$sw, "DB_URL=\r\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment, or sets DB_URL'],
             "switch {$sw}: a malformed line the shell would echo whole is never printed (it sets no DB_URL: passes)" => [$sw, "APP_X=a)r6m-url-secret\n", '', 'cached_url=absent', null],
+            "switch {$sw}: a DB_URL after a bare carriage return (phpdotenv breaks lines there)" => [$sw, "APP_X=1\rDB_URL={$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a value that runs a command never prints it (it sets no DB_URL: passes)" => [$sw, "APP_X=1 echo r6m-url-secret\n", '', 'cached_url=absent', null],
             "switch {$sw}: a bare empty DB_URL with spaces passes" => [$sw, "DB_URL =   \n", '', 'cached_url=empty', null],
             "switch {$sw}: an empty DB_URL= passes" => [$sw, "DB_URL=\n", '', 'cached_url=empty', null],
             "switch {$sw}: no DB_URL at all (an ordinary release) passes" => [$sw, '', '', 'cached_url=absent', null],
@@ -1602,3 +1604,14 @@ it('refuses a rollback below R6-B4 that would need the split probe while the env
         ->and($out)->toContain('cannot be determined')->and($out)->not->toContain('r6m-url-secret')
         ->and(is_file($dir.'/psql-sql.log'))->toBeFalse();
 });
+
+it('ends each guard refusal with the caller\'s context: NOT GO in the deploy, CANNOT VERIFY in the verification (verify review, LOW-3)', function (?string $ctx, string $expected, string $absent) {
+    $dir = r6mTmp();
+    r6mPsql($dir, '0', 0, null, '7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', '0', 'true', "DB_URL=pgsql://x:r6m-url-secret@h/d\n");
+    [$code, $out] = r6mRun('_dms_r6_db_url_guard rt'.($ctx === null ? '' : ' '.escapeshellarg($ctx)), [], $dir);
+
+    expect($code)->toBe(1, $out)->and($out)->toContain($expected)->and($out)->not->toContain($absent)->and($out)->not->toContain('r6m-url-secret');
+})->with([
+    'the deploy (default)' => [null, '(D-16) — refused before the first mutation — NOT GO', 'CANNOT VERIFY'],
+    'the verification' => ['the verification is not run — CANNOT VERIFY', '(D-16) — the verification is not run — CANNOT VERIFY', 'NOT GO'],
+]);
