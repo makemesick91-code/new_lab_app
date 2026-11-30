@@ -4,11 +4,19 @@ namespace App\Console\Commands;
 
 use App\Support\Database\DatabasePrivilegeCheck;
 use Illuminate\Console\Command;
+use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * DMS-SPN4-READY-PILOT-1 R6-B3 — read-only check of the database role
  * separation, run as the runtime login. Exit 0 = MATCH, 1 = DRIFT,
  * 2 = CANNOT VERIFY. See App\Support\Database\DatabasePrivilegeCheck.
+ *
+ * R6-B3c: --print-baseline prints the PostgreSQL 16 baseline document of a
+ * fresh database (tests/Fixtures/r6/pg16-runtime-baseline.txt is one), through
+ * the same enumeration the check compares with. Connect it as a plain login that
+ * holds exactly pg_read_all_settings and pg_read_all_stats WITH INHERIT TRUE, to
+ * a fresh database of a fresh initdb cluster with the allowlisted extensions; it
+ * refuses (exit 2) a database that is visibly not fresh.
  */
 class FoundationDbPrivilegeCheckCommand extends Command
 {
@@ -16,7 +24,8 @@ class FoundationDbPrivilegeCheckCommand extends Command
         {--database= : The runtime connection to check (default: the default connection)}
         {--split-state : Only report, read-only, whether the role split is in place (split=1/0); exit 2 when it cannot tell}
         {--identity : Only print, read-only, a digest of the cluster system identifier and the database name; exit 2 when it cannot tell}
-        {--json : Print the result as JSON}';
+        {--json : Print the result as JSON}
+        {--print-baseline : Print the PostgreSQL 16 privilege baseline of a fresh database instead of checking (R6-B3c)}';
 
     protected $description = 'Read-only check that the database matches the runtime role separation (R6-B3). Exit 0 match, 1 drift, 2 cannot verify.';
 
@@ -42,6 +51,22 @@ class FoundationDbPrivilegeCheckCommand extends Command
             $this->line('identity='.($identity ?? 'unknown'));
 
             return $identity === null ? DatabasePrivilegeCheck::CANNOT_VERIFY : DatabasePrivilegeCheck::MATCH;
+        }
+
+        if ($this->option('print-baseline')) {
+            $baseline = $check->baseline($this->option('database') ?: null);
+            if ($baseline['text'] !== null) {
+                // Raw bytes: the document is compared byte for byte with the committed fixture.
+                $this->output->write($baseline['text'], false, OutputInterface::OUTPUT_RAW);
+
+                return DatabasePrivilegeCheck::MATCH;
+            }
+            foreach ($baseline['problems'] as $problem) {
+                $this->line("ERROR {$problem}");
+            }
+            $this->line('DB PRIVILEGE BASELINE: CANNOT GENERATE');
+
+            return DatabasePrivilegeCheck::CANNOT_VERIFY;
         }
 
         // The connection is resolved inside the check, so a failure to resolve it
