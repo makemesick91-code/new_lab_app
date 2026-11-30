@@ -746,7 +746,20 @@ useradd --system --no-user-group --gid "$RG" --shell /usr/sbin/nologin --home-di
 if ! gate primary && grep -q "as their primary group: ${PRIM}" "$EV/gate-primary.log"; then crit F1B-12 pass "standalone 6cf14788 gate FAILS on the primary-group account"
 else crit F1B-12 fail "the standalone gate did not detect the primary-group account"; fi
 userdel "$PRIM"
-gate clean-again && crit F1B-12 pass "gate GO again once the account is removed" || crit F1B-12 fail "gate not GO after cleanup"
+useradd --system --user-group --shell /usr/sbin/nologin --home-dir /nonexistent --no-create-home f1bsupp
+usermod -aG "$RG" f1bsupp
+if ! gate supplementary && grep -q "has non-runtime member(s): f1bsupp" "$EV/gate-supplementary.log"; then crit F1B-12 pass "standalone 6cf14788 gate FAILS on a SUPPLEMENTARY member of the runtime group ($(id f1bsupp))"
+else crit F1B-12 fail "the standalone gate did not detect the supplementary member"; fi
+userdel f1bsupp
+gate clean-again && crit F1B-12 pass "gate GO again once the accounts are removed" || crit F1B-12 fail "gate not GO after cleanup"
+for p in $PRIVATE; do
+  [ -e "$APP/$p" ] && printf '%-45s %s %s acl-entries=%s\n' "$p" "$(own_of "$APP/$p")" "$(mode_of "$APP/$p")" \
+    "$(getfacl -R -p --skip-base --omit-header "$APP/$p" 2>/dev/null | grep -cE '^(default:)?(user|group):[^:]+:' || true)"
+done > "$EV/private-paths.txt"
+cat "$EV/private-paths.txt"
+if awk '{ m = $3; if (substr(m, length(m), 1) != "0") bad = 1 } END { exit bad }' "$EV/private-paths.txt"; then
+  crit F1B-14 pass "every declared private path that exists carries no 'other' bit and no named ACL ($(wc -l < "$EV/private-paths.txt") paths)"
+else crit F1B-14 fail "a private path carries an 'other' bit"; fi
 
 ###############################################################################
 phase "P10 F1B-3: the deploy runner, 6cf14788 over b560005c (submit-approval -> check-approval -> start -> verify)"
