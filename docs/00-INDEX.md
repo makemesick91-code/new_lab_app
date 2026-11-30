@@ -81,7 +81,8 @@ sprint (termasuk arsip `CLAUDE.md`), bagian yang lebih baru dan **secara eksplis
 - Least privilege PostgreSQL (R6; desain terkunci 2026-11-20, belum diimplementasikan, hak produksi belum
   diverifikasi): [database-least-privilege-r6](architecture/database-least-privilege-r6.md), rule 245.
 - Runbook provisioning role R6 (PB-8; **NOT AUTHORISED** sampai ada otorisasi R6-D tersendiri dari owner dan checklist
-  OD-R6-2 yang disetujui; mengutip R6-B4 dan R6-B3c yang belum di-merge):
+  OD-R6-2 yang disetujui; diverifikasi pada `97d10c2c`: R6-B4, R6-B3c, N5 dan follow-up #721 sudah di-merge, belum
+  dirilis):
   [r6-database-role-provisioning-runbook](runbooks/r6-database-role-provisioning-runbook.md).
 - `STALE` (93 dari 163 tabel tidak disebut): [database_schema](database_schema.md), [erd](erd.md),
   [04 Database Schema](ai-knowledge/04_DaengtisiaMS_Database_Schema.md).
