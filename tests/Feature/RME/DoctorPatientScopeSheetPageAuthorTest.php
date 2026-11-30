@@ -377,3 +377,31 @@ it('DPSP-08 resolves the page stamps in a constant number of queries, whatever t
     expect($measure())->toBe($small)
         ->and($small)->toBe(2);
 });
+
+it('DPSP-09 decides a version\'s stamped page rows in one visit query, whatever their number', function () {
+    dpspFlag(true);
+    $f = dpspFixture();
+    $a = test()->dpspUserA;
+    // Six more pages of S1, each written during another readable (completed) visit of B's.
+    foreach (range(1, 6) as $month) {
+        dpspPage($f['s1'], 4 + $month, dpspCompleted(test()->dpspDoctorB, sprintf('2026-0%d-01 03:00:00', $month)));
+    }
+    $book = $f['book'];
+    $book->forceFill(['status' => MedicalRecord::STATUS_FINAL, 'finalized_at' => now()->subHour(), 'finalized_by' => test()->dpspUserB->id])->save();
+    DB::transaction(fn () => app(RmeRecordVersionService::class)->recordFinal($book->fresh(), (int) test()->dpspUserB->id));
+
+    $visitIdQueries = 0;
+    DB::listen(function (QueryExecuted $query) use (&$visitIdQueries): void {
+        if (str_contains($query->sql, '"trx_clinic_visits"."id" in')) {
+            $visitIdQueries++;
+        }
+    });
+
+    $versioned = collect(app(RmeAmendmentService::class)->versionDetailFor($a, $book->fresh(), 1)['pages'])
+        ->where('medical_record_id', $f['s1']->id)
+        ->pluck('page_number')->values()->all();
+
+    // Nine stamped rows of S1 (two by B's live V2, hidden), one authoring-visit query for all of them.
+    expect($versioned)->toBe([3, 4, 5, 6, 7, 8, 9, 10])
+        ->and($visitIdQueries)->toBe(1);
+});

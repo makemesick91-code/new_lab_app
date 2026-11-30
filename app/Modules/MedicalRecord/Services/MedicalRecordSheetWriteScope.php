@@ -192,11 +192,28 @@ class MedicalRecordSheetWriteScope
      */
     public function pageReadable(?User $viewer, ?int $authoredVisitId): bool
     {
-        if ($authoredVisitId === null || $viewer === null || ! $this->doctorScope->encounterScopeAppliesTo($viewer)) {
-            return true;
+        return $authoredVisitId === null || $this->unreadableAuthors($viewer, [$authoredVisitId]) === [];
+    }
+
+    /**
+     * The batch form of pageReadable() for page ROWS each decided by its own
+     * stamp (a version's locked pages, RmeAmendmentService::pagesReadableBy()):
+     * of $authoredVisitIds, the authoring visits $viewer may NOT read, in one
+     * visit query whatever their number. Empty without a viewer, with the flag
+     * OFF and for the exempt roles.
+     *
+     * @param  list<int>  $authoredVisitIds
+     * @return list<int>
+     */
+    public function unreadableAuthors(?User $viewer, array $authoredVisitIds): array
+    {
+        $authoredVisitIds = array_values(array_unique(array_map('intval', $authoredVisitIds)));
+
+        if ($authoredVisitIds === [] || $viewer === null || ! $this->doctorScope->encounterScopeAppliesTo($viewer)) {
+            return [];
         }
 
-        return $this->readableVisitIds($viewer, [$authoredVisitId]) === [$authoredVisitId];
+        return array_values(array_diff($authoredVisitIds, $this->readableVisitIds($viewer, $authoredVisitIds)));
     }
 
     /**

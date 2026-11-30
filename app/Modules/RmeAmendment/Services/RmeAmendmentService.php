@@ -1087,8 +1087,12 @@ final class RmeAmendmentService
      * sheet readable, and a stamped page's authoring encounter readable, on the
      * book and on a per-visit sheet alike — §2.12 (b)), so the
      * version page never lists a page another doctor wrote during an encounter
-     * the reader may not read. Every page, unchanged, otherwise. One lookup per
-     * distinct sheet.
+     * the reader may not read. Every page, unchanged, otherwise. Each row is
+     * decided by its own stamp, as its image route decides it (viewHandwritingPage
+     * = the sheet's `view` and pageReadable() of the row's author): one lookup and
+     * one `view` per distinct sheet, and ONE visit query for every stamped row
+     * (MedicalRecordSheetWriteScope::unreadableAuthors(), the readable-visit
+     * lookup unreadablePages() uses), whatever the page count.
      *
      * @param  list<array<string, mixed>>  $pages
      * @return list<array<string, mixed>>
@@ -1099,15 +1103,24 @@ final class RmeAmendmentService
             return $pages;
         }
 
+        $authorOf = static fn (array $page): ?int => isset($page['authored_clinic_visit_id']) ? (int) $page['authored_clinic_visit_id'] : null;
+        $unreadable = array_flip(app(MedicalRecordSheetWriteScope::class)->unreadableAuthors(
+            $user,
+            array_values(array_filter(array_map($authorOf, $pages), static fn (?int $id): bool => $id !== null)),
+        ));
         $sheets = [];
 
-        return array_values(array_filter($pages, function (array $page) use ($user, &$sheets): bool {
+        return array_values(array_filter($pages, function (array $page) use ($user, &$sheets, $authorOf, $unreadable): bool {
             $sheetId = (int) ($page['medical_record_id'] ?? 0);
-            $sheets[$sheetId] ??= $this->amendments->findSubject(RmeRecordVersion::SUBJECT_MEDICAL_RECORD, $sheetId) ?? false;
-            $author = isset($page['authored_clinic_visit_id']) ? (int) $page['authored_clinic_visit_id'] : null;
 
-            return $sheets[$sheetId] instanceof MedicalRecord
-                && Gate::forUser($user)->allows('viewHandwritingPage', [$sheets[$sheetId], $author]);
+            if (! array_key_exists($sheetId, $sheets)) {
+                $sheet = $this->amendments->findSubject(RmeRecordVersion::SUBJECT_MEDICAL_RECORD, $sheetId);
+                $sheets[$sheetId] = $sheet instanceof MedicalRecord && Gate::forUser($user)->allows('view', $sheet);
+            }
+
+            $author = $authorOf($page);
+
+            return $sheets[$sheetId] && ($author === null || ! isset($unreadable[$author]));
         }));
     }
 
