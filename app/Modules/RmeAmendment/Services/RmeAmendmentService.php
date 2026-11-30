@@ -1082,7 +1082,8 @@ final class RmeAmendmentService
      * page of the patient's book, §5.5), the ones $user may open: while the
      * encounter scope applies to the reader, a page is kept only when its own
      * route would serve it (MedicalRecordPolicy::viewHandwritingPage: the page's
-     * sheet readable, and a book page's authoring encounter readable), so the
+     * sheet readable, and a stamped page's authoring encounter readable, on the
+     * book and on a per-visit sheet alike — §2.12 (b)), so the
      * version page never lists a page another doctor wrote during an encounter
      * the reader may not read. Every page, unchanged, otherwise. One lookup per
      * distinct sheet.
@@ -1190,10 +1191,10 @@ final class RmeAmendmentService
      * Rule 240 §9.5 — a sheet's RM pages as the RME print ($embedBinary) or the
      * cashier's clinical summary shows them, with its correction pointers, both
      * as this viewer may read their labels. The views print these as given.
-     * Rule 243 §2.8 — under the doctor encounter scope, a page of the BOOK that
+     * Rule 243 §2.8 and §2.12 (b) — under the doctor encounter scope, a page that
      * another doctor wrote during an encounter the viewer may not read is not
-     * printed (MedicalRecordSheetWriteScope::readableBookPages(); unchanged with
-     * the flag OFF).
+     * printed, on the book and on a per-visit sheet alike
+     * (MedicalRecordSheetWriteScope::readablePages(); unchanged with the flag OFF).
      *
      * @return array{rmPagesForReader: Collection<int|string, array<string, mixed>>, correctionPointersForReader: list<string>}
      */
@@ -1204,8 +1205,7 @@ final class RmeAmendmentService
         }
 
         $pages = $sheet->orderedHandwritingPages($embedBinary)->filter(fn (array $page): bool => (bool) $page['has_content']);
-        $sheetScope = app(MedicalRecordSheetWriteScope::class);
-        $pages = $sheetScope->readableBookPages($viewer, $sheet, $pages, $sheetScope->scopedBookId($viewer, (int) $sheet->patient_id));
+        $pages = app(MedicalRecordSheetWriteScope::class)->readablePages($viewer, $sheet, $pages);
 
         return [
             'rmPagesForReader' => $this->correctionPagesFor($viewer, $pages),

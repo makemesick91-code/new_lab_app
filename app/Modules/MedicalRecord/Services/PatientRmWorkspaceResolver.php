@@ -160,9 +160,11 @@ class PatientRmWorkspaceResolver
      * viewer may read ({@see sheetsForPatient()}), numbered in that viewer's own
      * sequence, so a page of a sheet the doctor may not open is never listed and
      * the page indices the workspace and the save redirect use agree. Rule 243
-     * §2.8 — and of the BOOK only the pages whose authoring encounter the viewer
-     * may read (MedicalRecordSheetWriteScope::readableBookPages(), on rule 240's
-     * author stamp; unchanged with the encounter scope OFF).
+     * §2.8 and §2.12 (b) — and of every sheet, the book and a per-visit sheet
+     * alike, only the stamped pages whose authoring encounter the viewer may read
+     * (MedicalRecordSheetWriteScope::readablePages(), on rule 240's author stamp;
+     * the stamps of all the sheets resolved once; unchanged with the encounter
+     * scope OFF).
      *
      * @return Collection<int, array<string, mixed>>
      */
@@ -172,12 +174,12 @@ class PatientRmWorkspaceResolver
         $virtualIndex = 1;
         $sheetScope = $viewer !== null ? app(MedicalRecordSheetWriteScope::class) : null;
         $sheets = $this->sheetsForPatient($patientId, $viewer);
-        $bookId = $sheetScope?->scopedBookId($viewer, $patientId);
+        $unreadable = $sheetScope?->unreadablePages($viewer, $sheets);
 
         foreach ($sheets as $sheet) {
             $pages = $sheet->orderedHandwritingPages();
 
-            foreach ($sheetScope?->readableBookPages($viewer, $sheet, $pages, $bookId) ?? $pages as $page) {
+            foreach ($sheetScope?->readablePages($viewer, $sheet, $pages, $unreadable) ?? $pages as $page) {
                 $virtualPages->push(array_merge($page, [
                     'virtual_page_number' => $virtualIndex,
                     'medical_record_id' => $sheet->id,

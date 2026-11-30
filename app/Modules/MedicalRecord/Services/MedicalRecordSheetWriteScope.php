@@ -32,9 +32,10 @@ use Illuminate\Support\Collection;
  *
  * LISTS ({@see readableSheets()}, PR A3): the workspace's sheet navigation,
  * document rail and handwriting page sequence keep exactly the sheets READ
- * admits for the viewer; of the BOOK, only the pages whose authoring encounter
- * the viewer may read ({@see readableBookPages()}, {@see bookPageReadable()};
- * rule 243 §2.8, on M3.3's author stamp).
+ * admits for the viewer; of every sheet — the BOOK and a per-visit sheet alike —
+ * only the stamped pages whose authoring encounter the viewer may read
+ * ({@see readablePages()}, {@see pageReadable()}; rule 243 §2.8 and §2.12
+ * precondition (b), on M3.3's author stamp).
  */
 class MedicalRecordSheetWriteScope
 {
@@ -43,7 +44,7 @@ class MedicalRecordSheetWriteScope
     public function __construct(
         private readonly DoctorPatientScopeService $doctorScope,
         private readonly PatientRmWorkspaceResolver $workspace,
-        // Rule 243 §2.8 — the book pages' author stamps (rule 240 §4.4).
+        // Rule 243 §2.8 / §2.12 (b) — every sheet's page author stamps (rule 240 §4.4).
         private readonly MedicalRecordHandwritingRepositoryInterface $handwritings,
     ) {}
 
@@ -106,70 +107,96 @@ class MedicalRecordSheetWriteScope
     }
 
     /**
-     * Rule 243 §2.8 (closed once M3.3 is in the base) — of the page entries of
+     * Rule 243 §2.8, widened by §2.12 precondition (b) — of the page entries of
      * $sheet (MedicalRecord::orderedHandwritingPages()), the ones $viewer may
-     * read. The BOOK is read patient-level, but each of its pages carries the
-     * encounter that wrote it (rule 240 §4.4, `authored_clinic_visit_id`): while
-     * the encounter scope applies to the viewer, a stamped page is listed only
-     * when every encounter that wrote it is a visit the viewer may read
-     * (DoctorPatientScopeService::listsVisitFor()), so a page another doctor
-     * wrote during an encounter the viewer may not read is never listed. A page
-     * with no stamp (written before rule 240, its encounter never recorded)
-     * stays patient-level, like the book. A per-visit sheet's pages follow their
-     * sheet, which readableSheets() already decided. Unchanged without a viewer,
-     * with the flag OFF and for the exempt roles. $bookId is scopedBookId(),
-     * resolved ONCE by the caller (a bookless patient included, A3a review
-     * LOW-2), so a sheet costs no book lookup; two stamp queries and one visit
-     * query for the book, whatever its page count.
+     * read. Every page written since rule 240 carries the encounter that wrote it
+     * (§4.4, `authored_clinic_visit_id`): while the encounter scope applies to
+     * the viewer, a stamped page — of the BOOK or of a per-visit sheet — is
+     * listed only when every encounter that wrote it is a visit the viewer may
+     * read (DoctorPatientScopeService::listsVisitFor()), so a page another doctor
+     * wrote during an encounter the viewer may not read is never listed, also
+     * when it was written in place on a per-visit sheet the viewer may read (two
+     * own visits of one patient the same day). A page with no stamp (written
+     * before rule 240, its encounter never recorded) keeps its sheet's rule: the
+     * book's stays patient-level, a per-visit sheet's follows that sheet, which
+     * readableSheets() already decided. Unchanged without a viewer, with the flag
+     * OFF and for the exempt roles. $unreadable is unreadablePages() of the
+     * caller's whole list of sheets, resolved ONCE (a list costs two stamp
+     * queries and one visit query whatever its sheet and page count); without it
+     * this one sheet's stamps are resolved here.
      *
      * @param  Collection<int, array<string, mixed>>  $pages
+     * @param  array<int, array<int, true>>|null  $unreadable
      * @return Collection<int, array<string, mixed>>
      */
-    public function readableBookPages(?User $viewer, MedicalRecord $sheet, Collection $pages, ?int $bookId): Collection
+    public function readablePages(?User $viewer, MedicalRecord $sheet, Collection $pages, ?array $unreadable = null): Collection
     {
-        if ($viewer === null || $bookId === null || (int) $sheet->getKey() !== $bookId
-            || ! $this->doctorScope->encounterScopeAppliesTo($viewer)) {
+        if ($viewer === null || ! $this->doctorScope->encounterScopeAppliesTo($viewer)) {
             return $pages;
         }
 
-        $authors = $this->handwritings->pageAuthors((int) $sheet->getKey());
-        $readable = $this->readableVisitIds($viewer, array_merge([], ...array_values($authors)));
+        $hidden = ($unreadable ?? $this->unreadablePages($viewer, collect([$sheet])))[(int) $sheet->getKey()] ?? [];
 
         return $pages
-            ->filter(fn (array $page): bool => array_diff($authors[(int) $page['page_number']] ?? [], $readable) === [])
+            ->reject(fn (array $page): bool => isset($hidden[(int) $page['page_number']]))
             ->values();
     }
 
     /**
-     * The patient's book id for readableBookPages() while the encounter scope
-     * applies to $viewer (one lookup); null otherwise, or when there is no book —
-     * then nothing is filtered.
+     * The stamped pages of $sheets that $viewer may NOT read (one of the
+     * encounters that wrote the page is a visit the viewer may not read), keyed
+     * by sheet id and page number. Empty without a viewer, with the flag OFF and
+     * for the exempt roles. Two stamp queries
+     * (MedicalRecordHandwritingRepositoryInterface::pageAuthorsFor()) and one
+     * visit query, whatever the number of sheets and pages.
+     *
+     * @param  Collection<int, MedicalRecord>  $sheets
+     * @return array<int, array<int, true>>
      */
-    public function scopedBookId(?User $viewer, int $patientId): ?int
+    public function unreadablePages(?User $viewer, Collection $sheets): array
     {
-        return $viewer !== null && $this->doctorScope->encounterScopeAppliesTo($viewer)
-            ? $this->bookIdFor($patientId)
-            : null;
+        if ($viewer === null || $sheets->isEmpty() || ! $this->doctorScope->encounterScopeAppliesTo($viewer)) {
+            return [];
+        }
+
+        $authors = $this->handwritings->pageAuthorsFor(
+            $sheets->map(fn (MedicalRecord $sheet): int => (int) $sheet->getKey())->values()->all(),
+        );
+
+        $authoringVisitIds = [];
+        foreach ($authors as $pageAuthors) {
+            foreach ($pageAuthors as $visitIds) {
+                array_push($authoringVisitIds, ...$visitIds);
+            }
+        }
+
+        $readable = $this->readableVisitIds($viewer, $authoringVisitIds);
+        $hidden = [];
+
+        foreach ($authors as $sheetId => $pageAuthors) {
+            foreach ($pageAuthors as $pageNumber => $visitIds) {
+                if (array_diff($visitIds, $readable) !== []) {
+                    $hidden[$sheetId][$pageNumber] = true;
+                }
+            }
+        }
+
+        return $hidden;
     }
 
     /**
-     * The per-record twin of readableBookPages() for ONE stored page row of
-     * $sheet written by $authoredVisitId (MedicalRecordPolicy::viewHandwritingPage,
-     * the page image routes): false only for a stamped page of the BOOK whose
+     * The per-record twin of readablePages() for ONE stored page row written by
+     * $authoredVisitId (MedicalRecordPolicy::viewHandwritingPage, the page image
+     * routes), on whichever sheet it sits: false only for a stamped page whose
      * authoring visit the viewer may not read while the encounter scope applies.
      */
-    public function bookPageReadable(?User $viewer, MedicalRecord $sheet, ?int $authoredVisitId): bool
+    public function pageReadable(?User $viewer, ?int $authoredVisitId): bool
     {
-        if ($authoredVisitId === null || $viewer === null || ! $this->doctorScope->encounterScopeAppliesTo($viewer) || ! $this->isTheBook($sheet)) {
+        if ($authoredVisitId === null || $viewer === null || ! $this->doctorScope->encounterScopeAppliesTo($viewer)) {
             return true;
         }
 
         return $this->readableVisitIds($viewer, [$authoredVisitId]) === [$authoredVisitId];
-    }
-
-    private function isTheBook(MedicalRecord $sheet): bool
-    {
-        return ! $this->isNotTheBook($sheet, $this->bookIdFor((int) $sheet->patient_id));
     }
 
     /**

@@ -110,14 +110,15 @@ class MedicalRecordPolicy
     }
 
     /**
-     * Rule 243 §2.8 (closed once M3.3 is in the base) — ONE stored handwriting
-     * page of a readable sheet, written by $authoredVisitId (rule 240 §4.4's
-     * author stamp; null for a page written before rule 240). With the
-     * encounter scope applying to a Doctor, a stamped page of the patient's BOOK
-     * is served only when its authoring visit is one the viewer may read
-     * (MedicalRecordSheetWriteScope::bookPageReadable(), the twin of the page
+     * Rule 243 §2.8 (closed once M3.3 is in the base), widened by §2.12
+     * precondition (b) — ONE stored handwriting page of a readable sheet,
+     * written by $authoredVisitId (rule 240 §4.4's author stamp; null for a page
+     * written before rule 240). With the encounter scope applying to a Doctor, a
+     * stamped page — of the patient's BOOK or of a per-visit sheet — is served
+     * only when its authoring visit is one the viewer may read
+     * (MedicalRecordSheetWriteScope::pageReadable(), the twin of the page
      * sequence's filter), else 404 like a missing page. With the flag OFF, for
-     * every other account and for every other page: exactly `view`.
+     * every other account and for an unstamped page: exactly `view`.
      */
     public function viewHandwritingPage(User $user, MedicalRecord $medicalRecord, ?int $authoredVisitId = null): Response|bool
     {
@@ -127,7 +128,7 @@ class MedicalRecordPolicy
             return $view;
         }
 
-        return app(MedicalRecordSheetWriteScope::class)->bookPageReadable($user, $medicalRecord, $authoredVisitId)
+        return app(MedicalRecordSheetWriteScope::class)->pageReadable($user, $authoredVisitId)
             ? $view
             : Response::denyAsNotFound();
     }

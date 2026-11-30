@@ -977,6 +977,13 @@ return [
         // requester included), the PTM banner never describing another doctor's
         // encounter; flag OFF parity. Same `DoctorPatientScope` token.
         'tests/Feature/RME/DoctorPatientScopeAmendmentSurfacesTest.php',
+        // Rule 243 §2.12 precondition (b) for ON — the author-stamp filter on
+        // EVERY sheet: a per-visit sheet's page written during another doctor's
+        // live encounter is neither listed nor served (sequence, both image
+        // routes, version page, print; bookless patient, own mode), the writer
+        // and the exempt roles unchanged, the stamps resolved in a constant
+        // number of queries; flag OFF parity. Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeSheetPageAuthorTest.php',
         // PR A4 (rule 243 §2.13) — with the flag ON a doctor change on a queued
         // visit or a cancel ends the former doctor's auto_visit row (reason,
         // audited ids only) and an in_progress move only follows its own doctor

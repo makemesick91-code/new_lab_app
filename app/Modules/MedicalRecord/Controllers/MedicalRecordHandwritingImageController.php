@@ -33,10 +33,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * a missing or tampered object answers 404, like an absent one; a storage read
  * fault answers 503.
  *
- * Rule 243 §2.8 — a page is asked as itself (MedicalRecordPolicy::
- * viewHandwritingPage, `view` plus, under the doctor encounter scope, the book
- * page's authoring encounter), so the image route serves exactly the pages the
- * workspace lists.
+ * Rule 243 §2.8 and §2.12 (b) — a page is asked as itself (MedicalRecordPolicy::
+ * viewHandwritingPage, `view` plus, under the doctor encounter scope, a stamped
+ * page's authoring encounter, on the book and on a per-visit sheet alike), so the
+ * image route serves exactly the pages the workspace lists.
  *
  * Rule 243 §3 (memo M3.1, PR C2) — page 1 (this table's `legacy` row) carries
  * the biodata band: a Doctor receives a copy with the address, phone/WhatsApp,

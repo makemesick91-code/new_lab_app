@@ -1,5 +1,5 @@
 ---
-description: DMS-RME-COMPREHENSIVE-CLOSURE-1 memo M2.1/M2.2 + M2.4 + M3.1 (rule 243) — doctor encounter scope, no doctor downloads, doctor-visible fields. §1 (PR "B — downloads", owner revision of rule 93 §12, 2026-11-17) refuses a Doctor the legacy RME print/export/source PDF, the legacy odontogram source PDF and the PTM print through the one rule 138 print-deny authority (403, audited, ids only); doctors keep reading archives as inline page images; prescription print stays; Front Office, Admin Klinik and Supervisor RME keep printing. Not behind the encounter-scope flag. §2 (PR A1) adds the doctor encounter scope behind `rme.doctor_encounter_scope` (risky, default OFF): in-service window, read modes NONE/OWN/HISTORY, 404 out of scope, writes only on the own in-service encounter; §2.10 (PR A2) puts the published legacy RME and legacy odontogram archives under it (read only inside an own in-service encounter, 404 outside, lists mirroring records). §2.11 (PRs A3a, A3b) opens the patient's RM workspace by read mode (history, or own = the after-service workspace limited to the doctor's own sheets), filters its sheet navigation, document rail and book pages by the sheet read rule, keeps the consent banner and the book's anchor from naming a visit the doctor may not read, and lets a doctor in an own in-service encounter start the book on an anchor they may not read (`startBook` = the `appendPage` rule); A3b scopes the unified RM pages, the prescription history and the follow-up / odontogram parent links the same way. §2.12 (integration onto M3.3 + PTM) filters the book's pages by rule 240's author stamp, keeps a book on an unreadable anchor's versions and amendments from the doctor and the PTM banner from describing another doctor's encounter. §2.13 (PR A4), flag ON only: an in_progress visit moves only into the room its own doctor is online in, keeping its doctor, and any other move is refused (rule 228 §4 extended, Super Admin bound); a doctor change on a queued visit or a cancel ends the former doctor's now-stale auto_visit assignment (unassigned_at + reason code, audited ids only); `rme:doctor-assignments-reconcile` (dry run counts and visit ids; `--apply --confirm-plan=<digest>` sets unassigned_at only) also reports stale open visits and roomless pre-exam anchors; the room gate picks the doctor's working visit on the server, the workflow tabs never show an unreadable anchor, and another doctor's roomless pre-exam visit answers 404. §3 (PRs C1, C2; not behind the flag) decides the doctor-visible patient fields in `PatientIdentityPresenter` (a Doctor: name, RM number, place/date of birth, age, occupation, planned treatment, gender; never phone, WhatsApp, email, address or NIK), masks the NIK and hides the addresses on the doctor's consent page, draws a new RM page 1 with the allowed fields only and streams an old page 1 to a doctor with the hidden biodata cells blanked.
+description: DMS-RME-COMPREHENSIVE-CLOSURE-1 memo M2.1/M2.2 + M2.4 + M3.1 (rule 243) — doctor encounter scope, no doctor downloads, doctor-visible fields. §1 (PR "B — downloads", owner revision of rule 93 §12, 2026-11-17) refuses a Doctor the legacy RME print/export/source PDF, the legacy odontogram source PDF and the PTM print through the one rule 138 print-deny authority (403, audited, ids only); doctors keep reading archives as inline page images; prescription print stays; Front Office, Admin Klinik and Supervisor RME keep printing. Not behind the encounter-scope flag. §2 (PR A1) adds the doctor encounter scope behind `rme.doctor_encounter_scope` (risky, default OFF): in-service window, read modes NONE/OWN/HISTORY, 404 out of scope, writes only on the own in-service encounter; §2.10 (PR A2) puts the published legacy RME and legacy odontogram archives under it (read only inside an own in-service encounter, 404 outside, lists mirroring records). §2.11 (PRs A3a, A3b) opens the patient's RM workspace by read mode (history, or own = the after-service workspace limited to the doctor's own sheets), filters its sheet navigation, document rail and book pages by the sheet read rule, keeps the consent banner and the book's anchor from naming a visit the doctor may not read, and lets a doctor in an own in-service encounter start the book on an anchor they may not read (`startBook` = the `appendPage` rule); A3b scopes the unified RM pages, the prescription history and the follow-up / odontogram parent links the same way. §2.12 (integration onto M3.3 + PTM) filters every sheet's pages, the book's and a per-visit sheet's, by rule 240's author stamp, keeps a book on an unreadable anchor's versions and amendments from the doctor and the PTM banner from describing another doctor's encounter. §2.13 (PR A4), flag ON only: an in_progress visit moves only into the room its own doctor is online in, keeping its doctor, and any other move is refused (rule 228 §4 extended, Super Admin bound); a doctor change on a queued visit or a cancel ends the former doctor's now-stale auto_visit assignment (unassigned_at + reason code, audited ids only); `rme:doctor-assignments-reconcile` (dry run counts and visit ids; `--apply --confirm-plan=<digest>` sets unassigned_at only) also reports stale open visits and roomless pre-exam anchors; the room gate picks the doctor's working visit on the server, the workflow tabs never show an unreadable anchor, and another doctor's roomless pre-exam visit answers 404. §3 (PRs C1, C2; not behind the flag) decides the doctor-visible patient fields in `PatientIdentityPresenter` (a Doctor: name, RM number, place/date of birth, age, occupation, planned treatment, gender; never phone, WhatsApp, email, address or NIK), masks the NIK and hides the addresses on the doctor's consent page, draws a new RM page 1 with the allowed fields only and streams an old page 1 to a doctor with the hidden biodata cells blanked.
 globs:
   - "app/Modules/RME/Services/DoctorRoomScopeService.php"
   - "app/Modules/LegacyRme/Controllers/LegacyRmeRecordController.php"
@@ -443,20 +443,24 @@ added by their own PRs.
 12. **On the surfaces of M3.3 (rule 240) and the PTM (rule 241) — integration of this series onto them.** With the
     flag ON, for a scoped Doctor (`encounterScopeAppliesTo()`; the exempt roles, other accounts and the flag OFF
     answer every point below exactly as before):
-    - **The book's pages follow their author stamp** (closes item 8's precondition). The book is read
-      patient-level, but every page written since rule 240 names the encounter that wrote it (§4.4,
-      `authored_clinic_visit_id`). `MedicalRecordSheetWriteScope::readableBookPages()` (a list; the stamps in two
-      queries through `MedicalRecordHandwritingRepositoryInterface::pageAuthors()`, the authoring visits in one) and
-      `bookPageReadable()` (one row) keep a stamped page of the BOOK only when every encounter that wrote it is a
-      visit the doctor may read (`listsVisitFor()`); an unstamped page (written before rule 240, its encounter never
-      recorded) stays patient-level like the book; a per-visit sheet's pages follow their sheet. Applied to the
-      workspace page sequence and the save redirect's focus (`orderedHandwritingBookForPatient($viewer)`), the page
-      image routes (`rme.handwritings.image`, `rme.handwriting-pages.image` through
-      `MedicalRecordPolicy::viewHandwritingPage` = `view` plus the page's author; 404 for a refused page, the
-      out-of-scope 403 of rule 240 §8.10(a) unchanged), a version page's locked pages
-      (`RmeAmendmentService::versionDetailFor()`) and the RME print/PDF of a visit whose sheet is the book
-      (`sheetPagesFor()`). A correction page appended by an approved amendment carries the amended encounter as
-      its author, so it shows exactly where its full label does (rule 240 §9.5).
+    - **Every sheet's pages follow their author stamp** (closes item 8's precondition; widened from the book to
+      every sheet by precondition (b) below). The book is read patient-level and a per-visit sheet by its own
+      visit, but every page written since rule 240 names the encounter that wrote it (§4.4,
+      `authored_clinic_visit_id`). `MedicalRecordSheetWriteScope::readablePages()` (a list; `unreadablePages()`
+      resolves the stamps of a whole list of sheets in two queries through
+      `MedicalRecordHandwritingRepositoryInterface::pageAuthorsFor()` and the authoring visits in one, whatever the
+      sheet and page count) and `pageReadable()` (one row) keep a stamped page — of the BOOK or of a per-visit
+      sheet — only when every encounter that wrote it is a visit the doctor may read (`listsVisitFor()`); an
+      unstamped page (written before rule 240, its encounter never recorded) keeps its sheet's rule: the book's
+      stays patient-level, a per-visit sheet's follows that sheet. Applied to the workspace page sequence and the
+      save redirect's focus (`orderedHandwritingBookForPatient($viewer)`), the page image routes
+      (`rme.handwritings.image`, `rme.handwriting-pages.image` through `MedicalRecordPolicy::viewHandwritingPage` =
+      `view` plus the page's author; 404 for a refused page, the out-of-scope 403 of rule 240 §8.10(a) unchanged),
+      a version page's locked pages (`RmeAmendmentService::versionDetailFor()`) and the RME print/PDF of a visit
+      (`sheetPagesFor()`). In own mode this also hides a page of the doctor's own sheet that another doctor's
+      encounter wrote (flag-OFF co-authoring), as on the book. A correction page appended by an approved
+      amendment carries the amended encounter as its author, so it shows exactly where its full label does (rule
+      240 §9.5).
     - **A sheet's content is read with `viewAnchorContent`.** `RmeRecordVersionService::readAbility()` names it for
       a sheet (`view` for a chart, which already follows its visit): the version history and version pages
       (`versionsFor()`, `version()`, `versionHistoryFor()`) and every amendment surface (`maySeeSubject()`,
@@ -494,15 +498,22 @@ added by their own PRs.
       from the book's patient-level `view` (needs `history`), so the next clinical day the amendment page, the version
       list and cancel answer 404 and the amendment stays pending. Decide the book's anchor content on the anchor
       visit (`listsVisitFor(anchor)` plus the existing view/branch/document scope) instead, with a test, before ON.
-      (b) The author-stamp filter covers only the BOOK: a per-visit sheet page written in place during another
-      doctor's live encounter (two own visits of one patient the same day) is listed and served to a doctor in
+      (b) The author-stamp filter covered only the BOOK: a per-visit sheet page written in place during another
+      doctor's live encounter (two own visits of one patient the same day) was listed and served to a doctor in
       `history`; filter stamped pages of every sheet (unstamped stay patient-level) or require an in-place save to
-      target the live encounter's own sheet, before ON.
+      target the live encounter's own sheet, before ON — **done** with the first option (the read side, the
+      first bullet above), which also covers the pages already written (including any written with the flag OFF)
+      and changes no write path; the write-side option was not built.
     - **Tests.** `tests/Feature/RME/DoctorPatientScopeAmendmentSurfacesTest.php` (token `DoctorPatientScope`,
       declared in `critical_gate_mandatory_suites`): the book's pages by author (sequence, page route, the writer and
       the exempt roles, version page, print), versions and amendments of a book on an unreadable anchor (requester
       404, cancel refused, the doctor of record and Supervisor RME kept, no "Amandemen" block), the PTM banner;
-      flag OFF parity per surface.
+      flag OFF parity per surface. Precondition (b):
+      `tests/Feature/RME/DoctorPatientScopeSheetPageAuthorTest.php` (same token, declared in
+      `critical_gate_mandatory_suites`): a per-visit sheet's page written during another doctor's live encounter
+      neither listed nor served (sequence, both image routes, version page, print), a bookless patient, own mode,
+      the page listed once its encounter is past the pre-exam stage, the writer and the exempt roles unchanged,
+      the stamp queries constant in the sheet count; flag OFF parity.
 13. **Revocation, the reconcile command and the A3 preconditions (PR A4).** Everything here applies with the flag ON
     only; with it OFF `assignRoom`, the cancel, the room gate and the workspace are exactly as before. Revises rule
     228 §4 (OD-5-3) for the flag ON (REVISED IN PART marker there).
