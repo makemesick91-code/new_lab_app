@@ -1,0 +1,87 @@
+# F1-B full-pass harness (owner directive "PACK 66 DECISIONS AND PARALLEL EXECUTION" §2, D-1 option (b)).
+# Validation branch only: never on the base branch, never on a pull request.
+#
+# Disposable, synthetic, network-isolated:
+#   - A fresh GitHub-hosted runner (zero cost, public repository), discarded afterwards.
+#   - The runner builds an Ubuntu 24.04 root filesystem WHILE it has network, warms the composer and npm caches,
+#     then boots it as a systemd-nspawn container with --private-network (loopback only: no route, no resolver).
+#     The container alone carries the production hostname and, on a dummy interface inside its own network
+#     namespace, the production address (both read at run time from deploy/production-host.conf of the tested
+#     commit; nothing new is written here). The runner's own hostname and network are untouched.
+#   - Host-side defence in depth: an nftables table on the runner drops and counts any packet to the production
+#     address or the frozen legacy address, installed before anything else runs.
+#   - The deployed trees come from the git OBJECTS of 6cf14788 (tested) and b560005c (earlier release), never from
+#     this branch's head. Every credential, key, approval and database is synthetic and generated per run.
+# Trigger: push to this one validation branch, or a manual dispatch. Permissions: contents: read.
+name: f1b-full-runner
+
+on:
+  push:
+    branches:
+      - validation/f1b-full-runner
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: f1b-full-runner-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  F1B_TESTED_SHA: 6cf14788bee24d4c3304ce2977071518f1253a20
+  F1B_EARLIER_SHA: b560005cd92eec3e9895268b08e2208d0884180e
+
+jobs:
+  full-pass:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Host-side defence in depth (nftables drop + counters for the production and legacy addresses)
+        run: sudo bash deploy/f1b-full-runner/host-guard.sh install "$GITHUB_WORKSPACE"
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0 (= v2)
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          coverage: none
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Warm the offline package caches (runner side, network; no credential enters the container)
+        run: bash deploy/f1b-full-runner/warm-caches.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/f1b-cache"
+
+      - name: Build the synthetic host root filesystem (runner side, network)
+        run: |
+          sudo bash deploy/f1b-full-runner/build-rootfs.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/f1b-cache" \
+            "$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")" "$(readlink -f "$(command -v composer)")"
+
+      - name: Boot the isolated container and run the full pass (no network inside)
+        run: sudo bash deploy/f1b-full-runner/boot-and-run.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/f1b-out"
+
+      - name: Host-side counters (final)
+        if: success() || failure()
+        run: sudo bash deploy/f1b-full-runner/host-guard.sh report "$GITHUB_WORKSPACE"
+
+      - name: Make the synthetic evidence readable for upload
+        if: success() || failure()
+        run: sudo chmod -R a+rX "$RUNNER_TEMP/f1b-out" || true
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: success() || failure()
+        with:
+          name: f1b-full-runner-evidence
+          path: ${{ runner.temp }}/f1b-out/evidence
+          retention-days: 14
+          if-no-files-found: warn

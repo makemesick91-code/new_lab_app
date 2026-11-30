@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# F1-B full-pass harness — build the synthetic host's root filesystem on the DISPOSABLE runner while it has network.
+#
+#   build-rootfs.sh <workspace> <warmed cache dir> <node 22 install dir> <composer phar>
+#
+# Produces /var/lib/machines/f1b: Ubuntu 24.04 (noble) with systemd, PHP 8.3 + php-fpm, nginx, PostgreSQL 16, git,
+# acl, sudo, openssh-client (ssh-keygen), nftables, inotify-tools; Node 22 and Composer 2 copied from the runner;
+# the build identity with the offline package caches; and a local bare origin whose base branch carries the
+# OBJECTS of the tested commit plus three synthetic commits with exactly the tested tree. After this step the
+# file system holds no resolver configuration: the container boots with no network at all.
+set -euo pipefail
+[ "${GITHUB_ACTIONS:-}" = true ] && [ "$(id -u)" = 0 ] || { echo "refusing: only as root on a disposable GitHub-hosted runner"; exit 2; }
+WS="${1:?workspace}"
+CACHE="${2:?cache dir}"
+NODE_DIR="${3:?node install dir}"
+COMPOSER_BIN="${4:?composer phar}"
+TESTED="${F1B_TESTED_SHA:?}"
+EARLIER="${F1B_EARLIER_SHA:?}"
+ROOT=/var/lib/machines/f1b
+MIRROR=http://azure.archive.ubuntu.com/ubuntu
+g() { git -c safe.directory='*' "$@"; }
+
+AUTHF="$(mktemp)"
+g -C "$WS" show "${TESTED}:deploy/production-host.conf" > "$AUTHF"
+av() { grep -E "^$1=" "$AUTHF" | tail -n 1 | cut -d= -f2- | sed 's/^"//; s/"$//'; }
+PROD_HOST="$(av DMS_PRODUCTION_HOSTNAME)"
+BASE="$(av DMS_PRODUCTION_DEPLOY_BRANCH)"
+BUILD_USER="$(av DMS_PRODUCTION_BUILD_USER)"
+BUILD_HOME="$(av DMS_PRODUCTION_BUILD_HOME)"
+
+echo "== runner tools"
+DEBIAN_FRONTEND=noninteractive apt-get -qq update
+DEBIAN_FRONTEND=noninteractive apt-get -qq install -y debootstrap systemd-container >/dev/null
+systemd-nspawn --version | head -n 1
+
+echo "== debootstrap noble (minbase) into ${ROOT}"
+rm -rf "$ROOT"
+mkdir -p "$(dirname "$ROOT")"
+debootstrap --variant=minbase --components=main,universe noble "$ROOT" "$MIRROR" > /tmp/f1b-debootstrap.log 2>&1 \
+  || { tail -n 50 /tmp/f1b-debootstrap.log; exit 1; }
+cat > "$ROOT/etc/apt/sources.list" <<EOF
+deb ${MIRROR} noble main universe
+deb ${MIRROR} noble-updates main universe
+deb ${MIRROR} noble-security main universe
+EOF
+printf '#!/bin/sh\nexit 101\n' > "$ROOT/usr/sbin/policy-rc.d"
+chmod 0755 "$ROOT/usr/sbin/policy-rc.d"
+
+in_root() { systemd-nspawn -q --register=no --resolv-conf=copy-host -D "$ROOT" --pipe -- "$@"; }
+
+echo "== packages (build time only; the booted container has no network)"
+PKGS="systemd systemd-sysv dbus ca-certificates curl git sudo acl iproute2 nftables procps psmisc inotify-tools
+ openssh-client unzip xz-utils tzdata util-linux bsdutils findutils coreutils
+ php8.3-cli php8.3-fpm php8.3-common php8.3-pgsql php8.3-mbstring php8.3-xml php8.3-curl php8.3-zip
+ php8.3-bcmath php8.3-gd php8.3-intl php8.3-gmp php8.3-readline php8.3-opcache
+ nginx postgresql-16 postgresql-client-16"
+# shellcheck disable=SC2086
+in_root bash -c "export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8; apt-get -qq update && apt-get -qq -o Dpkg::Use-Pty=0 install -y --no-install-recommends $(echo $PKGS) >/var/log/f1b-apt.log 2>&1 || { tail -n 60 /var/log/f1b-apt.log; exit 1; }"
+in_root bash -c 'php --version | head -n 1; nginx -v 2>&1; /usr/lib/postgresql/16/bin/postgres --version; git --version; ssh -V 2>&1'
+
+echo "== Node 22 and Composer 2 from the runner (root-owned copies)"
+rm -rf "$ROOT/usr/local/lib/nodejs22"
+cp -a "$NODE_DIR" "$ROOT/usr/local/lib/nodejs22"
+chown -R root:root "$ROOT/usr/local/lib/nodejs22"
+chmod -R go-w "$ROOT/usr/local/lib/nodejs22"
+for b in node npm npx; do ln -sfn "../lib/nodejs22/bin/${b}" "$ROOT/usr/local/bin/${b}"; done
+install -o root -g root -m 0755 "$COMPOSER_BIN" "$ROOT/usr/local/bin/composer"
+in_root bash -c 'cd / && echo "node $(node --version) npm $(npm --version)"; COMPOSER_ALLOW_SUPERUSER=1 composer --version --no-plugins --no-ansi --no-interaction | head -n 1'
+
+echo "== the build identity (${BUILD_USER}) and its offline caches"
+in_root useradd --system --user-group --home-dir "$BUILD_HOME" --no-create-home --shell /usr/sbin/nologin "$BUILD_USER"
+install -d -o root -g root -m 0755 "$ROOT$BUILD_HOME"
+mkdir -p "$ROOT$BUILD_HOME/cache/composer-files" "$ROOT$BUILD_HOME/cache/npm" "$ROOT$BUILD_HOME/cache/composer" \
+  "$ROOT$BUILD_HOME/cache/xdg" "$ROOT$BUILD_HOME/cache/config"
+cp -a "$CACHE/composer-files/." "$ROOT$BUILD_HOME/cache/composer-files/"
+cp -a "$CACHE/npm/." "$ROOT$BUILD_HOME/cache/npm/"
+in_root chown -R "${BUILD_USER}:${BUILD_USER}" "$BUILD_HOME/cache"
+chmod 0700 "$ROOT$BUILD_HOME/cache"
+du -sh "$ROOT$BUILD_HOME/cache"/* || true
+
+echo "== the local bare origin (objects of ${TESTED} and its history; three synthetic commits with its exact tree)"
+O="$ROOT/srv/f1b/origin.git"
+rm -rf "$ROOT/srv/f1b"
+mkdir -p "$ROOT/srv/f1b"
+g init -q --bare "$O"
+g -C "$WS" push -q "$O" "${TESTED}:refs/heads/${BASE}"
+g -C "$O" cat-file -e "${EARLIER}^{commit}"
+g -C "$O" merge-base --is-ancestor "$EARLIER" "$TESTED"
+TREE="$(g -C "$O" rev-parse "${TESTED}^{tree}")"
+export GIT_AUTHOR_NAME=f1b-harness GIT_AUTHOR_EMAIL=f1b-harness@example.invalid
+export GIT_COMMITTER_NAME=f1b-harness GIT_COMMITTER_EMAIL=f1b-harness@example.invalid
+parent="$TESTED"
+declare -a SYN=()
+for i in 1 2 3; do
+  export GIT_AUTHOR_DATE="2026-11-30T0${i}:00:00Z" GIT_COMMITTER_DATE="2026-11-30T0${i}:00:00Z"
+  c="$(g -C "$O" commit-tree "$TREE" -p "$parent" -m "f1b-harness synthetic release S${i}: exactly the tree of ${TESTED} (no file changed)")"
+  SYN+=("$c")
+  parent="$c"
+done
+g -C "$O" update-ref "refs/heads/${BASE}" "${SYN[2]}"
+GOTAG="$(g -C "$O" show "${TESTED}:.sprint/current.yml" | sed -n 's/^go_tag:[[:space:]]*//p' | tail -n 1 | tr -d '[:space:]')"
+echo "tree ${TESTED}: $(g -C "$O" rev-parse "${TESTED}^{tree}")"
+for i in 0 1 2; do echo "tree S$((i + 1)) ${SYN[$i]}: $(g -C "$O" rev-parse "${SYN[$i]}^{tree}")"; done
+for c in "${SYN[@]}"; do
+  g -C "$O" diff-tree --quiet "$TESTED" "$c" || { echo "TREE MISMATCH ${c}"; exit 1; }
+done
+echo "TREE EQUALITY: S1, S2, S3 == ${TESTED} (${TREE})"
+cat > "$ROOT/srv/f1b/refs.env" <<EOF
+F1B_BASE=${BASE}
+F1B_R0=${EARLIER}
+F1B_R1=${TESTED}
+F1B_S1=${SYN[0]}
+F1B_S2=${SYN[1]}
+F1B_S3=${SYN[2]}
+F1B_TREE=${TREE}
+F1B_GOTAG=${GOTAG}
+EOF
+chown -R root:root "$ROOT/srv/f1b"
+chmod -R go-w "$ROOT/srv/f1b"
+cat "$ROOT/srv/f1b/refs.env"
+
+echo "== finalise: hostname, hosts, NO resolver, quiet timers, services"
+printf '%s\n' "$PROD_HOST" > "$ROOT/etc/hostname"
+printf '127.0.0.1\tlocalhost\n127.0.1.1\t%s\n::1\tlocalhost ip6-localhost ip6-loopback\n' "$PROD_HOST" > "$ROOT/etc/hosts"
+rm -f "$ROOT/etc/resolv.conf"
+printf '# f1b harness: this synthetic host has NO resolver and NO route (systemd-nspawn --private-network)\n' > "$ROOT/etc/resolv.conf"
+for t in apt-daily.timer apt-daily-upgrade.timer man-db.timer e2scrub_all.timer fstrim.timer dpkg-db-backup.timer motd-news.timer; do
+  ln -sfn /dev/null "$ROOT/etc/systemd/system/${t}"
+done
+rm -f "$ROOT/usr/sbin/policy-rc.d"
+in_root bash -c 'systemctl enable php8.3-fpm.service nginx.service postgresql.service >/dev/null 2>&1; systemctl is-enabled php8.3-fpm.service nginx.service postgresql.service'
+in_root bash -c 'ls /etc/postgresql/16/ && pg_lsclusters'
+rm -f "$AUTHF"
+echo "ROOTFS READY"
