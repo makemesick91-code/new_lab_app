@@ -40,6 +40,9 @@
 # §4.2 item 16), once there and again, with the release's code, in the
 # migrate step.
 #
+# dms_r6_privilege_verify is the standalone, read-only verification outside a
+# deploy (F-PB8-1 design S1; scripts/r6-privilege-verify.sh).
+#
 # Every refusal names the problem and never a configured value.
 
 # Fixed values are FUNCTIONS: neither the environment nor the environment file
@@ -813,4 +816,152 @@ dms_r6_rollback_guard() {
     *) _dms_r6_err "the role-split state cannot be determined and the rollback target predates R6-B4 — refused before the backup and the checkout — NOT GO" ;;
   esac
   return 1
+}
+
+# ── F-PB8-1 (design S1, owner decision D-13): the standalone, read-only privilege verification ──
+#
+# dms_r6_privilege_verify <runtime user>
+#
+# Called by scripts/r6-privilege-verify.sh (root, from the application
+# directory, after dms_r6_lock_constants), outside any deploy. Outside a deploy
+# the cached configuration has no owner role (the switch-1 migrate step exports
+# it only for its own check), so foundation:db-privilege-check answers CANNOT
+# VERIFY there; this path supplies the two role names from the ONE trusted
+# source the deploy already uses, the root-owned switch file:
+#   1. root, read-only: the switch file through the deploy's own reader
+#      (absent, untrusted, malformed, off, or a name missing → CANNOT VERIFY),
+#      and the environment file's trust (root never reads or prints it);
+#   2. a fresh private directory (the runtime's, 0700) under the R6-B4 cache
+#      root, with every Laravel cache path pointed inside it, so the
+#      configuration loads uncached and the live bootstrap/cache is never
+#      written, regenerated or deleted; it is removed on every exit path;
+#   3. as the runtime, with an EMPTY environment plus the allowlist (PATH,
+#      HOME, the five cache paths, the two role names), cleared before the uid
+#      switch: first F-PB8-2's session identity (the switch file's runtime role
+#      must be the application's actual login acting as itself), then
+#      foundation:db-privilege-check.
+# Only the check's own result lines are printed (they withhold role names);
+# any other output line is withheld and counted. No value is printed.
+# Exit: 0 MATCH, 1 DRIFT, 2 CANNOT VERIFY (any refusal, a failed hop, an answer
+# it cannot read; a runtime identity mismatch too, as the check itself treats a
+# session that is not the configured runtime role).
+dms_r6_privilege_verify() {
+  local rc=0
+  echo "== R6 privilege verification (read-only; F-PB8-1 S1 + F-PB8-2) =="
+  ( _dms_r6_privilege_verify_body "${1:-}" ) || rc=$?
+  # Only the body's explicit DRIFT code (10) is DRIFT: an unexpected failure
+  # (exit 1 included) is never reported as a database finding.
+  case "$rc" in
+    0) echo "R6 PRIVILEGE VERIFY: MATCH"; return 0 ;;
+    10) echo "R6 PRIVILEGE VERIFY: DRIFT"; return 1 ;;
+    *) echo "R6 PRIVILEGE VERIFY: CANNOT VERIFY"; return 2 ;;
+  esac
+}
+
+_dms_r6_cannot_verify() { _dms_r6_err "CANNOT VERIFY: $*"; }
+
+# _dms_r6_as_runtime_clean <runtime user> <command> [args...]: the runtime
+# account (existing, never uid 0) through the same empty-environment hop as the
+# migration account (_dms_r6_as_migrator, with _DMS_R6_ALLOW).
+_dms_r6_as_runtime_clean() {
+  local user="${1:-}" uid
+  uid="$(id -u -- "$user" 2>/dev/null || true)"
+  if [ -z "$user" ] || [ -z "$uid" ] || [ "$uid" = 0 ]; then
+    _dms_r6_err "refusing to run as '${user}': not an existing unprivileged account"
+    return 2
+  fi
+  _dms_r6_as_migrator "$@"
+}
+
+# The body runs in its own subshell: its traps remove the private directory on
+# every exit path, and nothing it sets reaches the caller.
+_dms_r6_privilege_verify_body() {
+  set +e
+  local runtime_user="${1:-}" uid file cache out line rc expected verdict="" withheld=0
+  if [ "$(id -u)" != "$(_dms_r6_trusted_uid)" ]; then
+    _dms_r6_cannot_verify "run it as root (the identity that owns the migrator switch file)"
+    return 2
+  fi
+  uid="$(id -u -- "$runtime_user" 2>/dev/null || true)"
+  if [ -z "$runtime_user" ] || [ -z "$uid" ] || [ "$uid" = 0 ]; then
+    _dms_r6_cannot_verify "the runtime account is not an existing unprivileged account"
+    return 2
+  fi
+  if [ -L artisan ] || [ ! -f artisan ] || ! _dms_r6_trusted_ancestry "0 $(_dms_r6_trusted_uid)" "$PWD"; then
+    _dms_r6_cannot_verify "run it from the application directory, which no other account may write"
+    return 2
+  fi
+
+  file="$(_dms_r6_switch_file)"
+  if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+    _dms_r6_cannot_verify "the migrator switch file is absent (the role layout is not provisioned)"
+    return 2
+  fi
+  if ! _dms_r6_switch_value_read "$(_dms_r6_trusted_uid)"; then
+    _dms_r6_cannot_verify "the migrator switch file must not be trusted"
+    return 2
+  fi
+  if [ "$DMS_R6_MIGRATOR" != 1 ]; then
+    _dms_r6_cannot_verify "the migrator switch is off (the role layout is not active)"
+    return 2
+  fi
+  if [ -z "${DMS_MIGRATE_OWNER_ROLE:-}" ] || [ -z "${DMS_PRIVILEGE_RUNTIME_ROLE:-}" ]; then
+    _dms_r6_cannot_verify "the migrator switch file names no owner role or no runtime role"
+    return 2
+  fi
+  if ! dms_privsep_assert_trusted_file "$(_dms_r6_trusted_uid)" .env >/dev/null; then
+    _dms_r6_cannot_verify "the environment file must not be trusted"
+    return 2
+  fi
+
+  cache="$(mktemp -d "$(_dms_r6_cache_root)/dms-r6-verify.XXXXXX")" \
+    || { _dms_r6_cannot_verify "no private configuration directory"; return 2; }
+  # shellcheck disable=SC2064 # the path is fixed now, on purpose
+  trap "rm -rf -- '${cache}'" EXIT
+  trap 'exit 2' HUP INT TERM
+  if ! { chown -h -- "$runtime_user" "$cache" && chmod 0700 -- "$cache"; }; then
+    _dms_r6_cannot_verify "the private configuration directory could not be handed to the runtime"
+    return 2
+  fi
+
+  local -a _DMS_R6_ALLOW=(
+    PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent
+    APP_CONFIG_CACHE="$cache/config.php" APP_SERVICES_CACHE="$cache/services.php" APP_PACKAGES_CACHE="$cache/packages.php"
+    APP_ROUTES_CACHE="$cache/routes.php" APP_EVENTS_CACHE="$cache/events.php"
+    DB_MIGRATE_OWNER_ROLE="$DMS_MIGRATE_OWNER_ROLE" DB_PRIVILEGE_RUNTIME_ROLE="$DMS_PRIVILEGE_RUNTIME_ROLE"
+  )
+
+  # F-PB8-2: the switch file's runtime role must be the application's actual login acting as itself.
+  out="$(_dms_r6_as_runtime_clean "$runtime_user" php artisan foundation:db-privilege-check --session-identity)"
+  line="$(printf '%s\n' "$out" | tail -n 1)"
+  expected="$(_dms_r6_session_identity_expected "$DMS_PRIVILEGE_RUNTIME_ROLE")" || expected=""
+  if [ -n "$expected" ] && [ "$line" = "session_identity=${expected}" ]; then
+    echo "RUNTIME IDENTITY: MATCH (the switch file's runtime role is the application's database login, acting as itself)"
+  else
+    if [[ "$line" =~ ^session_identity=[0-9a-f]{64}$ ]]; then
+      echo "RUNTIME IDENTITY: MISMATCH"
+    else
+      echo "RUNTIME IDENTITY: UNKNOWN"
+    fi
+    _dms_r6_session_identity_agrees "$line" "the privilege check is not run" || true
+    return 2
+  fi
+
+  out="$(_dms_r6_as_runtime_clean "$runtime_user" php artisan foundation:db-privilege-check)"
+  rc=$?
+  while IFS= read -r line; do
+    case "$line" in
+      'PASS  '* | 'NOTE  '* | 'FAIL  '* | 'ERROR '*) printf '  %s\n' "$line" ;;
+      'DB PRIVILEGE CHECK: '*) verdict="${line#DB PRIVILEGE CHECK: }"; printf '%s\n' "$line" ;;
+      '') ;;
+      *) withheld=$((withheld + 1)) ;;
+    esac
+  done <<<"$out"
+  [ "$withheld" = 0 ] || echo "(${withheld} other output line(s) of the check withheld)"
+  case "$rc:$verdict" in
+    0:MATCH) return 0 ;;
+    1:DRIFT) return 10 ;;
+    2:'CANNOT VERIFY') return 2 ;;
+    *) _dms_r6_cannot_verify "the check gave no usable verdict (exit ${rc})"; return 2 ;;
+  esac
 }

@@ -2040,6 +2040,16 @@ return [
         // variants; declared so it stays enforced.
         'tests/Feature/Deploy/DeployHardenR6MigratorSwitchTest.php',
 
+        // DMS-SPN4-READY-PILOT-1 R6-B4 follow-ups F-PB8-1 (design S1, owner
+        // decision D-13) and F-PB8-2: the standalone, read-only privilege
+        // verification outside a deploy (scripts/r6-privilege-verify.sh) —
+        // fail closed to CANNOT VERIFY, the runtime's empty-environment hop,
+        // a private configuration path that never touches the live cache, and
+        // the switch file's runtime role proven to be the application's actual
+        // login before any check. Selected by the `DeployHarden` token in BOTH
+        // critical variants; declared so it stays enforced.
+        'tests/Feature/Deploy/DeployHardenR6PrivilegeVerifyTest.php',
+
         // DMS-BK2-BACKUP-RELIABILITY-WSL2-RECOVERY-1 (rule 230): the BK-2
         // workstation contract the deploy preflight relies on (HDD identity
         // states, result semantics that never claim the off-server copy from
