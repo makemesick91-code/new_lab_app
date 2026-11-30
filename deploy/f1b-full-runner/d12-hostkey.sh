@@ -4,7 +4,7 @@
 #   d12-hostkey.sh install   <workspace> [root]  validate F1B_D12_PUBKEY against the TESTED commit's pinned fingerprint and,
 #                                         only on an exact match, install the bare public key (type + base64, no
 #                                         comment) into the synthetic container's root filesystem; record the state
-#   d12-hostkey.sh leakcheck <workspace> <out>  count the files holding the key's base64 body, other than the one installed
+#   d12-hostkey.sh leakcheck <workspace> <out> [root]  count the files holding the key's base64 body, other than the one installed
 #                                         copy (harness evidence, container logs, journal export, the whole root
 #                                         filesystem); counts only
 #
@@ -60,7 +60,8 @@ case "$action" in
     BODY="${BASH_REMATCH[1]}"
     [ "$PINNED_TYPE" = ED25519 ] || { state "FAIL the authority pins type '${PINNED_TYPE}', not ED25519"; exit 0; }
     n="$(printf '%s' "$BODY" | base64 -d 2>/dev/null | wc -c)" || n=0
-    hdr="$(printf '%s' "$BODY" | base64 -d 2>/dev/null | head -c 19 | od -An -tx1 | tr -d ' \n')" || hdr=""
+    hdr="$(printf '%s' "$BODY" | base64 -d 2>/dev/null | od -An -tx1 | tr -d ' \n')" || hdr=""
+    hdr="${hdr:0:38}"
     [ "$n" = 51 ] && [ "$hdr" = 0000000b7373682d6564323535313900000020 ] || { state "FAIL the base64 body is not a 51-byte ed25519 key blob"; exit 0; }
     T="$(mktemp -d)"; chmod 0700 "$T"
     printf 'ssh-ed25519 %s\n' "$BODY" > "$T/k.pub"
@@ -85,12 +86,16 @@ case "$action" in
     BODY="$(awk '{print $2}' <<< "$VAL")"
     [ -n "$BODY" ] || { echo "D12 KEY LEAK SCAN: the supplied value has no key body (nothing installed)"; exit 0; }
     OUT_DIR="${3:?output dir}"
+    [ -n "${4:-}" ] && ROOT="$4"   # a scratch root, for the harness's own test of this count only
     R="$OUT_DIR/evidence/d12-key-leak-scan.txt"
     PF="$(mktemp)"; chmod 0600 "$PF"; printf '%s\n' "$BODY" > "$PF"
+    # grep exits 1 on no match: count with pipefail off, so "0 hits" is a result, never an abort.
+    set +o pipefail
     n_out="$(grep -rlF -f "$PF" -- "$OUT_DIR" 2>/dev/null | wc -l)"
     n_root="$(find "$ROOT" -xdev \( -path "$ROOT/proc" -o -path "$ROOT/sys" -o -path "$ROOT/dev" \) -prune -o -type f -print0 2>/dev/null \
       | xargs -0 -r grep -lF -f "$PF" -- 2>/dev/null | grep -vxF -- "$ROOT$KEYFILE" | wc -l)"
     n_inst="$(grep -lF -f "$PF" -- "$ROOT$KEYFILE" 2>/dev/null | wc -l)"
+    set -o pipefail
     rm -f "$PF"
     {
       echo "== D-12 public host key body: files holding it (counts only; the key is never printed)"
