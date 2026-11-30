@@ -468,14 +468,39 @@ it('refuses a forbidden runtime user before the verification (review L-3, M5)', 
     'no runtime user' => ["DMS_FORBIDDEN_RUNTIME_USERS=\"root\"\n", 'the identity authority declares no runtime user'],
 ]);
 
+it('refuses an identity authority that cannot be loaded, before the verification (review N-3)', function () {
+    // Trusted, and it declares an allowed user, but sourcing it fails: never carry on with what it set.
+    [$code, $out] = r6vMain('DMS_RUNTIME_USER='.r6vUser()."\nfalse\n");
+
+    expect($code)->toBe(2, $out)->and($out)->toContain('CANNOT VERIFY: the identity authority could not be loaded')
+        ->and($out)->not->toContain('== R6 privilege verification');
+});
+
+it('keeps the answers 0, 1 and 2 of the verification and maps anything else to 2 (review N-2)', function (int $status, int $expected) {
+    $script = '. '.escapeshellarg(base_path(R6V_SCRIPT)).'; trap r6v_exit_map EXIT; exit '.$status;
+    $proc = proc_open(['bash', '-c', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, base_path(), ['PATH' => (string) getenv('PATH')]);
+    $out = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    expect(proc_close($proc))->toBe($expected, (string) $out);
+    if ($expected !== $status) {
+        expect((string) $out)->toContain('CANNOT VERIFY: an unexpected failure (exit '.$status.')')->toContain('R6 PRIVILEGE VERIFY: CANNOT VERIFY');
+    }
+})->with(['MATCH 0' => [0, 0], 'DRIFT 1' => [1, 1], 'CANNOT VERIFY 2' => [2, 2], 'command not found 127' => [127, 2], 'a signal 143' => [143, 2], '3' => [3, 2]]);
+
 it('never sources an identity authority another account could have written (review L-3, M6)', function (int $mode) {
     $marker = sys_get_temp_dir().'/r6v-sourced-'.bin2hex(random_bytes(4));
-    [$code, $out] = r6vMain('touch '.escapeshellarg($marker)."\nDMS_RUNTIME_USER=".r6vUser()."\n", $mode);
+    try {
+        [$code, $out] = r6vMain('touch '.escapeshellarg($marker)."\nDMS_RUNTIME_USER=".r6vUser()."\n", $mode);
 
-    expect($code)->toBe(2, $out)->and($out)->toContain('deploy/runtime-identity.conf or a directory above it could have been written by another account')
-        ->and($out)->not->toContain('== R6 privilege verification')
-        ->and(file_exists($marker))->toBeFalse();
-    @unlink($marker);
+        expect($code)->toBe(2, $out)->and($out)->toContain('deploy/runtime-identity.conf or a directory above it could have been written by another account')
+            ->and($out)->not->toContain('== R6 privilege verification')
+            ->and(file_exists($marker))->toBeFalse();
+    } finally {
+        // Removed even when an expectation fails (CG-20; review N-4).
+        @unlink($marker);
+    }
 })->with(['group-writable' => [0664], 'world-writable' => [0646]]);
 
 it('answers CANNOT VERIFY (exit 2, never 127) when a library cannot be loaded or locked (review L-5)', function (string $case, string $reason) {
@@ -485,13 +510,17 @@ it('answers CANNOT VERIFY (exit 2, never 127) when a library cannot be loaded or
         $src = match ($case) {
             'runtime-privsep fails to load', 'r6-migrate fails to load' => $src."\nreturn 3\n",
             'the lock function is missing' => (string) preg_replace('/^dms_r6_lock_constants\(\) \{.*?^\}\n/ms', '', $src),
+            // A fatal shell error no `||` can catch: an unset variable under set -u exits 127 (review N-2).
+            'an unset variable while loading' => $src."\n: \"\${R6V_UNSET_FOR_THIS_TEST}\"\n",
         };
         file_put_contents($lib, $src);
         chmod($lib, 0644);
     });
 
-    expect($code)->toBe(2, $out)->and($out)->toContain('CANNOT VERIFY: '.$reason)->and($out)->not->toContain('== R6 privilege verification');
+    expect($code)->toBe(2, $out)->and($out)->toContain('CANNOT VERIFY: '.$reason)->and($out)->not->toContain('== R6 privilege verification')
+        ->and($out)->toContain('R6 PRIVILEGE VERIFY: CANNOT VERIFY');
 })->with([
+    'an unset variable while loading (N-2: never 127)' => ['an unset variable while loading', 'an unexpected failure (exit 127)'],
     'runtime-privsep fails to load' => ['runtime-privsep fails to load', 'scripts/lib/runtime-privsep.sh could not be loaded'],
     'r6-migrate fails to load' => ['r6-migrate fails to load', 'scripts/lib/r6-migrate.sh could not be loaded'],
     'the lock function is missing' => ['the lock function is missing', 'the library\'s fixed values could not be locked'],

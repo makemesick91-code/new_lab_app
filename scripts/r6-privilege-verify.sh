@@ -59,8 +59,21 @@ r6v_trusted_source() {
   return 0
 }
 
+# r6v_exit_map: the EXIT trap. Only 0, 1 and 2 are answers; any other status —
+# a fatal shell error while sourcing (an unset variable under set -u exits
+# 127, which no `||` can catch), a missing command — is CANNOT VERIFY (exit 2)
+# (review N-2).
+r6v_exit_map() {
+  local rc=$?
+  case "$rc" in 0 | 1 | 2) exit "$rc" ;; esac
+  echo "r6-privilege-verify: CANNOT VERIFY: an unexpected failure (exit ${rc})" >&2
+  echo "R6 PRIVILEGE VERIFY: CANNOT VERIFY"
+  exit 2
+}
+
 r6v_main() {
   local self_dir app_dir f runtime_user forbidden
+  trap r6v_exit_map EXIT
   [ "$#" -eq 0 ] || r6v_cannot "it takes no argument (usage: cd <application directory> && sudo -n bash scripts/r6-privilege-verify.sh)"
   [ "$(id -u)" = 0 ] || r6v_cannot "run it as root (sudo -n)"
   self_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || r6v_cannot "its own directory cannot be resolved"
