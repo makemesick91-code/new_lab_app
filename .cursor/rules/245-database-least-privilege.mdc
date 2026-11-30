@@ -25,7 +25,10 @@ A-21. Sprint record: `docs/sprints/rme-lab-fee-approval-1.md`. Architecture:
   migrates exactly as described below.
 
 **On production** (the last recorded state; not re-checked by this text): the paragraph below still describes it.
-The role split (R6-D) is not authorised. Production role attributes and privileges are NOT VERIFIED.
+The role split (R6-D) is not authorised. Production role attributes and privileges are NOT VERIFIED against the
+locked target and have not been re-checked since the last owner-run evidence: the G4 audit of 2026-11-22
+(`docs/sprints/dms-spn4-ready-pilot-1.md` §12.2–§12.3). That audit found the login-role attributes all false, and the
+runtime owning every application table and sequence and schema `public` with CREATE (R6-01).
 
 **As verified on 2026-11-20 (repository only):**
 

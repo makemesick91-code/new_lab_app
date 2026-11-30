@@ -136,7 +136,7 @@ after you open a file it covers. When you plan work in a domain before opening a
   runner takes the backup, pins the SHA and runs from an immutable snapshot, so never pre-pull or hand-edit the
   production tree. Rule 233: deploy and rollback run every artisan command as the runtime user, never application PHP
   as root, and never mutate `storage/` or `bootstrap/cache` by path as root. Rule 235: composer and npm run only as
-  the sandboxed build identity, and no account holds passwordless sudo. Rollback is `scripts/rollback-vps.sh <commit>` on the host: code only, never an automatic data
+  the sandboxed build identity, and no account holds passwordless unrestricted sudo. Rollback is `scripts/rollback-vps.sh <commit>` on the host: code only, never an automatic data
   restore, and never delete a backup or the rollback database. After a permission change run `PermissionSeeder`, then
   `RoleSeeder`, then `permission:cache-reset`. Rebuild config caches as the runtime user. If you edit the environment
   file, re-assert `root:daengtisiams 0640`.
