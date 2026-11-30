@@ -1922,6 +1922,39 @@ it('reports only whether the effective configuration gives the database connecti
     'a separate read replica URL is not this connection\'s' => ['pgsql_read', 'pgsql://u:fgdp-url-secret@h/d', 'url_state=empty', DatabasePrivilegeCheck::MATCH],
 ]);
 
+it('reads DB_URL through a real environment file into --url-state, as the deploy\'s config step resolves it (D-16, review LOW-3)', function (string $line, array $processEnv, string $expected, int $exit) {
+    // The real application in a shadow directory; its compiled configuration is redirected (the planted live
+    // one throws), so the answer is the uncached resolution: the process environment, then phpdotenv.
+    $s1 = fgdpS1App();
+    try {
+        $env = (string) file_get_contents($s1['app'].'/.env');
+        file_put_contents($s1['app'].'/.env', str_starts_with($line, "\xEF\xBB\xBF") ? $line.$env : $env.$line);
+        $proc = proc_open(['php', 'artisan', 'foundation:db-privilege-check', '--url-state'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $s1['app'], $processEnv + [
+            'PATH' => (string) getenv('PATH'), 'HOME' => '/nonexistent', 'LOG_CHANNEL' => 'stderr',
+            'APP_CONFIG_CACHE' => $s1['dir'].'/e2e-config.php', 'APP_SERVICES_CACHE' => $s1['dir'].'/e2e-services.php', 'APP_PACKAGES_CACHE' => $s1['dir'].'/e2e-packages.php',
+        ]);
+        $out = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+
+        expect(proc_close($proc))->toBe($exit, $out)->and(trim($out))->toBe($expected)
+            ->and($out)->not->toContain('fgdp-url-secret')
+            ->and(file_exists($s1['dir'].'/live-cache-loaded'))->toBeFalse();
+    } finally {
+        (new Filesystem)->deleteDirectory($s1['dir']);
+    }
+})->with([
+    'no DB_URL (an ordinary release)' => ['', [], 'url_state=empty', DatabasePrivilegeCheck::MATCH],
+    'a bare empty DB_URL=' => ["DB_URL=\n", [], 'url_state=empty', DatabasePrivilegeCheck::MATCH],
+    'a plain DB_URL line' => ["DB_URL=pgsql://u:fgdp-url-secret@h/d\n", [], 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+    'spaces around =' => ["DB_URL = pgsql://u:fgdp-url-secret@h/d\n", [], 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+    'a double-quoted name' => ["\"DB_URL\"=pgsql://u:fgdp-url-secret@h/d\n", [], 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+    'a single-quoted name' => ["'DB_URL'=pgsql://u:fgdp-url-secret@h/d\n", [], 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+    'DB_URL in the process environment' => ['', ['DB_URL' => 'pgsql://u:fgdp-url-secret@h/d'], 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+    'a byte-order mark before DB_URL on line 1' => ["\xEF\xBB\xBFDB_URL=pgsql://u:fgdp-url-secret@h/d\n", [], 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+    'a quote mismatch the shell sources cleanly' => ["APP_NAME=it's\n\"DB_URL\"=pgsql://u:fgdp-url-secret@h/d\nAPP_TAG=v1'\n", [], 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+]);
+
 it('answers session_identity=unknown with exit 2 when it cannot tell (F-PB8-2)', function () {
     config(['database.connections.fgdp_nowhere' => ['driver' => 'pgsql', 'host' => '/nonexistent-r6-socket', 'port' => '1', 'database' => 'x', 'username' => 'x', 'password' => '']]);
     [$code, $output] = fgdpRun('foundation:db-privilege-check', ['--database' => 'fgdp_nowhere', '--session-identity' => true]);
