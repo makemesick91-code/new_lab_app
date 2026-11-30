@@ -1432,6 +1432,38 @@ function tempArtifactDir(string $prefix, int $mode = 0o700): string
 }
 
 /**
+ * R6-B4 / F-1 — plant a synthetic POSIX ACL for a permission test, as the test
+ * user (who owns $path). $default plants a DEFAULT ACL on a directory
+ * (`default:user:65534:r--`, which overrides the umask for new files); otherwise
+ * an ACCESS ACL on a file (`user:65534:rw-` under `mask::r--`, which the mode
+ * reports as 0640). The real setfacl is used when installed; otherwise the
+ * kernel's own `system.posix_acl_*` attribute is written through python3, so a
+ * host without the acl tools still exercises the no-tools paths. Returns false
+ * when neither works (no tool, or a filesystem without ACLs): the caller skips.
+ */
+function testPlantPosixAcl(string $path, bool $default): bool
+{
+    if (trim((string) shell_exec('command -v setfacl 2>/dev/null')) !== '') {
+        $spec = $default ? ['-d', '-m', 'u:65534:r--'] : ['-n', '-m', 'u:65534:rw-,m::r--'];
+        exec(implode(' ', array_map('escapeshellarg', ['setfacl', ...$spec, $path])).' 2>/dev/null', $out, $rc);
+
+        return $rc === 0;
+    }
+    if (trim((string) shell_exec('command -v python3 2>/dev/null')) === '') {
+        return false;
+    }
+    // ACL xattr v2: (tag, perm, id); USER_OBJ 1, USER 2, GROUP_OBJ 4, MASK 0x10, OTHER 0x20.
+    $python = 'import os, struct, sys
+U = 0xFFFFFFFF
+d = sys.argv[2] == "1"
+e = [(1, 7, U), (2, 4, 65534), (4, 7, U), (0x10, 7, U), (0x20, 0, U)] if d else [(1, 6, U), (2, 6, 65534), (4, 4, U), (0x10, 4, U), (0x20, 0, U)]
+os.setxattr(sys.argv[1], "system.posix_acl_" + ("default" if d else "access"), struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *x) for x in e))';
+    exec(implode(' ', array_map('escapeshellarg', ['python3', '-I', '-c', $python, $path, $default ? '1' : '0'])).' 2>/dev/null', $out, $rc);
+
+    return $rc === 0;
+}
+
+/**
  * CI-PERF-02 — a fixed test storage path made unique per test PROCESS.
  *
  * Some fixtures must live under `storage/` rather than the temp root: the

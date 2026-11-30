@@ -384,14 +384,17 @@ dms_privsep_normalize_modes() {
 # overrides the runtime's umask 027 for every file created there, so
 # `config:cache` would write the compiled configuration 0660 and readable by the
 # account the ACL names, until the normalization after the rebuild — which
-# strips the ACL but keeps the group write. The deploy and the rollback call this
-# immediately BEFORE their cache rebuild, so the file is created under the umask
-# alone. It acts on bootstrap/cache only, and only when that tree is one of the
-# declared private paths it is given; nothing else is touched. As in
-# dms_privsep_normalize_modes, without the ACL tools nothing is removed and the
-# isolation gate decides.
+# strips the ACL but keeps the group write. The deploy, the rollback and the
+# provisioning call this immediately BEFORE their cache rebuild, so the file is
+# created under the umask alone. It acts on bootstrap/cache only, and only when
+# that tree is one of the declared private paths it is given; nothing else is
+# touched. It FAILS CLOSED (review LOW #1): when the removal fails, or when the tree
+# still carries any extended or default ACL afterwards — always the case without
+# the ACL tools if one was planted — the run stops here, before the compiled
+# configuration exists, instead of at the isolation gate after the migration.
+# Without getfacl, the kernel's trailing '+' in the mode string is the evidence.
 dms_privsep_strip_cache_acls() {
-  local rel
+  local rel left
   if [ "$(id -u)" = "0" ]; then
     _dms_privsep_err "refusing to strip runtime ACLs as root (rule 233) — NOT GO"
     return 1
@@ -403,39 +406,46 @@ dms_privsep_strip_cache_acls() {
       return 1
     fi
     [ -d "$rel" ] || return 0
-    if command -v setfacl >/dev/null 2>&1; then
-      setfacl -R -b -- "$rel" 2>/dev/null || _dms_privsep_err "an extended ACL could not be removed from ${rel}; the isolation gate decides"
+    if command -v setfacl >/dev/null 2>&1 && ! setfacl -R -b -- "$rel" 2>/dev/null; then
+      _dms_privsep_err "an extended ACL could not be removed from ${rel} before the cache rebuild — NOT GO"
+      return 1
+    fi
+    if command -v getfacl >/dev/null 2>&1; then
+      left="$(getfacl -R -p --skip-base --omit-header "$rel" 2>/dev/null | grep -cE '^(default:|mask::|(user|group):[^:]+:)' || true)"
+    else
+      left="$(find -P "$rel" -ignore_readdir_race -exec ls -ld {} + 2>/dev/null | awk '{print $1}' | grep -c '+$' || true)"
+    fi
+    if [ "${left:-0}" -ne 0 ]; then
+      _dms_privsep_err "${rel} still carries an extended or default ACL before the cache rebuild (${left} found; are the ACL tools installed?) — the compiled configuration would inherit it — NOT GO"
+      return 1
     fi
     return 0
   done
   return 0
 }
 
-# dms_privsep_restrict_file_mode <octal mode> <file>...
+# dms_privsep_restrict_secret_file <file>...
 #
 # R6-B4 / F-1. MUST run as the runtime user (dms_privsep_as_runtime_fn), from the
 # application directory; it refuses root. Clears, on each named regular file,
-# every permission bit outside <octal mode> and sets none, so nothing is ever
-# widened (rule 209). The deploy and the rollback restrict the compiled
-# configuration to 0640 after their normalization: it holds the runtime secrets
-# (rule 211), and a default ACL present when it was written leaves it group-
-# writable once the ACL itself is stripped. A missing file is skipped; a symlink,
-# or anything but a regular file, stops the run. The isolation gate then proves
-# the result.
-dms_privsep_restrict_file_mode() {
-  local max="${1:-}" file mode
+# every permission bit beyond 0640 — owner execute, group write and execute,
+# set-id, sticky, everything for "other" — with a symbolic chmod that only ever
+# removes bits, so even a path swapped between the checks and the chmod can be
+# narrowed, never widened (review INFO #4; rule 209). The deploy, the rollback and
+# the provisioning restrict the compiled configuration this way after their
+# cache rebuild: it holds the runtime secrets (rule 211). A missing file is
+# skipped; a symlink, or anything but a regular file, stops the run. The
+# isolation gate then proves the result, its ACL included.
+dms_privsep_restrict_secret_file() {
+  local file
   if [ "$(id -u)" = "0" ]; then
     _dms_privsep_err "refusing to restrict runtime file modes as root (rule 233) — NOT GO"
     return 1
   fi
-  case "$max" in
-    [0-7][0-7][0-7] | [0-7][0-7][0-7][0-7]) ;;
-    *)
-      _dms_privsep_err "usage: dms_privsep_restrict_file_mode <octal mode> <file>..."
-      return 2
-      ;;
-  esac
-  shift
+  if [ "$#" -eq 0 ]; then
+    _dms_privsep_err "usage: dms_privsep_restrict_secret_file <file>..."
+    return 2
+  fi
   for file in "$@"; do
     case "/${file}/" in
       //|*/../*|*/./*|*//*) _dms_privsep_err "invalid path '${file}'"; return 1 ;;
@@ -450,8 +460,7 @@ dms_privsep_restrict_file_mode() {
       _dms_privsep_err "${file} is not a regular file — NOT GO"
       return 1
     fi
-    mode="$(stat -c '%a' -- "$file")"
-    chmod "$(printf '%04o' $(( 8#${mode} & 8#${max} )))" -- "$file"
+    chmod u-xs,g-wxs,o-rwx,-t -- "$file"
   done
 }
 

@@ -503,7 +503,10 @@ done
 # runtime's umask and leaves it group-writable once the ACL itself is stripped —
 # which neither the directory mode nor the ACL count above can see. Declared or
 # not, the file must be 0640 or stricter: no execute, no group write, no set-id
-# or sticky bit, nothing for "other". Its mode is never printed.
+# or sticky bit, nothing for "other". Its mode is never printed. And it carries
+# no extended ACL (review LOW #2): with one, the group bits of the mode are the
+# ACL mask, so `user:<x>:rw-` under `mask::r--` would still read as 0640 while
+# another account can read the file.
 CONFIG_CACHE_DIR="${APP_DIR}/bootstrap/cache"
 CONFIG_CACHE_FILE="${CONFIG_CACHE_DIR}/config.php"
 if [ -d "$CONFIG_CACHE_DIR" ] && [ ! -x "$CONFIG_CACHE_DIR" ]; then
@@ -524,6 +527,18 @@ elif [ -e "$CONFIG_CACHE_FILE" ]; then
       fi
       ;;
   esac
+  if command -v getfacl >/dev/null 2>&1; then
+    C_ACL="$(getfacl -p --skip-base --omit-header "$CONFIG_CACHE_FILE" 2>/dev/null | grep -cE '^(mask::|(user|group):[^:]+:)' || true)"
+  else
+    # Without the acl tools the kernel still marks an extended ACL with a
+    # trailing '+' in the mode string.
+    C_ACL="$(ls -ld "$CONFIG_CACHE_FILE" 2>/dev/null | awk '{print $1}' | grep -c '+$' || true)"
+  fi
+  if [ "${C_ACL:-0}" -gt 0 ]; then
+    bad "bootstrap/cache/config.php carries an extended ACL — another account may read it whatever its mode says"
+  else
+    ok "bootstrap/cache/config.php carries no extended ACL"
+  fi
 fi
 
 # ── 10. Live co-tenant denial ───────────────────────────────────────────────
