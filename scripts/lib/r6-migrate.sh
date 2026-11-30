@@ -79,7 +79,8 @@ dms_r6_lock_constants() {
     _dms_r6_nsswitch_file _dms_r6_pg_bindir _dms_r6_spool_dirs _dms_r6_writable_dirs _dms_r6_keys \
     _dms_r6_shared_accounts _dms_r6_split_sql _dms_r6_identity_sql _dms_r6_session_sql \
     _dms_r6_runtime_role_sql _dms_r6_session_identity_expected _dms_r6_session_identity_agrees \
-    _dms_r6_cached_db_url_php _dms_r6_cached_db_url_state _dms_r6_db_url_guard _dms_r6_effective_url_check
+    _dms_r6_cached_db_url_php _dms_r6_cached_db_url_state _dms_r6_db_url_guard _dms_r6_effective_url_check \
+    _dms_r6_db_url_line_ere
 }
 
 # _dms_r6_trusted_ancestry <allowed owner uids (space list)> <directory>
@@ -474,6 +475,17 @@ _dms_r6_psql() {
   printf '%s\n' "$bin"
 }
 
+# _dms_r6_db_url_line_ere: one DB_URL line phpdotenv (v5) would read as a
+# value: an optional UTF-8 byte-order mark (bytes EF BB BF, matched with
+# LC_ALL=C so the locale cannot change it), optional white space, an optional
+# `export `, the name with optional single or double quotes around it, `=`,
+# and anything but white space after it. Line-based on purpose: a quote that
+# the shell carries across lines (`APP_NAME=it's`) cannot hide a later
+# DB_URL line (D-16 review, MEDIUM-1).
+_dms_r6_db_url_line_ere() {
+  printf '%s\n' $'^(\xEF\xBB\xBF)?[[:space:]]*(export[[:space:]]+)?["\']?DB_URL["\']?[[:space:]]*=[[:space:]]*[^[:space:]]'
+}
+
 # _dms_r6_root_psql <sql>
 #
 # Root runs the pinned psql (a root-owned binary, as it runs pg_dump; no application code)
@@ -491,9 +503,13 @@ _dms_r6_psql() {
 # when the environment file sets a non-empty DB_URL: the application's
 # connection then takes its login from DB_URL (config/database.php), not from
 # the DB_USERNAME this probe uses, so the probe could prove the wrong login.
-# The value is tested for emptiness only, never printed. A line the shell
-# would not assign but phpdotenv would (`DB_URL = …`, spaces around `=`) is
-# refused on the file's text too (review N-1); an empty `DB_URL=` passes.
+# The value is tested for emptiness only, never printed. The file's TEXT is
+# checked too, line by line (_dms_r6_db_url_line_ere), for every form
+# phpdotenv reads but the shell would not assign (spaces around `=`, a quoted
+# name, a byte-order mark; review N-1, D-16 MEDIUM-1). Only a bare empty
+# assignment (`DB_URL=` with nothing but white space after `=`) passes; any
+# other DB_URL line refuses, even one phpdotenv would read as empty
+# (`DB_URL=""`, `''`, `=null`, `= # comment`): fail closed.
 _dms_r6_root_psql() {
   local sql="$1" mode="${2:-}" psql_bin=""
   # The url-check mode runs no query, so it needs no client.
@@ -520,13 +536,15 @@ _dms_r6_root_psql() {
     fi
     _dms_r6_trusted_ancestry "0 $(_dms_r6_trusted_uid)" "$PWD" || { _dms_r6_err "the application directory can be written by another account — NOT GO"; exit 3; }
     if { [ "$_r6_mode" = strict ] || [ "$_r6_mode" = url-check ]; } \
-       && grep -qE '^[[:space:]]*(export[[:space:]]+)?DB_URL[[:space:]]*=[[:space:]]*[^[:space:]]' "/proc/${BASHPID}/fd/${_r6_fd}"; then
+       && LC_ALL=C grep -qE -- "$(_dms_r6_db_url_line_ere)" "/proc/${BASHPID}/fd/${_r6_fd}"; then
       exit 4
     fi
     for v in $(compgen -e); do case "$v" in PG*) unset "$v" ;; esac; done
     set -a
+    # The shell's own complaints are discarded: for a malformed line it echoes
+    # the whole line, credentials included (D-16 review, MEDIUM-1).
     # shellcheck disable=SC1090
-    . "/proc/${BASHPID}/fd/${_r6_fd}"
+    . "/proc/${BASHPID}/fd/${_r6_fd}" 2>/dev/null
     set +a
     exec {_r6_fd}<&-
     if { [ "$_r6_mode" = strict ] || [ "$_r6_mode" = url-check ]; } && [ -n "${DB_URL:-}" ]; then
@@ -549,7 +567,7 @@ _dms_r6_split_probe_sql() {
   out="$(_dms_r6_root_psql "$(_dms_r6_split_sql)" strict)" || rc=$?
   case "$rc:$out" in
     0:0|0:1) printf 'split=%s\n' "$out" ;;
-    4:*) _dms_r6_err "the environment sets DB_URL, so the split-state probe cannot prove the application's login (D-16)"; printf 'split=unknown\n' ;;
+    4:*) _dms_r6_err "the environment has a DB_URL line that is not a bare empty assignment, or sets DB_URL, so the split-state probe cannot prove the application's login (D-16)"; printf 'split=unknown\n' ;;
     *) _dms_r6_err "the split-state probe without application code gave no usable answer (exit ${rc})"; printf 'split=unknown\n' ;;
   esac
 }
@@ -646,7 +664,7 @@ _dms_r6_runtime_role_check() {
       _dms_r6_err "the switch file's runtime role (DMS_PRIVILEGE_RUNTIME_ROLE) is not the runtime's actual database login acting as itself (session_user and current_user) — refused before the first mutation, nothing is granted — NOT GO"
       ;;
     4:*)
-      _dms_r6_err "the environment file sets DB_URL, which the application's connection uses instead of the login this probe checks — the runtime's actual login cannot be proven without application code — refused before the first mutation — NOT GO"
+      _dms_r6_err "the environment file has a DB_URL line that is not a bare empty assignment, or sets DB_URL, which the application's connection uses instead of the login this probe checks — the runtime's actual login cannot be proven without application code — refused before the first mutation — NOT GO"
       ;;
     *)
       _dms_r6_err "the runtime's database login cannot be determined — refused before the first mutation — NOT GO"
@@ -772,7 +790,7 @@ _dms_r6_db_url_guard() {
   _dms_r6_root_psql '' url-check || rc=$?
   case "$rc" in
     0) ;;
-    4) _dms_r6_err "the environment file sets DB_URL, which the application's connection would use instead of the login every probe checks (D-16) — refused before the first mutation — NOT GO"; return 1 ;;
+    4) _dms_r6_err "the environment file has a DB_URL line that is not a bare empty assignment, or sets DB_URL, which the application's connection would use instead of the login every probe checks (D-16) — refused before the first mutation — NOT GO"; return 1 ;;
     *) _dms_r6_err "the environment file cannot be checked for DB_URL (D-16) — refused before the first mutation — NOT GO"; return 1 ;;
   esac
   case "$(_dms_r6_cached_db_url_state "$runtime_user")" in
@@ -785,15 +803,18 @@ _dms_r6_db_url_guard() {
 
 # _dms_r6_effective_url_check <runtime user>: the migrate-step half.
 _dms_r6_effective_url_check() {
-  local runtime_user="${1:?runtime user}" out
+  local runtime_user="${1:?runtime user}" out rc=0
   if [ -n "${DB_URL:-}" ]; then
     _dms_r6_err "the deploy's environment sets DB_URL after the environment file is read (D-16) — refused before migrating — NOT GO"
     return 1
   fi
-  out="$(dms_privsep_as_runtime "$runtime_user" php artisan foundation:db-privilege-check --url-state | tail -n 1)" || out=""
-  case "$out" in
-    url_state=empty) return 0 ;;
-    url_state=set) _dms_r6_err "the application's effective configuration carries a database URL (D-16) — refused before migrating — NOT GO" ;;
+  # The exit code and the answer are read separately (the command exits 1 for
+  # `set`, which a pipeline would turn into no answer; D-16 review, LOW-1).
+  out="$(dms_privsep_as_runtime "$runtime_user" php artisan foundation:db-privilege-check --url-state)" || rc=$?
+  out="$(printf '%s\n' "$out" | tail -n 1)"
+  case "$rc:$out" in
+    0:url_state=empty) return 0 ;;
+    1:url_state=set) _dms_r6_err "the application's effective configuration carries a database URL (D-16) — refused before migrating — NOT GO" ;;
     *) _dms_r6_err "the application's effective database URL cannot be determined (D-16) — refused before migrating — NOT GO" ;;
   esac
   return 1

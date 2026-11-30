@@ -517,7 +517,9 @@ function r6mStubs(string $log, array $o = []): string
         'dms_privsep_as_runtime() { local u="$1" a; shift; a="$*"; case "$a" in "php -r "*) a="php -r <cached-url-reader>" ;; esac; printf "AS %s: %s\n" "$u" "$a" >> '.$l.';',
         '  case "$*" in',
         '    "php -r "*) echo '.escapeshellarg((string) $o['cachedUrl']).'; return 0 ;;',
-        '    *--url-state*) echo '.escapeshellarg((string) $o['urlState']).'; return 0 ;;',
+        '    *--url-state*) echo '.escapeshellarg((string) $o['urlState']).'; return '.($o['urlStateExit'] ?? match ($o['urlState']) {
+            'url_state=empty' => 0, 'url_state=set' => 1, default => 2
+        }).' ;;',
         '    *--split-state*) if [ '.$split.' = auto ]; then echo "split=${DMS_R6_MIGRATOR:-0}"; else echo split='.$split.'; fi; return 0 ;;',
         '    *--identity*) echo '.escapeshellarg((string) $o['idRt']).'; return 0 ;;',
         '    *--session-identity*) echo '.escapeshellarg((string) $o['sessRt']).'; return 0 ;;',
@@ -681,7 +683,10 @@ function r6mPsql(string $dir, string $answer, int $exit = 0, ?string $envDir = n
         'exit '.$exit,
     ])."\n");
     chmod($dir.'/bin/psql', 0755);
-    file_put_contents(($envDir ?? $dir).'/.env', "DB_HOST=127.0.0.1\nDB_PORT=5432\nDB_DATABASE=r6m_app_db\nDB_USERNAME=r6m_app_login\nDB_PASSWORD=r6m-secret-password\nPGSSLMODE=require\n".$envExtra);
+    $env = "DB_HOST=127.0.0.1\nDB_PORT=5432\nDB_DATABASE=r6m_app_db\nDB_USERNAME=r6m_app_login\nDB_PASSWORD=r6m-secret-password\nPGSSLMODE=require\n";
+    // A UTF-8 byte-order mark only means something on line 1.
+    $env = str_starts_with($envExtra, "\xEF\xBB\xBF") ? $envExtra.$env : $env.$envExtra;
+    file_put_contents(($envDir ?? $dir).'/.env', $env);
     chmod(($envDir ?? $dir).'/.env', 0640);
 
     return $dir.'/bin';
@@ -1459,9 +1464,9 @@ it('proves the runtime role in the preflight without application code, in SQL, b
     'a second line (a forged answer)' => ["true\nfalse", '', 'r6m_app_login', 'cannot be determined', true],
     'a non-boolean answer' => ['7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', '', 'r6m_app_login', 'cannot be determined', true],
     'no answer' => ['', '', 'r6m_app_login', 'cannot be determined', true],
-    'the environment file sets DB_URL (L-2)' => ['true', "DB_URL=pgsql://r6m_other:r6m-url-secret@127.0.0.1/r6m_app_db\n", 'r6m_app_login', 'the environment file sets DB_URL', false],
-    'DB_URL with spaces around =, which the shell does not assign but phpdotenv does (N-1)' => ['true', "DB_URL = pgsql://r6m_other:r6m-url-secret@127.0.0.1/r6m_app_db\n", 'r6m_app_login', 'the environment file sets DB_URL', false],
-    'an exported, indented DB_URL with spaces (N-1)' => ['true', "  export DB_URL  =\tpgsql://r6m_other:r6m-url-secret@127.0.0.1/r6m_app_db\n", 'r6m_app_login', 'the environment file sets DB_URL', false],
+    'the environment file sets DB_URL (L-2)' => ['true', "DB_URL=pgsql://r6m_other:r6m-url-secret@127.0.0.1/r6m_app_db\n", 'r6m_app_login', 'has a DB_URL line that is not a bare empty assignment', false],
+    'DB_URL with spaces around =, which the shell does not assign but phpdotenv does (N-1)' => ['true', "DB_URL = pgsql://r6m_other:r6m-url-secret@127.0.0.1/r6m_app_db\n", 'r6m_app_login', 'has a DB_URL line that is not a bare empty assignment', false],
+    'an exported, indented DB_URL with spaces (N-1)' => ['true', "  export DB_URL  =\tpgsql://r6m_other:r6m-url-secret@127.0.0.1/r6m_app_db\n", 'r6m_app_login', 'has a DB_URL line that is not a bare empty assignment', false],
     'an empty DB_URL passes (N-1)' => ['true', "DB_URL=\n", 'r6m_app_login', null, true],
     'an empty DB_URL with spaces passes (N-1)' => ['true', "DB_URL =  \n", 'r6m_app_login', null, true],
     'environment-file keys named like the probe\'s locals change nothing (N-5)' => ['true', "mode=off\npsql_bin=/bin/true\nsql=\"select 'true'\"\nfd=0\n", 'r6m_app_login', null, true],
@@ -1510,14 +1515,29 @@ it('refuses a database URL before the first mutation, whatever the switch, witho
     $rows = [];
     foreach (['0', '1'] as $sw) {
         $rows += [
-            "switch {$sw}: a plain DB_URL line" => [$sw, "DB_URL={$url}\n", '', 'cached_url=absent', 'the environment file sets DB_URL'],
-            "switch {$sw}: spaces around = (phpdotenv reads it, the shell does not)" => [$sw, "DB_URL = {$url}\n", '', 'cached_url=absent', 'the environment file sets DB_URL'],
-            "switch {$sw}: an exported, indented line" => [$sw, "  export DB_URL={$url}\n", '', 'cached_url=absent', 'the environment file sets DB_URL'],
-            "switch {$sw}: a double-quoted value" => [$sw, "DB_URL=\"{$url}\"\n", '', 'cached_url=absent', 'the environment file sets DB_URL'],
-            "switch {$sw}: a single-quoted value" => [$sw, "DB_URL='{$url}'\n", '', 'cached_url=absent', 'the environment file sets DB_URL'],
+            "switch {$sw}: a plain DB_URL line" => [$sw, "DB_URL={$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: spaces around = (phpdotenv reads it, the shell does not)" => [$sw, "DB_URL = {$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: an exported, indented line" => [$sw, "  export DB_URL={$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a double-quoted value" => [$sw, "DB_URL=\"{$url}\"\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a single-quoted value" => [$sw, "DB_URL='{$url}'\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
             "switch {$sw}: DB_URL in the deploy's own process environment" => [$sw, '', "export DB_URL='{$url}'\n", 'cached_url=absent', 'the deploy\'s own environment sets DB_URL'],
             "switch {$sw}: a live compiled configuration carrying a URL" => [$sw, '', '', 'cached_url=set', 'the live compiled configuration carries a database URL'],
             "switch {$sw}: a live compiled configuration that cannot be read" => [$sw, '', '', 'cached_url=unknown', 'the live compiled configuration cannot be checked for a database URL'],
+            "switch {$sw}: a double-quoted name" => [$sw, "\"DB_URL\"={$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a single-quoted name" => [$sw, "'DB_URL'={$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: an indented, double-quoted name with spaces" => [$sw, "  \"DB_URL\" = {$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a byte-order mark before DB_URL on line 1 (C locale)" => [$sw, "\xEF\xBB\xBFDB_URL={$url}\n", "export LC_ALL=C\n", 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a byte-order mark before DB_URL on line 1 (UTF-8 locale)" => [$sw, "\xEF\xBB\xBFDB_URL={$url}\n", "export LC_ALL=C.UTF-8\n", 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a quote mismatch the shell sources cleanly while phpdotenv sets DB_URL" => [$sw, "APP_NAME=it's\n\"DB_URL\"={$url}\nAPP_TAG=v1'\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a shell-only assignment after another (FOO=1 DB_URL=…)" => [$sw, "FOO=1 DB_URL={$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment, or sets DB_URL'],
+            "switch {$sw}: a shell-only declare -x" => [$sw, "declare -x DB_URL={$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment, or sets DB_URL'],
+            "switch {$sw}: a quoted empty value refuses (fail closed)" => [$sw, "DB_URL=\"\"\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a single-quoted empty value refuses (fail closed)" => [$sw, "DB_URL=''\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a comment after = refuses (fail closed)" => [$sw, "DB_URL= # none\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: null refuses (fail closed)" => [$sw, "DB_URL=null\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a CRLF empty line refuses (the shell assigns a carriage return)" => [$sw, "DB_URL=\r\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment, or sets DB_URL'],
+            "switch {$sw}: a malformed line the shell would echo whole is never printed (it sets no DB_URL: passes)" => [$sw, "APP_X=a)r6m-url-secret\n", '', 'cached_url=absent', null],
+            "switch {$sw}: a bare empty DB_URL with spaces passes" => [$sw, "DB_URL =   \n", '', 'cached_url=empty', null],
             "switch {$sw}: an empty DB_URL= passes" => [$sw, "DB_URL=\n", '', 'cached_url=empty', null],
             "switch {$sw}: no DB_URL at all (an ordinary release) passes" => [$sw, '', '', 'cached_url=absent', null],
             "switch {$sw}: no DB_URL, a compiled configuration without a URL passes" => [$sw, '', '', 'cached_url=empty', null],
@@ -1530,7 +1550,10 @@ it('refuses a database URL before the first mutation, whatever the switch, witho
 it('refuses a database URL in the effective configuration in the migrate step, before migrating, whatever the switch (D-16)', function (string $switch, string $rootEnv, string $urlState, string $reason) {
     $dir = r6mTmp();
     $log = $dir.'/calls.log';
-    [$code, $out] = r6mRun($rootEnv.r6mStubs($log, ['urlState' => $urlState])."\n".r6mSwitchOn($switch)."\ndms_r6_migrate rt rtgroup '' '".R6M_PRIVATE."' dms_privsep_as_runtime rt php artisan migrate --force", ['DMS_R6_CACHE_ROOT' => $dir]);
+    // `answer|exit` overrides the stand-in's exit code (otherwise 0 empty, 1 set, 2 anything else).
+    [$answer, $exit] = array_pad(explode('|', $urlState, 2), 2, null);
+    $o = ['urlState' => $answer] + ($exit === null ? [] : ['urlStateExit' => (int) $exit]);
+    [$code, $out] = r6mRun($rootEnv.r6mStubs($log, $o)."\n".r6mSwitchOn($switch)."\ndms_r6_migrate rt rtgroup '' '".R6M_PRIVATE."' dms_privsep_as_runtime rt php artisan migrate --force", ['DMS_R6_CACHE_ROOT' => $dir]);
     $commands = r6mCommands($log);
 
     expect($code)->toBe(1, $out)->and($out)->toContain($reason)->and($out)->toContain('(D-16) — refused before migrating — NOT GO')
@@ -1542,6 +1565,7 @@ it('refuses a database URL in the effective configuration in the migrate step, b
     'switch 0: the effective configuration has a URL' => ['0', '', 'url_state=set', 'the application\'s effective configuration carries a database URL'],
     'switch 1: the effective configuration has a URL' => ['1', '', 'url_state=set', 'the application\'s effective configuration carries a database URL'],
     'switch 0: no answer' => ['0', '', 'url_state=unknown', 'the application\'s effective database URL cannot be determined'],
+    'switch 0: an empty answer from a failed command (exit 2) refuses' => ['0', '', 'url_state=empty|2', 'the application\'s effective database URL cannot be determined'],
     'switch 0: an error instead of an answer' => ['0', '', 'In Connection.php line 1:', 'the application\'s effective database URL cannot be determined'],
     'switch 0: DB_URL in the shell after the environment file is read' => ['0', "export DB_URL='pgsql://x:r6m-url-secret@h/d'\n", 'url_state=empty', 'the deploy\'s environment sets DB_URL after the environment file is read'],
 ]);
@@ -1562,6 +1586,7 @@ it('reads the live compiled configuration as the runtime with inline PHP and nev
     'an empty url' => ["<?php return ['database' => ['default' => 'pgsql', 'connections' => ['pgsql' => ['url' => '']]]];", 'cached_url=empty'],
     'a pgsql url' => ["<?php return ['database' => ['default' => 'pgsql', 'connections' => ['pgsql' => ['url' => 'pgsql://u:r6m-url-secret@h/d']]]];", 'cached_url=set'],
     'the default connection\'s url' => ["<?php return ['database' => ['default' => 'other', 'connections' => ['pgsql' => ['url' => null], 'other' => ['url' => 'x://r6m-url-secret']]]];", 'cached_url=set'],
+    'a pgsql url while another connection is the default' => ["<?php return ['database' => ['default' => 'sqlite', 'connections' => ['sqlite' => ['url' => null], 'pgsql' => ['url' => 'pgsql://u:r6m-url-secret@h/d']]]];", 'cached_url=set'],
     'a file that throws' => ["<?php throw new RuntimeException('r6m-url-secret');", 'cached_url=unknown'],
     'a file that does not parse' => ['<?php this is not php', 'cached_url=unknown'],
     'not a configuration array' => ['<?php return 5;', 'cached_url=unknown'],
@@ -1573,7 +1598,7 @@ it('refuses a rollback below R6-B4 that would need the split probe while the env
     $path = r6mPsql($dir, '0', 0, $repo, '7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', '0', 'true', "DB_URL = pgsql://x:r6m-url-secret@h/d\n");
     [$code, $out] = r6mRun('dms_r6_rollback_guard '.escapeshellarg($old).' rt', ['DMS_R6_PG_BINDIR' => $path, 'DMS_R6_SWITCH_FILE' => $dir.'/absent.conf'], $repo);
 
-    expect($code)->toBe(1, $out)->and($out)->toContain('the environment sets DB_URL, so the split-state probe cannot prove the application\'s login (D-16)')
+    expect($code)->toBe(1, $out)->and($out)->toContain('the environment has a DB_URL line that is not a bare empty assignment, or sets DB_URL, so the split-state probe cannot prove the application\'s login (D-16)')
         ->and($out)->toContain('cannot be determined')->and($out)->not->toContain('r6m-url-secret')
         ->and(is_file($dir.'/psql-sql.log'))->toBeFalse();
 });
