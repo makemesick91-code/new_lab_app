@@ -507,8 +507,9 @@ Host github.com
   BatchMode yes
   ConnectTimeout 5
 CFG
+install -d -o root -g root -m 0755 /run/sshd
 setup /usr/sbin/sshd -t -f "$EMU/sshd_config"
-setup systemd-run --quiet --unit=f1b-github-emu -p RuntimeDirectory=sshd -p RuntimeDirectoryPreserve=yes -- /usr/sbin/sshd -D -e -f "$EMU/sshd_config"
+setup systemd-run --quiet --unit=f1b-github-emu -- /usr/sbin/sshd -D -e -f "$EMU/sshd_config"
 for _ in $(seq 1 25); do ss -Hltn 'sport = :22' 2>/dev/null | grep -q '127.0.0.2:22' && break; sleep 0.2; done
 {
   echo "== emulated GitHub endpoint $(date -u +%FT%TZ)"
