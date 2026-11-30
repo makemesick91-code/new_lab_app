@@ -1364,7 +1364,7 @@ SW
   deploy_steps F1B-10 "$D3" 'R6-B4 preflight: switch 1, the database state agrees' 'R6 migrator switch: 1 (migrations as the dedicated migration OS account through pgsql_migrate)' \
     '== R6-B4 migrate (migration OS account, pgsql_migrate) ==' '== R6-B4 runtime grants (foundation:db-privilege-apply --apply) ==' \
     '== R6-B4 privilege check as the runtime (foundation:db-privilege-check) ==' 'R6-B4: migrations, runtime grants and the privilege check: GO' 'DEPLOY OK: '
-  grep -E 'DONE|Running migrations|Nothing to migrate' "$D3" | head -n 5 > "$EV/switch1-migrate-lines.txt"
+  sed -n '/^== R6-B4 migrate (migration OS account, pgsql_migrate) ==/,/^== R6-B4 runtime grants/p' "$D3" | sed 's/\x1b\[[0-9;]*m//g' > "$EV/switch1-migrate-lines.txt"
   grep -q 'DONE' "$EV/switch1-migrate-lines.txt" && crit F1B-10 pass "a migration was applied through pgsql_migrate as the owner role: $(grep -m1 DONE "$EV/switch1-migrate-lines.txt" | sed 's/  */ /g' | cut -c1-120)" \
     || note "no migration line with DONE in the switch-1 migrate (see switch1-migrate-lines.txt)"
   PSU -d "$DB_NAME" -At -c "select count(*) filter (where c.relowner = '${DB_USER}'::regrole) || ' runtime-owned / ' || count(*) || ' public tables' from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind in ('r','p')" > "$EV/split-ownership-after.txt" 2>&1
