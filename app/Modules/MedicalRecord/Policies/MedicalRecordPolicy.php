@@ -80,33 +80,49 @@ class MedicalRecordPolicy
 
     /**
      * Rule 243 §2.11 (PR A3, review HIGH-1) — the ANCHOR-BOUND content of a
-     * readable sheet: its typed SOAP fields, its diagnoses and their rollout
+     * sheet: its typed SOAP fields, its diagnoses and their rollout
      * state, its status and recorded/finalized metadata, and its own visit
      * (number, doctor, notes, performed treatments). All of it belongs to the
      * sheet's own visit (item 5's anchor rule), so with the encounter scope ON a
      * scoped Doctor reads it only when that visit is readable
-     * (DoctorPatientScopeService::listsVisitFor()). This only ever differs from
-     * `view` for the BOOK, which is read patient-level: on an anchor the doctor
-     * may not read (another doctor's pre-exam visit) only its handwriting pages
-     * remain. With the flag OFF, and for every other account: exactly `view`.
+     * (DoctorPatientScopeService::listsVisitFor()). A per-visit sheet's `view`
+     * already follows its own visit, so for it this is exactly `view`. The BOOK
+     * is read patient-level, but its anchor content is decided on its ANCHOR
+     * visit (rule 243 §2.12 precondition (a)): the read permission, the
+     * clinical-document scope of the sheet's branch, the working-branch scope of
+     * the anchor's branch (as viewWorkspace asks at the same anchor, review
+     * LOW-1) and then the anchor visit through the scope
+     * (DoctorPatientScopeService::authorizeVisitAccess(), the same predicate as
+     * listsVisitFor(): 404 out of scope, an unlinked doctor account's 403 kept) —
+     * never the patient-level `view` first, which needs read mode HISTORY and so
+     * locked the doctor whose own visit anchors the book out of its versions and
+     * amendments once out of service. On an anchor the doctor may not read
+     * (another doctor's pre-exam visit) only its handwriting pages remain. With
+     * the flag OFF, and for every other account: exactly `view`.
      */
     public function viewAnchorContent(User $user, MedicalRecord $medicalRecord): Response|bool
     {
-        $view = $this->view($user, $medicalRecord);
-
-        if ($view instanceof Response ? $view->denied() : ! $view) {
-            return $view;
-        }
-
         $scope = app(DoctorPatientScopeService::class);
 
-        if (! $scope->encounterScopeAppliesTo($user)) {
-            return $view;
+        if (! $scope->encounterScopeAppliesTo($user) || $this->sheetFollowsItsVisit($medicalRecord)) {
+            return $this->view($user, $medicalRecord);
         }
 
-        $visit = $medicalRecord->clinicVisit;
+        if (! $this->canView($user) || ! $this->mayReadDocumentAt($user, $medicalRecord->branch_id)) {
+            return false;
+        }
 
-        return $visit !== null && $scope->listsVisitFor($user, $visit) ? true : Response::denyAsNotFound();
+        $anchor = $medicalRecord->clinicVisit;
+
+        if ($anchor === null) {
+            return Response::denyAsNotFound();
+        }
+
+        if (! app(RmeWorkingBranchScope::class)->allows($user, $anchor->branch_id)) {
+            return false;
+        }
+
+        return $scope->authorizeVisitAccess($user, $anchor);
     }
 
     /**

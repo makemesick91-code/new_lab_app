@@ -218,7 +218,8 @@ ceremonies and the login gate's proof mechanics belong to the sibling `.claude/r
   and prescription history carry the visit scope's SQL twin, follow-up/odontogram parent links `listsVisitFor()`
   (arrows: CC1-ADJ-1); §2.12: every sheet's pages (book and per-visit) follow M3.3's author stamp (sequence, page routes via
   `viewHandwritingPage`, version pages, print), a sheet's versions and amendments ask `viewAnchorContent`
-  (`RmeRecordVersionService::readAbility()`; the requester too), the PTM banner describes only a readable
+  (`RmeRecordVersionService::readAbility()`; the requester too; the book's decided on its anchor visit, so its
+  own doctor keeps them after the service), the PTM banner describes only a readable
   encounter. ON needs A4 and M3.3 released first. Source:
   `.cursor/rules/243-rme-doctor-encounter-scope-downloads-fields.mdc` §2.
 - **AIR-DAC-44** A4, flag ON only (OFF = today): `assignRoom` moves an `in_progress` visit only into the room its own

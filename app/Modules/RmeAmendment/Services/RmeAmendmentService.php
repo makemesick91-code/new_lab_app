@@ -663,8 +663,10 @@ final class RmeAmendmentService
     /**
      * May this account read the record at all (MedicalRecordPolicy / OdontogramPolicy
      * `view`)? Rule 243 §2.11 — its CONTENT (RmeRecordVersionService::readAbility()):
-     * under the doctor encounter scope a book anchored to a visit the doctor may
-     * not read is "not found" here; exactly `view` otherwise.
+     * under the doctor encounter scope the book is decided on its anchor visit
+     * (rule 243 §2.12 (a)): a book anchored to a visit the doctor may not read is
+     * "not found" here, and the doctor whose own visit anchors it still sees it
+     * after the service; exactly `view` otherwise.
      */
     public function maySeeSubject(User $user, MedicalRecord|Odontogram $subject): bool
     {

@@ -467,7 +467,12 @@ added by their own PRs.
       `mayView()` for the requester and the approver, `inApproverScope()`, `RmeAmendmentActionRequest::authorize()`).
       So a book anchored to a visit the doctor may not read answers 404 for its versions and amendments — to the
       doctor who requested the amendment too (a finalizer from the flag-OFF co-authoring era); a per-visit sheet
-      already followed its visit through `view`. The workspace withholds the "Amandemen" block (`amendmentPanel`)
+      already followed its visit through `view`. For the BOOK, `viewAnchorContent` is decided on the anchor visit,
+      never on the book's patient-level `view` (precondition (a) below): the read permission, the clinical-document
+      scope of the sheet's branch, the working-branch scope of the anchor's branch (`RmeWorkingBranchScope::allows()`,
+      as `viewWorkspace` asks there, review LOW-1) and then `authorizeVisitAccess()` on the anchor (the predicate of
+      `listsVisitFor()`; 404 out of scope, an unlinked doctor account's 403 kept); a per-visit sheet, the exempt roles
+      and the flag OFF answer exactly `view`. The workspace withholds the "Amandemen" block (`amendmentPanel`)
       with the rest of such an anchor's content. Revises rule 240 §5.7, §6.3, §6.7 and §7.7 for the flag ON. The
       correction-page labels needed nothing: they already follow `ClinicVisitPolicy::view` (rule 240 §9.5).
     - **The PTM banner** (rule 241 §3): `MedicalRecordController::ptmBannerFor()` describes only the encounter
@@ -497,7 +502,14 @@ added by their own PRs.
       own requester, finalizer and doctor of record are locked out once out of service: `viewAnchorContent` starts
       from the book's patient-level `view` (needs `history`), so the next clinical day the amendment page, the version
       list and cancel answer 404 and the amendment stays pending. Decide the book's anchor content on the anchor
-      visit (`listsVisitFor(anchor)` plus the existing view/branch/document scope) instead, with a test, before ON.
+      visit (`listsVisitFor(anchor)` plus the existing view/branch/document scope) instead, with a test, before ON —
+      **done** (the bullet above): the doctor whose own visit anchors the book keeps its versions, its amendments,
+      cancel and a new request in read mode `own`, the same parity per-visit sheets already had. Recorded residual,
+      as prescribed: a requester or finalizer who is NOT the anchor's doctor (only possible from the flag-OFF
+      co-authoring era: with the flag ON only the anchor's doctor finalizes the book) stays 404 once out of service,
+      as on a per-visit sheet, until Supervisor RME decides the pending amendment. Not widened: a version page shows
+      that doctor the book's typed content but none of its pages, which still follow the book's patient-level `view`
+      (follow-up (a) above).
       (b) The author-stamp filter covered only the BOOK: a per-visit sheet page written in place during another
       doctor's live encounter (two own visits of one patient the same day) was listed and served to a doctor in
       `history`; filter stamped pages of every sheet (unstamped stay patient-level) or require an in-place save to
@@ -513,7 +525,14 @@ added by their own PRs.
       `critical_gate_mandatory_suites`): a per-visit sheet's page written during another doctor's live encounter
       neither listed nor served (sequence, both image routes, version page, print), a bookless patient, own mode,
       the page listed once its encounter is past the pre-exam stage, the writer and the exempt roles unchanged,
-      the stamp queries constant in the sheet count; flag OFF parity.
+      the stamp queries constant in the sheet count; flag OFF parity. Precondition (a):
+      `tests/Feature/RME/DoctorPatientScopeBookAnchorContentTest.php` (same token, declared in
+      `critical_gate_mandatory_suites`): the rule's scenario — the doctor of record, out of service the next clinical
+      day (also at 00:30 WITA while the UTC date is still the service day), keeps the versions, the amendment, cancel
+      and a new request; another doctor in `own` and `none` mode, a finalizer who is not the anchor's doctor, a
+      soft-deleted anchor and a context-bound dual-role doctor outside the working branch refused; an unlinked
+      doctor account's 403; Supervisor RME; `viewAnchorContent` = `view` with the flag OFF; own mode still lists no
+      book and no book page.
 13. **Revocation, the reconcile command and the A3 preconditions (PR A4).** Everything here applies with the flag ON
     only; with it OFF `assignRoom`, the cancel, the room gate and the workspace are exactly as before. Revises rule
     228 §4 (OD-5-3) for the flag ON (REVISED IN PART marker there).

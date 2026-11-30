@@ -984,6 +984,13 @@ return [
         // and the exempt roles unchanged, the stamps resolved in a constant
         // number of queries; flag OFF parity. Same `DoctorPatientScope` token.
         'tests/Feature/RME/DoctorPatientScopeSheetPageAuthorTest.php',
+        // Rule 243 §2.12 precondition (a) for ON — the book's anchor content
+        // decided on its anchor visit: the doctor of record keeps the book's
+        // versions, the amendment, cancel and a new request after the service
+        // (WITA boundary); another doctor (own/none), a non-anchor finalizer, a
+        // soft-deleted anchor and a context-bound dual role refused, the unlinked
+        // 403 kept, Supervisor RME and flag OFF parity. Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeBookAnchorContentTest.php',
         // PR A4 (rule 243 §2.13) — with the flag ON a doctor change on a queued
         // visit or a cancel ends the former doctor's auto_visit row (reason,
         // audited ids only) and an in_progress move only follows its own doctor
