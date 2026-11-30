@@ -1995,6 +1995,182 @@ it('stops the real switch-1 migrate step before migrating and before any grant w
     }
 })->skip($fgdpSkip, $fgdpSkipReason);
 
+// ── F-PB8-1 design S1 §4 (review M-1): the standalone verification, end to end, on the role-test cluster ──
+
+/**
+ * A shadow application directory for scripts/r6-privilege-verify.sh's library function: real copies of
+ * artisan and bootstrap/*.php (so Laravel's base path is the shadow), the code symlinked, its own storage, a
+ * temporary environment file the runtime reads itself (the runtime login of the cluster), and a planted LIVE
+ * bootstrap/cache/config.php that throws if it is ever loaded.
+ *
+ * @return array{dir: string, app: string, live: string, cacheRoot: string, switch: string}
+ */
+function fgdpS1App(): array
+{
+    $dir = sys_get_temp_dir().'/fgdp-s1-'.bin2hex(random_bytes(4));
+    $app = $dir.'/app';
+    mkdir($app.'/bootstrap/cache', 0755, true);
+    chmod($dir, 0700);
+    chmod($app, 0755);
+    copy(base_path('artisan'), $app.'/artisan');
+    copy(base_path('bootstrap/app.php'), $app.'/bootstrap/app.php');
+    copy(base_path('bootstrap/providers.php'), $app.'/bootstrap/providers.php');
+    foreach (['app', 'config', 'database', 'lang', 'public', 'resources', 'routes', 'vendor', 'composer.json', 'composer.lock', 'package.json'] as $entry) {
+        if (file_exists(base_path($entry))) {
+            symlink(base_path($entry), $app.'/'.$entry);
+        }
+    }
+    foreach (['app', 'framework/cache/data', 'framework/sessions', 'framework/views', 'framework/testing', 'logs'] as $sub) {
+        mkdir($app.'/storage/'.$sub, 0700, true);
+    }
+    file_put_contents($app.'/.env', implode("\n", [
+        'APP_NAME=fgdp-s1', 'APP_ENV=production', 'APP_DEBUG=false', 'APP_KEY=base64:'.base64_encode(random_bytes(32)),
+        'LOG_CHANNEL=single', 'CACHE_STORE=array', 'SESSION_DRIVER=array', 'QUEUE_CONNECTION=sync',
+        'DB_CONNECTION=pgsql', 'DB_HOST='.fgdpEnv('SOCKET_DIR'), 'DB_PORT='.fgdpEnv('PORT'), 'DB_DATABASE='.fgdpEnv('DATABASE'),
+        'DB_USERNAME='.fgdpEnv('RUNTIME'), 'DB_PASSWORD='.fgdpEnv('RUNTIME_PASSWORD'),
+    ])."\n");
+    chmod($app.'/.env', 0640);
+    $live = $app.'/bootstrap/cache/config.php';
+    // Loading it leaves a marker outside the cache, then fails: the marker is the proof either way.
+    file_put_contents($live, "<?php\nfile_put_contents(".var_export($dir.'/live-cache-loaded', true).", '1');\nthrow new RuntimeException('fgdp-s1: the live configuration cache was loaded');\n");
+    touch($live, 1700000000);
+    mkdir($dir.'/cacheroot', 0700);
+
+    return ['dir' => $dir, 'app' => $app, 'live' => $live, 'cacheRoot' => $dir.'/cacheroot', 'switch' => $dir.'/migrator.conf'];
+}
+
+/** The switch file as R6-D's provisioning writes it (root's in production; the test user's here). */
+function fgdpS1Switch(array $s1, ?string $runtimeRole): void
+{
+    if ($runtimeRole === null) {
+        @unlink($s1['switch']);
+
+        return;
+    }
+    file_put_contents($s1['switch'], implode("\n", [
+        'DMS_R6_MIGRATOR=1', 'DMS_R6_MIGRATION_OS_USER=fgdp-mig', 'DMS_MIGRATE_SOCKET_DIR=/run/fgdp-socket', 'DMS_MIGRATE_PORT=5432',
+        'DMS_MIGRATE_DATABASE='.fgdpEnv('DATABASE'), 'DMS_MIGRATE_USERNAME='.fgdpEnv('MIGRATOR'), 'DMS_MIGRATE_OWNER_ROLE='.fgdpEnv('OWNER'),
+        'DMS_PRIVILEGE_RUNTIME_ROLE='.$runtimeRole,
+    ])."\n");
+    chmod($s1['switch'], 0600);
+}
+
+/**
+ * The REAL dms_r6_privilege_verify (scripts/lib/r6-migrate.sh) with the real Laravel application as the
+ * runtime. Root's uid switch needs root, so the runtime hop is an `env -i` stand-in that passes exactly the
+ * function's allowlist (PATH, HOME, the five cache paths, the two role names) to this OS user; the application
+ * reads the shadow's environment file itself. The fixed values point at the shadow, the switch file and the
+ * cache root.
+ *
+ * @return array{0: int, 1: string}
+ */
+function fgdpS1Verify(array $s1): array
+{
+    $q = fn (string $v) => escapeshellarg($v);
+    $script = implode("\n", [
+        'set -euo pipefail',
+        '. '.$q(base_path('scripts/lib/runtime-privsep.sh')),
+        '. '.$q(base_path('scripts/lib/r6-migrate.sh')),
+        '_dms_r6_trusted_uid() { id -u; }',
+        '_dms_r6_switch_file() { printf "%s\n" '.$q($s1['switch']).'; }',
+        '_dms_r6_cache_root() { printf "%s\n" '.$q($s1['cacheRoot']).'; }',
+        '_dms_r6_as_migrator() { shift; ( exec env -i "${_DMS_R6_ALLOW[@]}" "$@" ) </dev/null 2>&1 | cat; return "${PIPESTATUS[0]}"; }',
+        'dms_r6_lock_constants',
+        'rc=0; dms_r6_privilege_verify "$(id -un)" || rc=$?; echo "EXIT=$rc"',
+    ]);
+    $proc = proc_open(['bash', '-c', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $s1['app'], ['PATH' => (string) getenv('PATH')]);
+    $out = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($proc);
+    preg_match('/EXIT=(\d+)/', (string) $out, $m);
+
+    return [isset($m[1]) ? (int) $m[1] : -1, (string) $out];
+}
+
+it('verifies with the real application outside a deploy: MATCH, DRIFT, CANNOT VERIFY, a wrong role and a role default, never loading or touching the live cache (F-PB8-1 S1 §4; review M-1)', function () {
+    fgdpUseCluster();
+    fgdpMigrated();
+    fgdpProvisionedAndGranted();
+    $super = fgdpSuper();
+    $s1 = fgdpS1App();
+    $runtime = (string) fgdpEnv('RUNTIME');
+    $liveBefore = [hash_file('sha256', $s1['live']), filemtime($s1['live'])];
+    $other = 'fgdp_s1_'.bin2hex(random_bytes(3));
+    $super->exec("CREATE ROLE {$other} NOLOGIN");
+    $after = function (string $out) use ($s1, &$liveBefore, $runtime) {
+        // The live compiled configuration is neither loaded (it throws) nor modified; nothing else lands
+        // in the live cache; the private directory is gone; no role name or credential is printed.
+        expect([hash_file('sha256', $s1['live']), filemtime($s1['live'])])->toBe($liveBefore)
+            ->and(glob($s1['app'].'/bootstrap/cache/*'))->toBe([$s1['live']])
+            ->and(glob($s1['cacheRoot'].'/*'))->toBe([])
+            ->and(file_exists($s1['dir'].'/live-cache-loaded'))->toBeFalse()
+            ->and($out)->not->toContain('the live configuration cache was loaded')
+            ->and($out)->not->toContain($runtime)->and($out)->not->toContain((string) fgdpEnv('OWNER'))
+            ->and($out)->not->toContain((string) fgdpEnv('RUNTIME_PASSWORD'));
+    };
+
+    try {
+        // Control: the planted file IS the shadow's live cache — without the private path it would be loaded.
+        $proc = proc_open(['php', 'artisan', 'foundation:db-privilege-check', '--session-identity'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $s1['app'], ['PATH' => (string) getenv('PATH'), 'HOME' => '/nonexistent']);
+        $control = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        expect(proc_close($proc))->not->toBe(0, $control)->and(file_exists($s1['dir'].'/live-cache-loaded'))->toBeTrue();
+        unlink($s1['dir'].'/live-cache-loaded');
+        touch($s1['live'], 1700000000);
+        $liveBefore = [hash_file('sha256', $s1['live']), filemtime($s1['live'])];
+
+        // MATCH on the split, provisioned and granted database: exit 0.
+        fgdpS1Switch($s1, $runtime);
+        [$code, $out] = fgdpS1Verify($s1);
+        expect($code)->toBe(0, $out)->and($out)->toContain('RUNTIME IDENTITY: MATCH')
+            ->and($out)->toContain('DB PRIVILEGE CHECK: MATCH')->and($out)->toContain('R6 PRIVILEGE VERIFY: MATCH');
+        $after($out);
+
+        // DRIFT after an injected grant: exit 1.
+        $super->exec(fgdpSql('GRANT TRUNCATE ON public.users TO ":runtime"'));
+        try {
+            [$code, $out] = fgdpS1Verify($s1);
+            expect($code)->toBe(1, $out)->and($out)->toContain('FAIL  table users (FULL_DML): the runtime holds TRUNCATE')
+                ->and($out)->toContain('R6 PRIVILEGE VERIFY: DRIFT');
+            $after($out);
+        } finally {
+            $super->exec(fgdpSql('REVOKE TRUNCATE ON public.users FROM ":runtime"'));
+        }
+
+        // CANNOT VERIFY with the switch file absent: exit 2, no hop.
+        fgdpS1Switch($s1, null);
+        [$code, $out] = fgdpS1Verify($s1);
+        expect($code)->toBe(2, $out)->and($out)->toContain('CANNOT VERIFY: the migrator switch file is absent')
+            ->and($out)->not->toContain('RUNTIME IDENTITY')->and($out)->toContain('R6 PRIVILEGE VERIFY: CANNOT VERIFY');
+        $after($out);
+
+        // A wrong but plain role in the switch file: exit 2, the check is not run.
+        fgdpS1Switch($s1, $other);
+        [$code, $out] = fgdpS1Verify($s1);
+        expect($code)->toBe(2, $out)->and($out)->toContain('RUNTIME IDENTITY: MISMATCH')
+            ->and($out)->not->toContain('DB PRIVILEGE CHECK')->and($out)->toContain('R6 PRIVILEGE VERIFY: CANNOT VERIFY')
+            ->and($out)->not->toContain($other);
+        $after($out);
+
+        // The right name, but the login acts as another role through a role default: exit 2.
+        fgdpS1Switch($s1, $runtime);
+        $super->exec(fgdpSql("GRANT {$other} TO \":runtime\" WITH INHERIT FALSE, SET TRUE; ALTER ROLE \":runtime\" SET role = '{$other}'"));
+        try {
+            [$code, $out] = fgdpS1Verify($s1);
+            expect($code)->toBe(2, $out)->and($out)->toContain('RUNTIME IDENTITY: MISMATCH')
+                ->and($out)->not->toContain('DB PRIVILEGE CHECK')->and($out)->toContain('R6 PRIVILEGE VERIFY: CANNOT VERIFY');
+            $after($out);
+        } finally {
+            $super->exec(fgdpSql("ALTER ROLE \":runtime\" RESET role; REVOKE {$other} FROM \":runtime\""));
+        }
+    } finally {
+        $super->exec("DROP ROLE IF EXISTS {$other}");
+        (new Filesystem)->deleteDirectory($s1['dir']);
+    }
+})->skip($fgdpSkip, $fgdpSkipReason);
+
 it('compares the runtime role in SQL on the real preflight probe: only the runtime login acting as itself passes, a newline login is refused (review L-1)', function (string $case, bool $passes) {
     fgdpUseCluster();
     $dir = sys_get_temp_dir().'/fgdp-nl-'.bin2hex(random_bytes(4));
