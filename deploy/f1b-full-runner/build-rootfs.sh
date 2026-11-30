@@ -6,7 +6,7 @@
 # Produces /var/lib/machines/f1b: Ubuntu 24.04 (noble) with systemd, PHP 8.3 + php-fpm, nginx, PostgreSQL 16, git,
 # acl, sudo, openssh-client (ssh-keygen), nftables, inotify-tools; Node 22 and Composer 2 copied from the runner;
 # the build identity with the offline package caches; and a local bare origin whose base branch carries the
-# OBJECTS of the tested commit plus three synthetic commits with exactly the tested tree. After this step the
+# OBJECTS of the tested commit plus four synthetic commits with exactly the tested tree. After this step the
 # file system holds no resolver configuration: the container boots with no network at all.
 set -euo pipefail
 [ "${GITHUB_ACTIONS:-}" = true ] && [ "$(id -u)" = 0 ] || { echo "refusing: only as root on a disposable GitHub-hosted runner"; exit 2; }
@@ -78,7 +78,7 @@ in_root chown -R "${BUILD_USER}:${BUILD_USER}" "$BUILD_HOME/cache"
 chmod 0700 "$ROOT$BUILD_HOME/cache"
 du -sh "$ROOT$BUILD_HOME/cache"/* || true
 
-echo "== the local bare origin (objects of ${TESTED} and its history; three synthetic commits with its exact tree)"
+echo "== the local bare origin (objects of ${TESTED} and its history; four synthetic commits with its exact tree)"
 O="$ROOT/srv/f1b/origin.git"
 rm -rf "$ROOT/srv/f1b"
 mkdir -p "$ROOT/srv/f1b"
@@ -91,20 +91,20 @@ export GIT_AUTHOR_NAME=f1b-harness GIT_AUTHOR_EMAIL=f1b-harness@example.invalid
 export GIT_COMMITTER_NAME=f1b-harness GIT_COMMITTER_EMAIL=f1b-harness@example.invalid
 parent="$TESTED"
 declare -a SYN=()
-for i in 1 2 3; do
+for i in 1 2 3 4; do
   export GIT_AUTHOR_DATE="2026-11-30T0${i}:00:00Z" GIT_COMMITTER_DATE="2026-11-30T0${i}:00:00Z"
   c="$(g -C "$O" commit-tree "$TREE" -p "$parent" -m "f1b-harness synthetic release S${i}: exactly the tree of ${TESTED} (no file changed)")"
   SYN+=("$c")
   parent="$c"
 done
-g -C "$O" update-ref "refs/heads/${BASE}" "${SYN[2]}"
+g -C "$O" update-ref "refs/heads/${BASE}" "${SYN[3]}"
 GOTAG="$(g -C "$O" show "${TESTED}:.sprint/current.yml" | sed -n 's/^go_tag:[[:space:]]*//p' | tail -n 1 | tr -d '[:space:]')"
 echo "tree ${TESTED}: $(g -C "$O" rev-parse "${TESTED}^{tree}")"
-for i in 0 1 2; do echo "tree S$((i + 1)) ${SYN[$i]}: $(g -C "$O" rev-parse "${SYN[$i]}^{tree}")"; done
+for i in 0 1 2 3; do echo "tree S$((i + 1)) ${SYN[$i]}: $(g -C "$O" rev-parse "${SYN[$i]}^{tree}")"; done
 for c in "${SYN[@]}"; do
   g -C "$O" diff-tree --quiet "$TESTED" "$c" || { echo "TREE MISMATCH ${c}"; exit 1; }
 done
-echo "TREE EQUALITY: S1, S2, S3 == ${TESTED} (${TREE})"
+echo "TREE EQUALITY: S1, S2, S3, S4 == ${TESTED} (${TREE})"
 cat > "$ROOT/srv/f1b/refs.env" <<EOF
 F1B_BASE=${BASE}
 F1B_R0=${EARLIER}
@@ -112,6 +112,7 @@ F1B_R1=${TESTED}
 F1B_S1=${SYN[0]}
 F1B_S2=${SYN[1]}
 F1B_S3=${SYN[2]}
+F1B_S4=${SYN[3]}
 F1B_TREE=${TREE}
 F1B_GOTAG=${GOTAG}
 EOF
@@ -122,13 +123,15 @@ cat "$ROOT/srv/f1b/refs.env"
 echo "== finalise: hostname, hosts, NO resolver, quiet timers, services"
 printf '%s\n' "$PROD_HOST" > "$ROOT/etc/hostname"
 printf '127.0.0.1\tlocalhost\n127.0.1.1\t%s\n::1\tlocalhost ip6-localhost ip6-loopback\n' "$PROD_HOST" > "$ROOT/etc/hosts"
-rm -f "$ROOT/etc/resolv.conf"
-printf '# f1b harness: this synthetic host has NO resolver and NO route (systemd-nspawn --private-network)\n' > "$ROOT/etc/resolv.conf"
 for t in apt-daily.timer apt-daily-upgrade.timer man-db.timer e2scrub_all.timer fstrim.timer dpkg-db-backup.timer motd-news.timer; do
   ln -sfn /dev/null "$ROOT/etc/systemd/system/${t}"
 done
 rm -f "$ROOT/usr/sbin/policy-rc.d"
 in_root bash -c 'systemctl enable php8.3-fpm.service nginx.service postgresql.service >/dev/null 2>&1; systemctl is-enabled php8.3-fpm.service nginx.service postgresql.service'
 in_root bash -c 'ls /etc/postgresql/16/ && pg_lsclusters'
+# Last, after every in_root call (each one copies the runner's resolver file in): the booted host has none.
+rm -f "$ROOT/etc/resolv.conf"
+printf '# f1b harness: this synthetic host has NO resolver and NO route (systemd-nspawn --private-network)\n' > "$ROOT/etc/resolv.conf"
+echo "resolver file of the synthetic host: $(cat "$ROOT/etc/resolv.conf")"
 rm -f "$AUTHF"
 echo "ROOTFS READY"
