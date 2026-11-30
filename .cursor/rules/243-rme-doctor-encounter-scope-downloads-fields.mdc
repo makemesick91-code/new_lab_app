@@ -322,7 +322,8 @@ added by their own PRs.
       `abort(404, 'Not Found')`, the text `denyAsNotFound()` renders); the flag-OFF 403 keeps its message. `viewFile`
       decides on whether `view` allowed (`Response::allowed()`), never on `=== true`. The former known limit, a
       precondition for ON — a native visit/sheet missing from route-model binding answered JSON "No query results
-      for model …", unlike the scope's "Not Found" — is **closed**: for an account the encounter scope applies to
+      for model …", unlike the scope's "Not Found" — is **closed for the response body** (the status-code signals
+      below stay open): for an account the encounter scope applies to
       (`encounterScopeAppliesTo()`), `bootstrap/app.php` maps a `ModelNotFoundException` and a
       `NotFoundHttpException` through `DoctorPatientScopeService::notFoundFor()` to the neutral 404
       (`neutralNotFound()`: the status text "Not Found", an HTTP 404's headers and the original exception kept as
@@ -335,6 +336,23 @@ added by their own PRs.
       other routes were not measured. Tests:
       `tests/Feature/RME/DoctorPatientScopeNotFoundBodyTest.php` (token `DoctorPatientScope`, declared in
       `critical_gate_mandatory_suites`).
+      **Residual existence signals (by status code, pre-existing, not changed here; measured with the flag ON and
+      OFF).** (a) The online-context gate: `EnsureRmeOnlineContext` runs after route-model binding, so a Doctor with
+      no selected online context gets 404 for a missing id but 403 (JSON) or a 302 redirect to the context selector
+      (HTML) for an existing one (measured on `rme.visits.show`). (b) Validation before the policy: 15 FormRequests
+      in the MedicalRecord, Odontogram, Prescription and ClinicVisit modules answer `true` from `authorize()` (not
+      every one binds a patient record), so on their routes a request with an invalid body gets 404 for a missing
+      id but 422 for an existing out-of-scope id (measured on PATCH `rme.visits.medical-record.update`). Whether
+      rule 243 treats (a) and (b) as preconditions for ON is **not decided**; it is an open owner question (CG-22):
+      "Rule 243 §2.10 requires that a scoped doctor cannot tell an id that does not exist from one that exists out
+      of scope. The 404 body now matches, but two pre-existing paths still differ by status code: (a) a Doctor with
+      no selected online context gets 404 for a missing id but 403 (JSON) or a 302 redirect to the context selector
+      (HTML) for an existing one, because EnsureRmeOnlineContext runs after route-model binding — this happens with
+      the flag OFF too; (b) on the routes of the 15 FormRequests (MedicalRecord, Odontogram, Prescription and
+      ClinicVisit modules) whose authorize() returns true, a request with an invalid body gets 404 for a missing id
+      but 422 for an existing out-of-scope id, because validation runs before the policy. Are (a) and (b)
+      preconditions for turning rme.doctor_encounter_scope ON, to be fixed before ON, or accepted residual
+      existence signals recorded as known limits?"
     - **Precondition for ON (A4).** The window of item 2 counts a stale open visit (an old `registered`, `waiting`,
       `in_progress` or `cashier_pending` visit) as in service, and A2 extends that reach to every legacy archive of
       the patient; the A4 reconcile dry run must report such visits before the flag is turned ON — **done, A4**
@@ -521,7 +539,11 @@ added by their own PRs.
       co-authoring era: with the flag ON only the anchor's doctor finalizes the book) stays 404 once out of service,
       as on a per-visit sheet, until Supervisor RME decides the pending amendment. Not widened: a version page shows
       that doctor the book's typed content but none of its pages, which still follow the book's patient-level `view`
-      (follow-up (a) above).
+      (follow-up (a) above). For the same reason (measured by the review), that doctor gets 200 on the amendment's
+      own correction page (`rme.amendments.correction-page`: `correctionPageImage()` asks `mayView()`) while the
+      book's page image routes (`rme.handwritings.image`, `rme.handwriting-pages.image`) stay 404 for them, the
+      correction page appended to the book once approved included. The book path is never wider than `view`: a
+      sheet whose patient is gone (soft-deleted) or whose anchor visit is gone answers 404.
       (b) The author-stamp filter covered only the BOOK: a per-visit sheet page written in place during another
       doctor's live encounter (two own visits of one patient the same day) was listed and served to a doctor in
       `history`; filter stamped pages of every sheet (unstamped stay patient-level) or require an in-place save to
@@ -542,9 +564,11 @@ added by their own PRs.
       `critical_gate_mandatory_suites`): the rule's scenario — the doctor of record, out of service the next clinical
       day (also at 00:30 WITA while the UTC date is still the service day), keeps the versions, the amendment, cancel
       and a new request; another doctor in `own` and `none` mode, a finalizer who is not the anchor's doctor, a
-      soft-deleted anchor and a context-bound dual-role doctor outside the working branch refused; an unlinked
-      doctor account's 403; Supervisor RME; `viewAnchorContent` = `view` with the flag OFF; own mode still lists no
-      book and no book page.
+      soft-deleted anchor, a gone patient, an account without the read permission and a book row outside the
+      clinical-document scope refused; a context-bound dual-role doctor allowed while working in the anchor's branch
+      and refused while working in another; an unlinked doctor account's 403; Supervisor RME; `viewAnchorContent` =
+      `view` with the flag OFF; own mode still lists no book and no book page. The precondition (b) suite also pins
+      one authoring-visit query for a version page's stamped rows, whatever their number.
 13. **Revocation, the reconcile command and the A3 preconditions (PR A4).** Everything here applies with the flag ON
     only; with it OFF `assignRoom`, the cancel, the room gate and the workspace are exactly as before. Revises rule
     228 §4 (OD-5-3) for the flag ON (REVISED IN PART marker there).
