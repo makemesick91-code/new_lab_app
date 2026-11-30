@@ -256,6 +256,13 @@ as_runtime() {
     dms_privsep_as_runtime "$RUNTIME_USER" "$@"
 }
 
+# R6-B4 / F-1 (review N1): an ACL already on bootstrap/cache refuses the rollback
+# here, before the first mutation. Read-only, walked by the runtime user.
+if ! dms_privsep_cache_acl_preflight "$RUNTIME_USER"; then
+  echo "FATAL: the configuration cache ACL preflight refused the rollback — nothing was backed up or checked out — NOT GO" >&2
+  exit 2
+fi
+
 echo "== Privilege separation preflight (rule 233) =="
 dms_privsep_prepare 0 0 "$RUNTIME_USER" "$RUNTIME_GROUP"
 

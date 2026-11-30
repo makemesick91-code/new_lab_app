@@ -377,7 +377,7 @@ dms_privsep_normalize_modes() {
   done
 }
 
-# dms_privsep_strip_cache_acls <declared private path>...
+# dms_privsep_strip_cache_acls [--evidence-only] <declared private path>...
 #
 # R6-B4 / F-1. MUST run as the runtime user (dms_privsep_as_runtime_fn), from the
 # application directory; it refuses root. A DEFAULT ACL on bootstrap/cache
@@ -388,13 +388,23 @@ dms_privsep_normalize_modes() {
 # provisioning call this immediately BEFORE their cache rebuild, so the file is
 # created under the umask alone. It acts on bootstrap/cache only, and only when
 # that tree is one of the declared private paths it is given; nothing else is
-# touched. It FAILS CLOSED (review LOW #1): when the removal fails, or when the tree
-# still carries any extended or default ACL afterwards — always the case without
-# the ACL tools if one was planted — the run stops here, before the compiled
-# configuration exists, instead of at the isolation gate after the migration.
-# Without getfacl, the kernel's trailing '+' in the mode string is the evidence.
+# touched. It FAILS CLOSED (review LOW #1): when the tree still carries any
+# extended or default ACL after the removal — always the case without the ACL
+# tools if one was planted — the run stops here, before the compiled
+# configuration exists, instead of at the isolation gate after the migration. A
+# removal that reports an error is not itself the verdict (review N2): what is
+# left decides. Without getfacl, the kernel's trailing '+' in the mode string is
+# the evidence.
+#
+# --evidence-only (review N1, dms_privsep_cache_acl_preflight): the same walk and
+# the same verdict, read-only — nothing is removed.
 dms_privsep_strip_cache_acls() {
-  local rel left
+  local rel left evidence_only=0 when="before the cache rebuild"
+  if [ "${1:-}" = "--evidence-only" ]; then
+    evidence_only=1
+    when="before the first mutation"
+    shift
+  fi
   if [ "$(id -u)" = "0" ]; then
     _dms_privsep_err "refusing to strip runtime ACLs as root (rule 233) — NOT GO"
     return 1
@@ -406,9 +416,8 @@ dms_privsep_strip_cache_acls() {
       return 1
     fi
     [ -d "$rel" ] || return 0
-    if command -v setfacl >/dev/null 2>&1 && ! setfacl -R -b -- "$rel" 2>/dev/null; then
-      _dms_privsep_err "an extended ACL could not be removed from ${rel} before the cache rebuild — NOT GO"
-      return 1
+    if [ "$evidence_only" -eq 0 ] && command -v setfacl >/dev/null 2>&1; then
+      setfacl -R -b -- "$rel" 2>/dev/null || _dms_privsep_err "the ACL removal on ${rel} reported an error; what is left decides"
     fi
     if command -v getfacl >/dev/null 2>&1; then
       left="$(getfacl -R -p --skip-base --omit-header "$rel" 2>/dev/null | grep -cE '^(default:|mask::|(user|group):[^:]+:)' || true)"
@@ -416,12 +425,36 @@ dms_privsep_strip_cache_acls() {
       left="$(find -P "$rel" -ignore_readdir_race -exec ls -ld {} + 2>/dev/null | awk '{print $1}' | grep -c '+$' || true)"
     fi
     if [ "${left:-0}" -ne 0 ]; then
-      _dms_privsep_err "${rel} still carries an extended or default ACL before the cache rebuild (${left} found; are the ACL tools installed?) — the compiled configuration would inherit it — NOT GO"
+      _dms_privsep_err "${rel} still carries an extended or default ACL ${when} (${left} found; are the ACL tools installed?) — the compiled configuration would inherit it — NOT GO"
       return 1
     fi
     return 0
   done
   return 0
+}
+
+# dms_privsep_cache_acl_preflight <runtime user>
+#
+# R6-B4 / F-1 (review N1). Run by root BEFORE the first mutation of a deploy or a
+# rollback — the ownership repair, the secret file, the backup, the checkout,
+# the migrations. The pre-rebuild ACL evidence, read-only (nothing is removed),
+# walked BY THE RUNTIME USER through the runtime hop, so root never walks a tree
+# the runtime can write (rule 233). An extended or default ACL on
+# bootstrap/cache, or a symlink there, refuses the run while the running release
+# is still untouched. It needs neither the migrator switch nor application code,
+# and it checks bootstrap/cache whatever the live identity file declares.
+dms_privsep_cache_acl_preflight() {
+  local user="${1:-}"
+  if [ -z "$user" ]; then
+    _dms_privsep_err "usage: dms_privsep_cache_acl_preflight <runtime user>"
+    return 2
+  fi
+  echo "== Configuration cache ACL preflight (R6-B4 F-1, before the first mutation) =="
+  if ! dms_privsep_as_runtime_fn "$user" "" dms_privsep_strip_cache_acls --evidence-only bootstrap/cache; then
+    _dms_privsep_err "bootstrap/cache must carry no extended or default ACL and must not be a symlink — remove every ACL from it first, as the runtime user, then run again — NOT GO"
+    return 1
+  fi
+  echo "DEPLOY_PRIVSEP_CACHE_ACL=NONE"
 }
 
 # dms_privsep_restrict_secret_file <file>...

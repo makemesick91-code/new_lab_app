@@ -1051,7 +1051,7 @@ it('stops the real rebuild block before config:cache when an ACL survives withou
     'rollback' => ['scripts/rollback-vps.sh'],
 ]);
 
-it('strips ACLs from bootstrap/cache only, only while it is declared private, and fails closed when the removal fails (F-1)', function () {
+it('strips ACLs from bootstrap/cache only, only while it is declared private, and lets what is left decide when the removal fails (F-1)', function () {
     $app = r6mCacheApp();
     $dir = tempArtifactDir('r6m-f1-tools-');
     $log = $dir.'/setfacl.log';
@@ -1066,11 +1066,22 @@ it('strips ACLs from bootstrap/cache only, only while it is declared private, an
     [$code, $out] = r6mRun("{$hop} storage/app/private bootstrap/cache storage/logs", ['PATH' => $bin.':'.getenv('PATH')], $app);
     expect($code)->toBe(0, $out)->and($calls())->toBe(['SETFACL -R -b -- bootstrap/cache']);
 
-    // A removal that fails stops the run (review LOW #1).
+    // A removal that reports an error is not the verdict (review N2): with nothing
+    // left the run goes on; with an ACL left it stops (review LOW #1).
     $failing = r6mFakeSetfacl($dir.'/failing', $dir.'/failing.log', true);
     [$code, $out] = r6mRun("{$hop} bootstrap/cache", ['PATH' => $failing.':'.getenv('PATH')], $app);
-    expect($code)->toBe(1)
-        ->and($out)->toContain('an extended ACL could not be removed from bootstrap/cache before the cache rebuild — NOT GO');
+    expect($code)->toBe(0, $out)
+        ->and($out)->toContain('the ACL removal on bootstrap/cache reported an error; what is left decides');
+    if (testPlantPosixAcl($app.'/bootstrap/cache', true)) {
+        [$code, $out] = r6mRun("{$hop} bootstrap/cache", ['PATH' => $failing.':'.getenv('PATH')], $app);
+        expect($code)->toBe(1)
+            ->and($out)->toContain('what is left decides')
+            ->and($out)->toContain('bootstrap/cache still carries an extended or default ACL before the cache rebuild');
+        // Leave the tree clean for the cases below.
+        $clean = r6mCacheApp();
+        rmdir($app.'/bootstrap/cache');
+        rename($clean.'/bootstrap/cache', $app.'/bootstrap/cache');
+    }
 
     // Without the ACL tools and without an ACL, nothing is removed and nothing fails.
     [$code, $out] = r6mRun('PATH='.escapeshellarg(r6mNoAclPath($dir)).'; dms_privsep_strip_cache_acls bootstrap/cache; echo "rc=$?"', [], $app);
@@ -1233,3 +1244,115 @@ it('rebuilds the provisioning cache through the umask-027 runtime hop between th
         ))
         ->and(r6mFileMode($app.'/bootstrap/cache/config.php'))->toBe('0640');
 });
+
+// ── Review N1: the configuration cache ACL preflight, before the first mutation ─
+
+/** A script's real cache-ACL preflight snippet (its `if ! … fi`), followed by a mutation marker. */
+function r6mAclPreflightSnippet(string $script): string
+{
+    $code = (string) file_get_contents(base_path($script));
+    $start = strpos($code, 'if ! dms_privsep_cache_acl_preflight "$RUNTIME_USER"; then');
+    $end = $start === false ? false : strpos($code, "\nfi\n", $start);
+    expect($start)->not->toBeFalse()->and($end)->not->toBeFalse();
+
+    return substr($code, (int) $start, (int) $end + 4 - (int) $start)."echo FIRST-MUTATION-REACHED\n";
+}
+
+function r6mHasAclMark(string $path): bool
+{
+    clearstatcache(true, $path);
+
+    return str_ends_with(trim(explode(' ', trim((string) shell_exec('ls -ld '.escapeshellarg($path))))[0]), '+');
+}
+
+it('runs the configuration cache ACL preflight before every mutation in deploy and rollback, with the switch absent (F-1, review N1)', function (string $script, array $later) {
+    $code = (string) preg_replace('/^\s*#.*$/m', '', (string) file_get_contents(base_path($script)));
+    $call = 'if ! dms_privsep_cache_acl_preflight "$RUNTIME_USER"; then';
+    $at = strpos($code, $call);
+
+    expect(substr_count($code, 'dms_privsep_cache_acl_preflight'))->toBe(1)
+        ->and($at)->not->toBeFalse()
+        // The library it calls is already sourced; the runtime identity is already resolved.
+        ->and(strpos($code, 'source "${DEPLOY_TOOLS_DIR}/scripts/lib/runtime-privsep.sh"'))->toBeLessThan($at)
+        ->and(strpos($code, 'RUNTIME_USER="${DMS_RUNTIME_USER'))->toBeLessThan($at);
+    foreach ($later as $mutation) {
+        expect(strpos($code, $mutation))->not->toBeFalse($mutation)->and($at)->toBeLessThan(strpos($code, $mutation), $mutation);
+    }
+    // It is not behind the migrator switch: no switch value decides whether it runs.
+    expect(substr($code, strrpos(substr($code, 0, (int) $at), "\n") ?: 0, 200))->not->toContain('DMS_R6_MIGRATOR');
+
+    $lib = (string) file_get_contents(base_path('scripts/lib/runtime-privsep.sh'));
+    preg_match('/^dms_privsep_cache_acl_preflight\(\) \{\n.*?^\}$/ms', $lib, $fn);
+    expect($fn[0] ?? '')->toContain('dms_privsep_as_runtime_fn "$user" "" dms_privsep_strip_cache_acls --evidence-only bootstrap/cache');
+})->with([
+    'deploy' => ['scripts/deploy-vps.sh', [
+        'echo "== Privilege separation preflight (rule 233) =="',
+        'harden-secret-permissions.sh" apply',
+        'echo "== Backup DB =="',
+        'git merge --ff-only',
+        'r6_runtime_migrate() {',
+    ]],
+    'rollback' => ['scripts/rollback-vps.sh', [
+        'echo "== Privilege separation preflight (rule 233) =="',
+        'dms_r6_rollback_guard "$ROLLBACK_TARGET_SHA"',
+        'dms_write_private_dump "${DUMP_STAGING}/dump.sql" pg_dump',
+        'git checkout "$ROLLBACK_TARGET_SHA"',
+    ]],
+]);
+
+it('refuses the run before the first mutation when bootstrap/cache already carries an ACL, and removes nothing (F-1, review N1)', function (string $script, int $exitCode, string $fatal) {
+    $app = r6mCacheApp();
+    if (! testPlantPosixAcl($app.'/bootstrap/cache', true)) {
+        test()->markTestSkipped('no way to plant a POSIX ACL here (neither setfacl nor python3 xattr support).');
+    }
+    $dir = tempArtifactDir('r6m-f1-pre-');
+    $log = $dir.'/calls.log';
+    $bin = r6mFakeSetfacl($dir, $log);
+    $body = 'RUNTIME_USER='.escapeshellarg(trim((string) shell_exec('id -un')))."\n".r6mAclPreflightSnippet($script);
+
+    [$code, $out] = r6mRun($body, ['PATH' => $bin.':'.getenv('PATH')], $app);
+
+    expect($code)->toBe($exitCode, $out)
+        ->and($out)->toContain('bootstrap/cache still carries an extended or default ACL before the first mutation')
+        ->and($out)->toContain('remove every ACL from it first, as the runtime user, then run again — NOT GO')
+        ->and($out)->toContain($fatal)
+        ->and($out)->not->toContain('FIRST-MUTATION-REACHED')
+        ->and($out)->not->toContain('DEPLOY_PRIVSEP_CACHE_ACL=NONE')
+        // Evidence only: no removal was attempted and the ACL is still there.
+        ->and((string) @file_get_contents($log))->toBe('')
+        ->and(r6mHasAclMark($app.'/bootstrap/cache'))->toBeTrue();
+})->with([
+    'deploy' => ['scripts/deploy-vps.sh', 1, 'FATAL: the configuration cache ACL preflight refused the deploy — nothing was changed — NOT GO'],
+    'rollback' => ['scripts/rollback-vps.sh', 2, 'FATAL: the configuration cache ACL preflight refused the rollback — nothing was backed up or checked out — NOT GO'],
+]);
+
+it('passes a clean cache tree and refuses a symlinked one in the preflight (F-1, review N1)', function (string $script, int $exitCode) {
+    $me = 'RUNTIME_USER='.escapeshellarg(trim((string) shell_exec('id -un')))."\n";
+
+    $app = r6mCacheApp();
+    [$code, $out] = r6mRun($me.r6mAclPreflightSnippet($script), [], $app);
+    expect($code)->toBe(0, $out)
+        ->and($out)->toContain('== Configuration cache ACL preflight (R6-B4 F-1, before the first mutation) ==')
+        ->and($out)->toContain('DEPLOY_PRIVSEP_CACHE_ACL=NONE')
+        ->and($out)->toContain('FIRST-MUTATION-REACHED');
+
+    // Without the ACL tools a clean tree passes too (the kernel's '+' is the evidence).
+    $dir = tempArtifactDir('r6m-f1-pre-');
+    [$code, $out] = r6mRun($me.r6mAclPreflightSnippet($script), ['PATH' => r6mNoAclPath($dir)], $app);
+    expect($code)->toBe(0, $out)->and($out)->toContain('FIRST-MUTATION-REACHED');
+
+    // A missing cache directory holds nothing to inherit.
+    rmdir($app.'/bootstrap/cache');
+    [$code, $out] = r6mRun($me.r6mAclPreflightSnippet($script), [], $app);
+    expect($code)->toBe(0, $out)->and($out)->toContain('DEPLOY_PRIVSEP_CACHE_ACL=NONE');
+
+    mkdir($app.'/bootstrap/cache-real', 02770);
+    symlink('cache-real', $app.'/bootstrap/cache');
+    [$code, $out] = r6mRun($me.r6mAclPreflightSnippet($script), [], $app);
+    expect($code)->toBe($exitCode, $out)
+        ->and($out)->toContain('bootstrap/cache is a symlink — NOT GO')
+        ->and($out)->not->toContain('FIRST-MUTATION-REACHED');
+})->with([
+    'deploy' => ['scripts/deploy-vps.sh', 1],
+    'rollback' => ['scripts/rollback-vps.sh', 2],
+]);

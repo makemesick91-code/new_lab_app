@@ -265,6 +265,13 @@ if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$APP
   exit 1
 fi
 
+# R6-B4 / F-1 (review N1): an ACL already on bootstrap/cache refuses the deploy
+# here, before the first mutation. Read-only, walked by the runtime user.
+if ! dms_privsep_cache_acl_preflight "$RUNTIME_USER"; then
+  echo "FATAL: the configuration cache ACL preflight refused the deploy — nothing was changed — NOT GO" >&2
+  exit 1
+fi
+
 echo "== Privilege separation preflight (rule 233) =="
 dms_privsep_prepare 0 0 "$RUNTIME_USER" "$RUNTIME_GROUP"
 
