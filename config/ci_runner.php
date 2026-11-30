@@ -2146,6 +2146,12 @@ return [
         // digest and the read-only production collector. Selected by the `RestoreDrill` token in BOTH critical
         // variants; declared so a rename cannot drop it (needs ssh-keygen only, no PostgreSQL binary).
         'tests/Feature/Foundation/RestoreDrillEnvContractTest.php',
+        // Owner-approved (2026-12-01): every deploy, rollback and helper script loads the
+        // environment file with the shell's own output discarded (a malformed line would be
+        // echoed whole, credentials included, into the root-only deploy log), still failing
+        // closed with a message that names the file, never its content. Selected by the
+        // `DeployHarden` token in BOTH critical variants; declared so it stays enforced.
+        'tests/Feature/Deploy/DeployHardenEnvSourceNoEchoTest.php',
     ],
 
     /*

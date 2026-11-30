@@ -341,9 +341,21 @@ DUMP_HELPERS="_dms_dump_err _dms_dump_assert_no_default_acl"
 dms_privsep_as_runtime_fn "$RUNTIME_USER" "$DUMP_HELPERS" dms_prepare_private_backup_dir storage/app/backups
 dms_privsep_as_runtime_fn "$RUNTIME_USER" "$DUMP_HELPERS" dms_prepare_private_backup_dir storage/app/backups/deploy
 
+# The environment file is loaded with the shell's own output discarded: for a
+# malformed line bash echoes the whole line, credentials included, into this
+# script's output (the root-only deploy log). A line that fails still stops the
+# script (errexit, exactly as before); the EXIT trap, armed only while the file
+# is read, then names the file and never its content. Its message goes to a
+# copy of stderr taken first, because a fatal error inside the file exits while
+# the discarding redirection is still in place.
+exec {DMS_ENV_ERR_FD}>&2
+readonly DMS_ENV_ERR_FD
+trap 'echo "FATAL: the environment file (.env) could not be loaded; its content is not shown. Aborting — NOT GO" >&"$DMS_ENV_ERR_FD"' EXIT
 set -a
-source .env
+source .env >/dev/null 2>&1
 set +a
+trap - EXIT
+exec {DMS_ENV_ERR_FD}>&-
 
 # R6-B7: the deploy backup directory, next to the pre-deploy dumps, which the
 # NSF-10 verifier accepts (config/backup_governance.php `allowed_directories`);
