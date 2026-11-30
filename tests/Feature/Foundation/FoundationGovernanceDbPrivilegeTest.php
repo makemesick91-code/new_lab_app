@@ -2015,7 +2015,9 @@ function fgdpS1App(): array
     copy(base_path('artisan'), $app.'/artisan');
     copy(base_path('bootstrap/app.php'), $app.'/bootstrap/app.php');
     copy(base_path('bootstrap/providers.php'), $app.'/bootstrap/providers.php');
-    foreach (['app', 'config', 'database', 'lang', 'public', 'resources', 'routes', 'vendor', 'composer.json', 'composer.lock', 'package.json'] as $entry) {
+    // The deployed tree is a full checkout: with R6-B3c the check also reads its PostgreSQL 16 baseline
+    // fixtures from tests/Fixtures/r6 through the base path, so the shadow carries tests/ too.
+    foreach (['app', 'config', 'database', 'lang', 'public', 'resources', 'routes', 'tests', 'vendor', 'composer.json', 'composer.lock', 'package.json'] as $entry) {
         if (file_exists(base_path($entry))) {
             symlink(base_path($entry), $app.'/'.$entry);
         }
