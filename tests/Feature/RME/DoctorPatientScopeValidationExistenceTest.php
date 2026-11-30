@@ -33,6 +33,7 @@ use App\Modules\MedicalRecord\Models\ClinicalDiagnosis;
 use App\Modules\MedicalRecord\Models\MedicalRecord;
 use App\Modules\MedicalRecord\Models\MedicalRecordDiagnosis;
 use App\Modules\MedicalRecord\Services\DiagnosisRolloutService;
+use App\Modules\MedicalRecord\Services\PatientRmWorkspaceResolver;
 use App\Modules\Odontogram\Models\Odontogram;
 use App\Modules\Patient\Models\Patient;
 use App\Modules\Prescription\Models\RmePrescription;
@@ -410,4 +411,45 @@ it('DPVE-07 refuses an unbound record and a mismatched pair with a message-less 
     dpveFlag(false);
     expect($request->decide('update', [null]))->toBeTrue()
         ->and($request->decide('update', [$f['out']]))->toBeTrue();
+});
+
+it('DPVE-08 refuses an out-of-scope visit paired with the doctor\'s OWN sheet like a missing one (the pair check, review LOW-4)', function () {
+    dpveFlag(true);
+    $f = dpveFixture();
+    $a = test()->dpveUserA;
+    $out = $f['out'];
+    $mySheet = $f['ownRecords']['sheet'];
+
+    foreach ([
+        'sheet update' => ['PATCH', 'rme.visits.medical-record.update', ['subjective' => ['x']]],
+        'diagnosis store' => ['POST', 'rme.visits.medical-record.diagnoses.store', []],
+        'diagnosis override' => ['POST', 'rme.visits.medical-record.diagnosis-override', ['reason' => 'pendek']],
+    ] as $surface => [$method, $name, $invalid]) {
+        // The sheet alone is the doctor's own and writable: only the pair check refuses it.
+        $missing = dpveObservable(dpveSend($a, $method, route($name, [DPVE_MISSING_ID, $mySheet]), $invalid));
+        $paired = dpveObservable(dpveSend($a, $method, route($name, [$out, $mySheet]), $invalid));
+
+        expect($missing['status'])->toBe(404, $surface)
+            ->and($paired)->toBe($missing, $surface);
+    }
+});
+
+it('DPVE-09 refuses the first sheet of a patient with no sheets (the startBook path) on an out-of-scope visit like a missing one (review LOW-5)', function () {
+    dpveFlag(true);
+    dpveFixture();
+    $a = test()->dpveUserA;
+    $fresh = Patient::factory()->create(['branch_id' => test()->dpveBranch->id]);
+    $visit = dpveVisit(test()->dpveDoctorB, $fresh, ClinicVisit::STATUS_IN_PROGRESS);
+
+    expect(MedicalRecord::query()->where('patient_id', $fresh->id)->exists())->toBeFalse()
+        ->and(app(PatientRmWorkspaceResolver::class)->newSheetTarget($visit, $a)['ability'])->toBe('startBook');
+
+    foreach ([true, false] as $json) {
+        $missing = dpveObservable(dpveSend($a, 'POST', route('rme.visits.medical-record.store', DPVE_MISSING_ID), ['subjective' => ['x']], $json));
+        $out = dpveObservable(dpveSend($a, 'POST', route('rme.visits.medical-record.store', $visit), ['subjective' => ['x']], $json));
+
+        expect($missing['status'])->toBe(404)
+            ->and($out)->toBe($missing);
+    }
+    expect(MedicalRecord::query()->where('patient_id', $fresh->id)->exists())->toBeFalse();
 });
