@@ -596,10 +596,13 @@ class DoctorPatientScopeService
      * missing from route-model binding would otherwise answer "No query results
      * for model …" and a bare `abort(404)` an empty message, so a JSON 404 for an
      * id that does not exist could be told apart from one for an id that exists
-     * out of scope. For that account both answer the same neutral 404
-     * ({@see neutralNotFound()}), byte for byte. Unchanged for the flag OFF, the
-     * exempt roles, other accounts and a request without an account. Asked by the
-     * exception map in bootstrap/app.php, the only caller.
+     * out of scope. For that account both answer the same neutral 404 body
+     * ({@see neutralNotFound()}), byte for byte. Two status-code signals are not
+     * covered here (the online-context gate after route-model binding; validation
+     * before the policy): rule 243 §2.10 records them as an open owner question.
+     * Unchanged for the flag OFF, the exempt roles, other accounts and a request
+     * without an account. Asked by the exception map in bootstrap/app.php, the
+     * only caller.
      */
     public function notFoundFor(ModelNotFoundException|NotFoundHttpException $e, ?User $viewer): Throwable
     {

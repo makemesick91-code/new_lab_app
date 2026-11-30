@@ -39,6 +39,7 @@ use Database\Seeders\BranchSeeder;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -253,9 +254,10 @@ it('DPNF-06 keeps the HTML 404 page identical for a missing and an out-of-scope 
     expect($missing->getContent())->not->toContain('No query results');
 })->with(['flag ON' => true, 'flag OFF' => false]);
 
-it('DPNF-07 renders the neutral 404, never a 500, when the account cannot be decided', function () {
+it('DPNF-07 renders the neutral 404, never a 500, when the account cannot be decided, and logs the failure\'s class only', function () {
     dpnfFlag(true);
     app()->bind(DoctorPatientScopeService::class, fn () => throw new RuntimeException('dpnf: the scope cannot be decided'));
+    Log::spy();
     $request = Request::create('/rme/visits/'.DPNF_MISSING_ID, 'GET', server: ['HTTP_ACCEPT' => 'application/json']);
 
     $response = app(ExceptionHandler::class)->render(
@@ -265,6 +267,14 @@ it('DPNF-07 renders the neutral 404, never a 500, when the account cannot be dec
 
     expect($response->getStatusCode())->toBe(404)
         ->and(json_decode((string) $response->getContent(), true))->toBe(['message' => 'Not Found']);
+
+    // A warning (never report()) naming the class only: no exception message, no id.
+    Log::shouldHaveReceived('warning')
+        ->withArgs(fn (string $message, array $context): bool => $context === ['type' => RuntimeException::class]
+            && ! str_contains($message, 'dpnf:')
+            && ! str_contains($message, (string) DPNF_MISSING_ID))
+        ->once();
+    Log::shouldNotHaveReceived('error');
 });
 
 it('DPNF-08 keeps an HTTP 404\'s headers and the original exception behind the neutral text', function () {
