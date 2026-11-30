@@ -1575,6 +1575,16 @@ return [
         // hold for a non-owner runtime. Selected by the `FoundationGovernance`
         // token in BOTH critical variants; declared so a rename cannot drop it.
         'tests/Feature/Foundation/FoundationGovernanceAuditAppendOnlyTest.php',
+        // DMS-SPN4-READY-PILOT-1 R6-B3 follow-up N5 (owner decisions OD-N5-1,
+        // OD-N5-3): the six foreign keys of trx_rme_payments restrict on update
+        // and on delete, so re-keying or hard-deleting a parent can never rewrite
+        // or erase a payment's branch, invoice, visit, patient, cashier or method
+        // with the owner's rights, also for a non-owner runtime; the migration is
+        // idempotent, drift-refusing and reverses exactly. A regression is silent:
+        // the parent change succeeds and the payment moves. Selected by the
+        // `FoundationGovernance` token in BOTH critical variants; declared so a
+        // rename cannot drop it.
+        'tests/Feature/Foundation/FoundationGovernancePaymentForeignKeyActionsTest.php',
 
         // CICD-COMPOSER-CACHE-RELEASE-GATES-1 — every GitHub-hosted job that
         // runs `composer install` restores Composer's download cache first, keyed
