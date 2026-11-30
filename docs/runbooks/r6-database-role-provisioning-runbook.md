@@ -20,9 +20,9 @@ Back to [00-INDEX](../00-INDEX.md). Rule: `.cursor/rules/245-database-least-priv
 > This runbook authorises nothing by itself. It is the public, code-verified view of the provisioning. Where it and
 > the approved OD-R6-2 checklist differ, the checklist governs (the stricter text wins) and the difference is reported
 > as a defect of this runbook. **Today the procedure cannot be executed at all**: R6-B4 and R6-B3c are unmerged, the
-> R6-B4 follow-ups are not started, the standalone privilege verification (F-PB8-1) is a design pending owner approval
-> and implementation, and the OD-R6-2 artefacts (generator, lint, catalog digest, host scripts) do not exist in the
-> repository (section 15). Until F-PB8-1 exists, **every privilege verification outside a deploy is BLOCKED**.
+> R6-B4 follow-ups F1–F3/F6 are not started, the standalone privilege verification (F-PB8-1, design S1, approved by
+> the owner as D-13 on 2026-11-30) and the runtime identity check (F-PB8-2) exist only on an unmerged branch, and the OD-R6-2 artefacts (generator, lint, catalog digest, host scripts) do not exist in the
+> repository (section 15). Until F-PB8-1 is merged, released and rehearsed, **every privilege verification outside a deploy is BLOCKED**.
 
 ## 1. Purpose, scope and authority
 
@@ -150,8 +150,10 @@ answered; no value is printed). Any difference is abort #11.
 - **Before the split the check cannot run on production at all.** The owner role does not exist yet, so the check
   answers CANNOT VERIFY (`DatabasePrivilegeCheck.php:141-143@0cfe0e35`). The pre-split state is verified with the R1
   probes of section 4.
-- **The required path** after R6-D is the F-PB8-1 standalone verification, design S1. It is **pending owner approval
-  and implementation** and is not in the repository. As designed, `scripts/r6-privilege-verify.sh`:
+- **The required path** after R6-D is the F-PB8-1 standalone verification, design S1. The owner approved it (D-13, 2026-11-30). It is
+  **implemented on the unmerged branch `feat/dms-spn4-r6-b4-privilege-verify`** (commit `b3a1ac7a`, stacked on R6-B4's
+  tested head `282357ec`; to be replayed onto the base after R6-B4 merges). It is not in the base and not released. As
+  implemented, `cd <app dir> && sudo -n bash scripts/r6-privilege-verify.sh` (no arguments, nothing from the environment):
   - runs as root, read-only, from `<app dir>`, and locks the R6-B4 constants as the deploy does;
   - reads both names from the trusted switch file with the deploy's own reader. An absent, untrusted or malformed file,
     switch 0, or a missing name exits 2;
@@ -159,8 +161,11 @@ answered; no value is printed). Any difference is abort #11.
   - runs `foundation:db-privilege-check` as the runtime, with an emptied environment plus an allowlist and a fresh
     private, uncached configuration path under `/run`. The live `bootstrap/cache` is never touched, and the path is
     removed on every exit;
-  - exits 0 MATCH, 1 DRIFT, 2 CANNOT VERIFY; any other failure exits 2. Before R6-D it answers CANNOT VERIFY by design
-    (no switch file).
+  - first prints `RUNTIME IDENTITY: MATCH|MISMATCH|UNKNOWN` (F-PB8-2: the switch file's `DMS_PRIVILEGE_RUNTIME_ROLE`
+    against the runtime connection's actual `session_user` and `current_user`), then only the check's own
+    `PASS/NOTE/FAIL/ERROR/DB PRIVILEGE CHECK:` lines; every other line is withheld and only counted, so no value is printed;
+  - exits 0 MATCH, 1 DRIFT (only when the check itself prints a DRIFT verdict), 2 CANNOT VERIFY; an identity MISMATCH
+    or UNKNOWN and any other failure exit 2. Before R6-D it answers CANNOT VERIFY by design (no switch file).
 - **Until F-PB8-1 is approved, implemented, merged, released and rehearsed, every step of this runbook that runs the
   privilege check, the grant dry run or the runtime's `--identity` outside a deploy is BLOCKED.** It is not run, and its
   row cannot pass (fail closed). No other invocation is a substitute; in particular, exporting the names by hand around
@@ -269,8 +274,8 @@ Every item below must be done **before `DMS_R6_MIGRATOR=1` is ever written**:
 | F2 (LOW) | the `find` race under churn in the containment scan | not started |
 | F3 (LOW) | `nsswitch.conf` lines with leading whitespace (`_dms_r6_local_accounts_only`, `:102-120`, matches `passwd:` only at column 1) | not started |
 | F6 | the test gaps named by the R6-B4 review | not started |
-| F-PB8-1 | the standalone, fail-closed privilege verification (design S1, section 3 V) | DESIGN, pending owner approval and implementation |
-| F-PB8-2 | the preflight asserts that the switch file's `DMS_PRIVILEGE_RUNTIME_ROLE` equals the `session_user` of the root-run runtime probe (`_dms_r6_root_psql`); today nothing checks that value before the migrate step uses it (section 8) | required, not implemented |
+| F-PB8-1 | the standalone, fail-closed privilege verification (design S1, section 3 V) | APPROVED (D-13); implemented on the unmerged branch (`b3a1ac7a`); independent review, CI, merge, release and a real-root rehearsal outstanding |
+| F-PB8-2 | the switch file's `DMS_PRIVILEGE_RUNTIME_ROLE` must equal the runtime's actual database login acting as itself (`session_user` = `current_user`): in the preflight before the first mutation (root probe `_dms_r6_root_psql`), and again in the migrate step before `migrate` and any grant (`foundation:db-privilege-check --session-identity`, a digest compared without printing the name); a mismatch or no answer is NOT GO with nothing granted (section 8) | required by the owner before the first switch-on; implemented on the unmerged branch (`80724436`); review, CI, merge and release outstanding |
 | HF4 atomic write | the staged HF4 step writes a temporary file in `/etc/dms-r6`, fsyncs it and renames it over the switch file | required in the checklist's host script; not written |
 
 Verify: each fix commit is an ancestor of `<A0 SHA>` (`git merge-base --is-ancestor <fix commit> <A0 SHA>` exits 0) and
@@ -687,7 +692,9 @@ one, naming another plain login:
 
 Three things close this gap:
 - the read-back below proves the content, not only the shape;
-- **F-PB8-2** (P3) must be implemented before the first switch-1 deploy;
+- **F-PB8-2** (P3), mandatory before the first switch-1 deploy (owner directive 2026-11-30 §7): the preflight and
+  the migrate step refuse, before any grant, unless the configured runtime role is the runtime's actual login acting
+  as itself. Implemented on the unmerged branch (`80724436`); until it is merged and released this gap stays open;
 - V (once it exists) proves the value: it feeds the check from the file, and the check refuses unless the session's
   login equals the configured runtime role (`DatabasePrivilegeCheck.php:135-137@0cfe0e35`).
 
@@ -748,7 +755,7 @@ Expected:
 
 Run in this order; record every output in the restricted pack. Any unexpected result is an abort (section 14). Inside
 the window, the owner's W3 rule applies: any W1 or W2 FAIL means rollback, without diagnosing first. **Steps 3, 4 and
-the runtime side of step 6 are BLOCKED until F-PB8-1 exists** (section 3 V), so W2 cannot pass today.
+the runtime side of step 6 are BLOCKED until F-PB8-1 is merged and released** (section 3 V), so W2 cannot pass today.
 
 1. **Post-forward digest** (W1): F's postcondition passed, and the catalog digest from a new session equals the
    rehearsed post-state.
@@ -764,7 +771,7 @@ the runtime side of step 6 are BLOCKED until F-PB8-1 exists** (section 3 V), so 
    | Preflight function (`scripts/lib/r6-migrate.sh@6cf14788`) | Read-only proof | Expected |
    |---|---|---|
    | `dms_r6_switch_read` (`:175-180`) | the section 8 read-back, M1–M8 and M11 | as stated |
-   | the runtime-role value (not checked by the preflight today; F-PB8-2) | V fed from the file (**BLOCKED**) | MATCH |
+   | the runtime-role value (F-PB8-2; not in the released code yet) | V's `RUNTIME IDENTITY:` line, fed from the file (**BLOCKED** until V is released) | `RUNTIME IDENTITY: MATCH` |
    | `_dms_r6_socket_check` (`:271-307`) | `readlink -f <PostgreSQL socket dir>`; `stat -c '%U %G %a %F' <PostgreSQL socket dir> <PostgreSQL socket dir>/.s.PGSQL.<port>`; `id -G <migration OS account>`; `id -G <runtime OS account>`; the P9 ancestry loop started at the socket directory's parent | as the section 8 socket row states |
    | `_dms_r6_no_migrator_process` (`:365-412`) | M9 | nothing |
    | `_dms_r6_migrator_isolated` (`:565-587`) | M10 | as stated |
@@ -968,7 +975,7 @@ definitions: whether the owner role exists, and the split state of P8.
 |---|---|---|
 | the migration login (peer refused, map error, role missing) | the preflight refuses the deploy before its first mutation; the running release is untouched | no deploy; diagnose read-only (the section 6 views, the MG tests, the R1 probe). Repair only by a recorded, reviewed host change under an owner decision, or by the exact inverse; never a password, never a TCP rule |
 | the switch file, untrusted or malformed (a missing key, an unknown or duplicated line) | every deploy and every rollback is refused (`r6-migrate.sh:723@6cf14788`) | inside the window: as part of the exact inverse, or by rewriting the staged file under an owner decision. After the window: a reviewed, staged, hash-checked step under a recorded owner decision, from a new administrator session. Then the section 8 read-back |
-| the switch file with a well-formed wrong value, or cut short inside its last value | **not refused**: the reader checks shape only. A wrong `DMS_PRIVILEGE_RUNTIME_ROLE` would make the next switch-1 deploy grant another role and commit before its final check fails (section 8) | found only by the section 8 read-back (sha256 against the staged file, and the value counts) or by F-PB8-2 once implemented. Repair as the row above |
+| the switch file with a well-formed wrong value, or cut short inside its last value | **not refused**: the reader checks shape only. A wrong `DMS_PRIVILEGE_RUNTIME_ROLE` would make the next switch-1 deploy grant another role and commit before its final check fails (section 8) | found only by the section 8 read-back (sha256 against the staged file, and the value counts) or by F-PB8-2 once merged and released (it refuses before any grant). Repair as the row above |
 | peer authentication (uid changed, map lost after a package update) | as the migration login | as the migration login; the account's uid is part of the recorded manifest |
 | the privilege check (DRIFT, CANNOT VERIFY) after the window | a switch-1 deploy stops after its migrate step, before smoke (`r6-migrate.sh:698-707@6cf14788`) | no further deploy; record the output of the check through V (**BLOCKED** until it exists) in the restricted pack; remediate through a reviewed release, or by the exact inverse while it is valid; never a hand grant |
 | the held root shell lost in the window | host steps impossible | database state only through the held superuser session (the checklist's path 2, with its staged copy); the host inverse waits for a root route |
@@ -1032,8 +1039,8 @@ logins at the end of the window.
 | R6-B4 (PR #715) merged and released | not merged |
 | R6-B3c (PR #716) merged and released, after #715 (they conflict in two files) | not merged |
 | R6-B4 follow-ups F1, F2, F3, F6 | not started |
-| F-PB8-1: the standalone privilege verification (design S1); until it exists every privilege verification outside a deploy is BLOCKED, and the grant dry run and the runtime's `--identity` need the same trust path | DESIGN, pending owner approval and implementation |
-| F-PB8-2: the preflight asserts `DMS_PRIVILEGE_RUNTIME_ROLE` against the runtime's `session_user` | required, not implemented |
+| F-PB8-1: the standalone privilege verification (design S1); until it is merged and released every privilege verification outside a deploy is BLOCKED, and the grant dry run and the runtime's `--identity` need the same trust path | APPROVED (D-13); implemented, unmerged (`b3a1ac7a`) |
+| F-PB8-2: `DMS_PRIVILEGE_RUNTIME_ROLE` against the runtime's actual `session_user`/`current_user`, before any grant | required before the first switch-on; implemented, unmerged (`80724436`) |
 | the atomic HF4 write | required in the checklist's host script; not written |
 | OD-R6-2: an approved version; the generator G, the lint L, the catalog digest, the host scripts and the staged artefacts | not approved; none of these exists in the repository |
 | a Gate A comparison of production's built-in catalog surface with the baseline, or the cluster's recorded initdb minor (P4) | not defined |
