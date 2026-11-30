@@ -474,6 +474,16 @@ it('locks its fixed values against a later file that redefines them (round 3, R3
     expect($out)->toBe('/etc/dms-r6/migrator.conf');
 });
 
+it('locks the F-PB8-2 comparison functions too (review L-6)', function (string $function) {
+    $proc = proc_open(['bash', '-c', '. '.escapeshellarg(base_path('scripts/lib/runtime-privsep.sh')).'; . '.escapeshellarg(base_path(R6M_LIB)).'; dms_r6_lock_constants; eval "'.$function.'() { return 0; }" 2>/dev/null && echo REDEFINED || echo LOCKED'],
+        [1 => ['pipe', 'w']], $pipes, base_path(), ['PATH' => (string) getenv('PATH')]);
+    $out = trim((string) stream_get_contents($pipes[1]));
+    fclose($pipes[1]);
+    proc_close($proc);
+
+    expect($out)->toBe('LOCKED');
+})->with(['_dms_r6_session_identity_expected', '_dms_r6_session_identity_agrees', '_dms_r6_runtime_role_sql']);
+
 // ── The migrate step ─────────────────────────────────────────────────────────
 
 const R6M_PRIVATE = 'storage/app/private';
@@ -520,10 +530,10 @@ function r6mSession(string $login, ?string $acting = null): string
     return 'session_identity='.hash('sha256', 'r6-session-identity|'.$login.'|'.($acting ?? $login));
 }
 
-function r6mSwitchOn(string $switch = '1'): string
+function r6mSwitchOn(string $switch = '1', string $runtimeRole = 'r6m_app_login'): string
 {
     return 'dms_r6_switch_read() { DMS_R6_MIGRATOR='.$switch.'; DMS_R6_MIGRATION_OS_USER=r6m-mig; DMS_MIGRATE_SOCKET_DIR=/run/r6m-socket; DMS_MIGRATE_PORT=5432;
-  DMS_MIGRATE_DATABASE=r6m_db; DMS_MIGRATE_USERNAME=r6m_migrator; DMS_MIGRATE_OWNER_ROLE=r6m_owner; DMS_PRIVILEGE_RUNTIME_ROLE=r6m_app_login; }';
+  DMS_MIGRATE_DATABASE=r6m_db; DMS_MIGRATE_USERNAME=r6m_migrator; DMS_MIGRATE_OWNER_ROLE=r6m_owner; DMS_PRIVILEGE_RUNTIME_ROLE='.$runtimeRole.'; }';
 }
 
 function r6mCalls(string $log): array
@@ -632,7 +642,7 @@ it('refuses before migrating when the switch disagrees with the database (OD-R6-
  * with $identity and anything else with $answer (exit $exit); and an environment
  * file in $envDir (default $dir) with the runtime's synthetic database identity.
  */
-function r6mPsql(string $dir, string $answer, int $exit = 0, ?string $envDir = null, string $identity = '7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', string $sessions = '0'): string
+function r6mPsql(string $dir, string $answer, int $exit = 0, ?string $envDir = null, string $identity = '7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', string $sessions = '0', string $role = 'true', string $envExtra = ''): string
 {
     // Returned: the pinned client directory (DMS_R6_PG_BINDIR); the client is never found through PATH (rule 235).
     @mkdir($dir.'/bin', 0700);
@@ -644,6 +654,7 @@ function r6mPsql(string $dir, string $answer, int $exit = 0, ?string $envDir = n
         'sql="$(cat)"',
         'printf \'%s\\n\' "$sql" >> '.escapeshellarg($dir.'/psql-sql.log'),
         'case "$sql" in',
+        '  *r6-runtime-role*) printf \'%s\\n\' '.escapeshellarg($role).' ;;',
         '  *pg_control_system*) printf \'%s\\n\' '.escapeshellarg($identity).' ;;',
         '  *pg_stat_activity*) printf \'%s\\n\' '.escapeshellarg($sessions).' ;;',
         '  *) printf \'%s\\n\' '.escapeshellarg($answer).' ;;',
@@ -651,7 +662,7 @@ function r6mPsql(string $dir, string $answer, int $exit = 0, ?string $envDir = n
         'exit '.$exit,
     ])."\n");
     chmod($dir.'/bin/psql', 0755);
-    file_put_contents(($envDir ?? $dir).'/.env', "DB_HOST=127.0.0.1\nDB_PORT=5432\nDB_DATABASE=r6m_app_db\nDB_USERNAME=r6m_app_login\nDB_PASSWORD=r6m-secret-password\nPGSSLMODE=require\n");
+    file_put_contents(($envDir ?? $dir).'/.env', "DB_HOST=127.0.0.1\nDB_PORT=5432\nDB_DATABASE=r6m_app_db\nDB_USERNAME=r6m_app_login\nDB_PASSWORD=r6m-secret-password\nPGSSLMODE=require\n".$envExtra);
     chmod(($envDir ?? $dir).'/.env', 0640);
 
     return $dir.'/bin';
@@ -1391,32 +1402,43 @@ it('refuses in the migrate step, before migrating and before any grant, when the
     'nothing at all' => ['', 'cannot be determined'],
 ]);
 
-it('proves the runtime role in the preflight without application code, before the migration connection is checked (F-PB8-2)', function (string $identity, ?string $reason) {
+it('proves the runtime role in the preflight without application code, in SQL, before the migration connection is checked (F-PB8-2; review L-1, L-2)', function (string $role, string $envExtra, string $runtimeRole, ?string $reason, bool $probed) {
     $dir = r6mTmp();
     $log = $dir.'/calls.log';
-    $path = r6mPsql($dir, '1', 0, null, $identity);
-    [$code, $out] = r6mRun(r6mStubs($log)."\n".r6mSwitchOn()."\ndms_r6_preflight rt rtgroup '' '".R6M_PRIVATE."'", ['DMS_R6_PG_BINDIR' => $path], $dir);
+    $path = r6mPsql($dir, '1', 0, null, '7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', '0', $role, $envExtra);
+    [$code, $out] = r6mRun(r6mStubs($log)."\n".r6mSwitchOn('1', $runtimeRole)."\ndms_r6_preflight rt rtgroup '' '".R6M_PRIVATE."'", ['DMS_R6_PG_BINDIR' => $path], $dir);
     $commands = r6mCommands($log);
     $migPsql = array_filter($commands, fn (string $c) => str_starts_with($c, 'MIG r6m-mig: '.$path.'/psql'));
+    $sql = is_file($dir.'/psql-sql.log') ? (string) file_get_contents($dir.'/psql-sql.log') : '';
 
-    // The probe is the root-run, read-only runtime probe: the environment file's login, read only.
-    expect((string) file_get_contents($dir.'/psql-env.log'))->toContain('PGUSER=r6m_app_login')->toContain('default_transaction_read_only=on')
-        // No application code ran.
-        ->and(array_filter($commands, fn (string $c) => str_starts_with($c, 'AS ')))->toBe([]);
+    // No application code ran.
+    expect(array_filter($commands, fn (string $c) => str_starts_with($c, 'AS ')))->toBe([]);
+    if ($probed) {
+        // The root-run, read-only runtime probe: the environment file's login; the expected name travels
+        // on stdin as a psql variable, never on a command line, and the comparison is one SQL boolean.
+        expect((string) file_get_contents($dir.'/psql-env.log'))->toContain('PGUSER=r6m_app_login')->toContain('default_transaction_read_only=on')
+            ->and((string) file_get_contents($dir.'/psql-argv.log'))->not->toContain('r6m_app_login')
+            ->and($sql)->toContain("\\set r6_expected 'r6m_app_login'")
+            ->and($sql)->toContain("session_user::text = :'r6_expected'");
+    } else {
+        expect($sql)->not->toContain('r6-runtime-role');
+    }
     if ($reason === null) {
         expect($code)->toBe(0, $out)->and($migPsql)->not->toBe([]);
     } else {
         expect($code)->toBe(1, $out)->and($out)->toContain($reason)->and($out)->toContain('refused before the first mutation')
-            ->and($out)->not->toContain('r6m_')
+            ->and($out)->not->toContain('r6m_')->and($out)->not->toContain('r6m-url-secret')
             // Refused before the migration connection check and the split probe.
             ->and($migPsql)->toBe([])->and($out)->not->toContain('the database state agrees');
     }
 })->with([
-    'the switch role is the login, acting as itself' => ['7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', null],
-    'another login' => ['7712|r6m_app_db|1700000000|r6m_other_login|r6m_other_login', 'is not the runtime\'s actual database login acting as itself'],
-    'the login acting under a role default' => ['7712|r6m_app_db|1700000000|r6m_owner|r6m_app_login', 'is not the runtime\'s actual database login acting as itself'],
-    'the switch role reached through SET ROLE from another login' => ['7712|r6m_app_db|1700000000|r6m_app_login|r6m_other_login', 'is not the runtime\'s actual database login acting as itself'],
-    'no answer' => ['psql: error: connection failed', 'cannot be determined'],
+    'true: the switch role is the login, acting as itself' => ['true', '', 'r6m_app_login', null, true],
+    'false: another login, a role default or SET ROLE' => ['false', '', 'r6m_app_login', 'is not the runtime\'s actual database login acting as itself', true],
+    'a second line (a forged answer)' => ["true\nfalse", '', 'r6m_app_login', 'cannot be determined', true],
+    'a non-boolean answer' => ['7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', '', 'r6m_app_login', 'cannot be determined', true],
+    'no answer' => ['', '', 'r6m_app_login', 'cannot be determined', true],
+    'the environment file sets DB_URL (L-2)' => ['true', "DB_URL=pgsql://r6m_other:r6m-url-secret@127.0.0.1/r6m_app_db\n", 'r6m_app_login', 'the environment file sets DB_URL', false],
+    'a switch role that is not a plain role name' => ['true', '', 'R6M.App-Login', 'is not a plain role name', false],
 ]);
 
 it('computes the same session digest in the shell as the application prints (F-PB8-2)', function () {

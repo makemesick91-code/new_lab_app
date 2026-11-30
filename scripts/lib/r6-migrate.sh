@@ -77,7 +77,8 @@ _dms_r6_err() { echo "r6-migrate: $*" >&2; }
 dms_r6_lock_constants() {
   readonly -f _dms_r6_switch_file _dms_r6_cache_root _dms_r6_trusted_uid _dms_r6_server_account \
     _dms_r6_nsswitch_file _dms_r6_pg_bindir _dms_r6_spool_dirs _dms_r6_writable_dirs _dms_r6_keys \
-    _dms_r6_shared_accounts _dms_r6_split_sql _dms_r6_identity_sql _dms_r6_session_sql
+    _dms_r6_shared_accounts _dms_r6_split_sql _dms_r6_identity_sql _dms_r6_session_sql \
+    _dms_r6_runtime_role_sql _dms_r6_session_identity_expected _dms_r6_session_identity_agrees
 }
 
 # _dms_r6_trusted_ancestry <allowed owner uids (space list)> <directory>
@@ -481,8 +482,14 @@ _dms_r6_psql() {
 # connection values travel in the environment, never on a command line, and
 # every other PG* variable — inherited or set by the environment file — is
 # cleared first.
+#
+# With "strict" as its second argument (F-PB8-2, review L-2) it refuses, exit 4,
+# when the environment file sets a non-empty DB_URL: the application's
+# connection then takes its login from DB_URL (config/database.php), not from
+# the DB_USERNAME this probe uses, so the probe could prove the wrong login.
+# The value is tested for emptiness only, never printed.
 _dms_r6_root_psql() {
-  local sql="$1" psql_bin
+  local sql="$1" mode="${2:-}" psql_bin
   psql_bin="$(_dms_r6_psql)" || return 3
   dms_privsep_assert_trusted_file "$(_dms_r6_trusted_uid)" .env >/dev/null || return 3
   (
@@ -504,6 +511,9 @@ _dms_r6_root_psql() {
     . "/proc/${BASHPID}/fd/${fd}"
     set +a
     exec {fd}<&-
+    if [ "$mode" = strict ] && [ -n "${DB_URL:-}" ]; then
+      exit 4
+    fi
     for v in $(compgen -e); do case "$v" in PG*) unset "$v" ;; esac; done
     export PGHOST="${DB_HOST:-127.0.0.1}" PGPORT="${DB_PORT:-5432}" PGUSER="${DB_USERNAME:-}" PGDATABASE="${DB_DATABASE:-}" \
       PGPASSWORD="${DB_PASSWORD:-}" PGCONNECT_TIMEOUT=10 PGOPTIONS='-c default_transaction_read_only=on -c search_path=pg_catalog'
@@ -581,22 +591,45 @@ _dms_r6_session_identity_expected() {
   printf '%s\n' "$out"
 }
 
+# The preflight half (1), in SQL: ONE boolean, true only when the session's
+# login is the expected role (the psql variable r6_expected, set on stdin by the
+# caller, never on a command line), acts as itself, and is a plain role name
+# (App\Support\Database\RuntimeGrantPlan::IDENTIFIER). Comparing in SQL, not by
+# splitting psql's output in the shell, means a login whose name holds a newline
+# or a separator cannot forge a second line or field (review L-1).
+_dms_r6_runtime_role_sql() {
+  cat <<'SQL'
+-- r6-runtime-role (F-PB8-2)
+select (session_user::text = :'r6_expected'
+        and current_user::text = session_user::text
+        and session_user::text ~ '^[a-z_][a-z0-9_]{0,62}$')::text
+SQL
+}
+
 # _dms_r6_runtime_role_check: the preflight half (1). Read-only, root, the pinned
 # psql, the runtime's own login from the trusted environment file; no value is
-# printed.
+# printed. Only the single line `true` passes.
 _dms_r6_runtime_role_check() {
-  local root_id r_sid r_cur r_sess
-  root_id="$(_dms_r6_root_psql "$(_dms_r6_identity_sql)")" || root_id=""
-  IFS='|' read -r r_sid _ _ r_cur r_sess <<<"$root_id"
-  if [ -z "$r_sid" ] || [ -z "$r_cur" ] || [ -z "$r_sess" ]; then
-    _dms_r6_err "the runtime's database login cannot be determined — refused before the first mutation — NOT GO"
+  local role="${DMS_PRIVILEGE_RUNTIME_ROLE:-}" out rc=0
+  # A plain role name only: it is placed in a psql variable on stdin.
+  if ! [[ "$role" =~ ^[a-z_][a-z0-9_]{0,62}$ ]]; then
+    _dms_r6_err "the switch file's runtime role (DMS_PRIVILEGE_RUNTIME_ROLE) is not a plain role name — refused before the first mutation — NOT GO"
     return 1
   fi
-  if [ "$r_sess" != "$DMS_PRIVILEGE_RUNTIME_ROLE" ] || [ "$r_cur" != "$r_sess" ]; then
-    _dms_r6_err "the switch file's runtime role (DMS_PRIVILEGE_RUNTIME_ROLE) is not the runtime's actual database login acting as itself (session_user and current_user) — refused before the first mutation, nothing is granted — NOT GO"
-    return 1
-  fi
-  return 0
+  out="$(_dms_r6_root_psql "$(printf '\\set r6_expected %s\n' "'${role}'"; _dms_r6_runtime_role_sql)" strict)" || rc=$?
+  case "$rc:$out" in
+    0:true) return 0 ;;
+    0:false)
+      _dms_r6_err "the switch file's runtime role (DMS_PRIVILEGE_RUNTIME_ROLE) is not the runtime's actual database login acting as itself (session_user and current_user) — refused before the first mutation, nothing is granted — NOT GO"
+      ;;
+    4:*)
+      _dms_r6_err "the environment file sets DB_URL, which the application's connection uses instead of the login this probe checks — the runtime's actual login cannot be proven without application code — refused before the first mutation — NOT GO"
+      ;;
+    *)
+      _dms_r6_err "the runtime's database login cannot be determined — refused before the first mutation — NOT GO"
+      ;;
+  esac
+  return 1
 }
 
 # _dms_r6_session_identity_agrees <probe line> <when>: the migrate-step half (2)

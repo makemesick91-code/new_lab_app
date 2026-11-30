@@ -1994,3 +1994,70 @@ it('stops the real switch-1 migrate step before migrating and before any grant w
         fgdpUngranted();
     }
 })->skip($fgdpSkip, $fgdpSkipReason);
+
+it('compares the runtime role in SQL on the real preflight probe: only the runtime login acting as itself passes, a newline login is refused (review L-1)', function (string $case, bool $passes) {
+    fgdpUseCluster();
+    $dir = sys_get_temp_dir().'/fgdp-nl-'.bin2hex(random_bytes(4));
+    mkdir($dir.'/bin', 0700, true);
+    $runtime = (string) fgdpEnv('RUNTIME');
+    $quote = fn (string $role) => '"'.str_replace('"', '""', $role).'"';
+    $login = "{$runtime}\nX";
+    $other = 'fgdp_l1_'.bin2hex(random_bytes(3));
+    $super = fgdpSuper();
+    $super->exec('CREATE ROLE '.$quote($login).' LOGIN');
+    $super->exec("CREATE ROLE {$other} NOLOGIN");
+    try {
+        $super->exec(fgdpSql('GRANT ":runtime" TO '.$quote($login)."; GRANT {$other} TO \":runtime\""));
+        // The root-run probe connects as the cluster's superuser (peer) with the environment file's values; the
+        // pinned-client stand-in first becomes the session the case describes (what a login, a role default or
+        // SET ROLE would give), then runs the probe's own script unchanged.
+        $prelude = match ($case) {
+            'a login whose name holds a newline, acting as the runtime role' => 'SET SESSION AUTHORIZATION '.$quote($login).'; SET ROLE '.$quote($runtime).';',
+            'another plain login, acting as itself' => 'SET SESSION AUTHORIZATION '.$quote((string) fgdpEnv('MIGRATOR')).';',
+            'the runtime login, acting as another role' => 'SET SESSION AUTHORIZATION '.$quote($runtime)."; SET ROLE {$other};",
+            'the runtime login, acting as itself' => 'SET SESSION AUTHORIZATION '.$quote($runtime).';',
+        };
+        file_put_contents($dir.'/bin/psql', "#!/bin/bash\n{ printf '%s\\n' ".escapeshellarg($prelude)."; cat; } | /usr/lib/postgresql/16/bin/psql \"\$@\"\n");
+        chmod($dir.'/bin/psql', 0755);
+        file_put_contents($dir.'/.env', 'DB_HOST='.fgdpEnv('SOCKET_DIR')."\nDB_PORT=".fgdpEnv('PORT')."\nDB_DATABASE=".fgdpEnv('DATABASE')."\nDB_USERNAME=".fgdpEnv('SUPERUSER')."\nDB_PASSWORD=\n");
+        chmod($dir.'/.env', 0640);
+        $q = fn (string $v) => escapeshellarg($v);
+        $script = implode("\n", [
+            'set -uo pipefail',
+            '. '.$q(base_path('scripts/lib/runtime-privsep.sh')),
+            '. '.$q(base_path('scripts/lib/r6-migrate.sh')),
+            '_dms_r6_trusted_uid() { id -u; }',
+            '_dms_r6_pg_bindir() { printf "%s\n" '.$q($dir.'/bin').'; }',
+            'DMS_PRIVILEGE_RUNTIME_ROLE='.$q($runtime),
+            // What the earlier shell-side parse saw: the first line of the identity row.
+            'IFS="|" read -r _ _ _ c s <<<"$(_dms_r6_root_psql "$(_dms_r6_identity_sql)")"; echo "OLD_PARSE=$([ "$s" = "$DMS_PRIVILEGE_RUNTIME_ROLE" ] && [ "$c" = "$s" ] && echo pass || echo refuse)"',
+            'rc=0; _dms_r6_runtime_role_check || rc=$?; echo "EXIT=$rc"',
+        ]);
+        $proc = proc_open(['bash', '-c', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $dir, ['PATH' => (string) getenv('PATH')]);
+        $out = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($proc);
+
+        if ($passes) {
+            expect($out)->toContain('EXIT=0');
+        } else {
+            expect($out)->toContain('EXIT=1')->and($out)->toContain('is not the runtime\'s actual database login acting as itself')
+                ->and($out)->not->toContain($runtime);
+        }
+        if ($case === 'a login whose name holds a newline, acting as the runtime role') {
+            // The attack is real: the earlier shell-side parse would have passed it.
+            expect($out)->toContain('OLD_PARSE=pass');
+        }
+    } finally {
+        $super->exec(fgdpSql("REVOKE {$other} FROM \":runtime\""));
+        $super->exec('DROP ROLE IF EXISTS '.$quote($login));
+        $super->exec("DROP ROLE IF EXISTS {$other}");
+        (new Filesystem)->deleteDirectory($dir);
+    }
+})->with([
+    'a login whose name holds a newline, acting as the runtime role' => ['a login whose name holds a newline, acting as the runtime role', false],
+    'another plain login, acting as itself' => ['another plain login, acting as itself', false],
+    'the runtime login, acting as another role' => ['the runtime login, acting as another role', false],
+    'the runtime login, acting as itself' => ['the runtime login, acting as itself', true],
+])->skip($fgdpSkip, $fgdpSkipReason);
