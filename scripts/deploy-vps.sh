@@ -391,10 +391,13 @@ source "${DEPLOY_TOOLS_DIR}/scripts/lib/private-paths.sh"
 # script (errexit, exactly as before); the EXIT trap, armed only while the file
 # is read, then names the file and never its content. Its message goes to a
 # copy of stderr taken first, because a fatal error inside the file exits while
-# the discarding redirection is still in place.
+# the discarding redirection is still in place. An `exit 0` inside the file
+# would end the script with success: the trap turns it into exit 1. No EXIT
+# trap may be set before this block (`trap - EXIT` clears it; a test pins it).
 exec {DMS_ENV_ERR_FD}>&2
 readonly DMS_ENV_ERR_FD
-trap 'echo "FATAL: the environment file (.env) could not be loaded; its content is not shown. Aborting — NOT GO" >&"$DMS_ENV_ERR_FD"' EXIT
+# shellcheck disable=SC2154 # dms_env_rc is assigned inside the trap itself
+trap 'dms_env_rc=$?; echo "FATAL: the environment file (.env) stopped the script while it was read (exit ${dms_env_rc}); its content is not shown. Aborting — NOT GO" >&"$DMS_ENV_ERR_FD"; [ "$dms_env_rc" != 0 ] || exit 1' EXIT
 set -a
 source .env >/dev/null 2>&1
 set +a

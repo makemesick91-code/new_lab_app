@@ -4,12 +4,17 @@ use Illuminate\Filesystem\Filesystem;
 
 /*
 | Owner-approved remediation (2026-12-01, "N5 OWNER MERGE EVIDENCE AND
-| MAINTENANCE REVIEW", task 2): every deploy, rollback and helper script that
-| sources the environment file discards the shell's own output while it does,
-| because for a malformed line bash echoes the whole line — credentials
-| included — into the script's output, which is the root-only deploy log.
-| It stays fail closed: a line that fails still stops the script (errexit, as
-| before), and a temporary EXIT trap names the file, never its content.
+| MAINTENANCE REVIEW", task 2): the five scripts that source the environment
+| file (deploy-vps, rollback-vps, backup-vps, restore-rehearsal,
+| rollout-restore-drill) discard the shell's own output while they do, because
+| for a malformed line bash echoes the whole line — credentials included —
+| into the script's output, which is the root-only deploy log. The sixth place,
+| the root probe in scripts/lib/r6-migrate.sh (it sources the file through a
+| /proc descriptor), is silenced by #721 (5eb0573a); its assertion here skips,
+| with that reason, until #721 is in the base. Every sourcing line under
+| scripts/ is inventoried, so a new one fails. It stays fail closed: a line that
+| fails still stops the script (errexit, as before), and a temporary EXIT trap
+| names the file, never its content.
 |
 | The behavioural cases run each script's REAL block, extracted from the script
 | text, in bash with the scripts' own `set -euo pipefail`, inside a temporary
@@ -29,6 +34,38 @@ const EVNE_SCRIPTS = [
 ];
 
 const EVNE_SECRET = 'evne-fake-credential-7Qx';
+
+/** The one sanitized line, with the status the file stopped the script with. */
+const EVNE_FATAL = '/\AFATAL: the environment file \(\.env\) stopped the script while it was read \(exit (\d+)\); its content is not shown\. Aborting — NOT GO\z/';
+
+/**
+ * Every line of shell text that sources the environment file: `source` or `.`
+ * (at the start, or after `;`, `&`, `|`, `{`, `(` or white space) whose argument
+ * names `.env` anywhere or is a /proc descriptor path (how r6-migrate.sh's root
+ * probe reads the trust-checked open file). Comment lines are not code.
+ *
+ * @return array<int, string> line number => line
+ */
+function evneSourcingLines(string $text): array
+{
+    $found = [];
+    foreach (preg_split('/\R/', $text) ?: [] as $n => $line) {
+        if (preg_match('/^\s*#/', $line)) {
+            continue;
+        }
+        if (preg_match('/(^|[;&|{(]|\s)(source|\.)\s+("?[^\s;&|]*\.env\b|"?\/proc\/[^\s;&|]*\/fd\/)/', $line)) {
+            $found[$n + 1] = $line;
+        }
+    }
+
+    return $found;
+}
+
+/** Whether #721 (5eb0573a: r6-migrate.sh's sourcing silenced) is in this tree. */
+function evneHas721(): bool
+{
+    return str_contains((string) file_get_contents(base_path('scripts/lib/r6-migrate.sh')), '_dms_r6_db_url_line_ere');
+}
 
 /** Every temporary directory a test makes; afterEach removes them (CG-20). */
 function evneTmp(): string
@@ -92,27 +129,68 @@ it('loads the environment file only through the hardened block, in every deploy,
         ->and($block)->toContain("set -a\n")
         ->and($block)->toMatch('/^source \.env >\/dev\/null 2>&1$/m')
         ->and($block)->toContain("readonly DMS_ENV_ERR_FD\n")
-        ->and($block)->toContain("trap 'echo \"FATAL: the environment file (.env) could not be loaded; its content is not shown. Aborting — NOT GO\" >&\"\$DMS_ENV_ERR_FD\"' EXIT\n")
+        ->and($block)->toContain("trap 'dms_env_rc=\$?; echo \"FATAL: the environment file (.env) stopped the script while it was read (exit \${dms_env_rc}); its content is not shown. Aborting — NOT GO\" >&\"\$DMS_ENV_ERR_FD\"; [ \"\$dms_env_rc\" != 0 ] || exit 1' EXIT\n")
         // Armed only while the file is read, then disarmed and the copy closed.
         ->and($block)->toMatch("/source \\.env >\\/dev\\/null 2>&1\n(# [^\n]*\n)?set \\+a\ntrap - EXIT\nexec \\{DMS_ENV_ERR_FD\\}>&-\n\\z/")
         // The existing order contracts still read the same literal (one script keeps its shellcheck note between).
         ->and($src)->toMatch('/set -a\n(# shellcheck [^\n]*\n)?source \.env/');
 })->with(EVNE_SCRIPTS);
 
-it('leaves no other place under scripts/ that sources the environment file with the shell\'s output shown', function () {
-    $found = [];
+it('detects every form of sourcing the environment file (review LOW-2)', function (string $line, bool $sources) {
+    expect(evneSourcingLines($line) !== [])->toBe($sources);
+})->with([
+    'the bare form' => ['source .env', true],
+    'the dot form' => ['. .env', true],
+    'a one-liner after set -a' => ['set -a; . .env', true],
+    'a partial redirect (stdout only)' => ['source .env >/dev/null', true],
+    'the hardened form (detected, then judged)' => ['source .env >/dev/null 2>&1', true],
+    'a path with a variable' => ['source "$APP_DIR/.env"', true],
+    'a relative path' => ['. ./.env 2>/dev/null', true],
+    'inside braces' => ['{ source .env; }', true],
+    'r6-migrate.sh\'s /proc descriptor' => ['    . "/proc/${BASHPID}/fd/${fd}"', true],
+    'a copy of the example file' => ['cp .env.example .env', false],
+    'a comment' => ['# source .env', false],
+    'a library' => ['. scripts/lib/trusted-path.sh', false],
+    'a snapshot library' => ['source "${DEPLOY_TOOLS_DIR}/scripts/lib/r6-migrate.sh"', false],
+]);
+
+it('sources the environment file in exactly six places under scripts/: the five hardened lines and r6-migrate.sh\'s probe (review LOW-2)', function () {
+    $where = [];
     $files = array_merge(glob(base_path('scripts/*.sh')) ?: [], glob(base_path('scripts/*/*.sh')) ?: []);
     foreach ($files as $file) {
-        foreach (preg_split('/\R/', (string) file_get_contents($file)) ?: [] as $n => $line) {
-            if (preg_match('/^\s*(source|\.)\s+"?(\$\{?\w+\}?\/)?\.?\/?\.env"?\s*(#.*)?$/', $line)) {
-                $found[] = substr($file, strlen(base_path()) + 1).':'.($n + 1);
-            }
+        $rel = substr($file, strlen(base_path()) + 1);
+        foreach (evneSourcingLines((string) file_get_contents($file)) as $n => $line) {
+            $where[$rel][$n] = trim($line);
         }
     }
+    ksort($where);
 
-    expect($found)->toBe([])
-        ->and(count($files))->toBeGreaterThan(20);
+    $five = array_intersect_key($where, array_flip(EVNE_SCRIPTS));
+    expect(count($files))->toBeGreaterThan(20)
+        ->and(array_keys($where))->toEqualCanonicalizing(array_merge(EVNE_SCRIPTS, ['scripts/lib/r6-migrate.sh']));
+    // Each of the five: one line, discarding both stdout and stderr (a partial redirect fails here).
+    foreach ($five as $script => $lines) {
+        expect(array_values($lines))->toBe(['source .env >/dev/null 2>&1'], $script);
+    }
+    // r6-migrate.sh: only its root probe's /proc descriptor.
+    expect(array_values($where['scripts/lib/r6-migrate.sh']))->toHaveCount(1)
+        ->and(array_values($where['scripts/lib/r6-migrate.sh'])[0])->toContain('/proc/');
 });
+
+it('discards the shell\'s stderr where r6-migrate.sh\'s root probe sources the environment file (review LOW-2; #721)', function () {
+    $lines = evneSourcingLines((string) file_get_contents(base_path('scripts/lib/r6-migrate.sh')));
+
+    expect($lines)->toHaveCount(1)->and(array_values($lines)[0])->toContain('2>/dev/null');
+})->skip(fn () => ! evneHas721(), 'needs #721 (5eb0573a, which silences r6-migrate.sh\'s sourcing) in the base; until then that file is #721\'s and is not changed here');
+
+it('sets no EXIT trap before the block, which disarms the trap with `trap - EXIT` (review LOW-5)', function (string $script) {
+    $src = (string) file_get_contents(base_path($script));
+    $before = substr($src, 0, (int) strpos($src, 'exec {DMS_ENV_ERR_FD}>&2'));
+    $traps = array_filter(preg_split('/\R/', $before) ?: [], fn (string $l) => ! preg_match('/^\s*#/', $l) && preg_match('/(^|[;&|{(\s])trap\s.*\bEXIT\b/', $l));
+
+    expect(strpos($src, 'exec {DMS_ENV_ERR_FD}>&2'))->not->toBeFalse()
+        ->and(array_values($traps))->toBe([]);
+})->with(EVNE_SCRIPTS);
 
 // ── A malformed line never reaches the output; the script still stops ──────
 
@@ -122,9 +200,11 @@ it('never shows a malformed line, credentials included, on stdout, stderr or the
     expect($run['code'])->not->toBe(0, $run['out'])
         ->and($run['out'])->not->toContain(EVNE_SECRET)->and($run['log'])->not->toContain(EVNE_SECRET)
         ->and($run['out'])->not->toContain('LOADED')
-        // One sanitized line that names the file and nothing of its content.
-        ->and(trim($run['out']))->toBe('FATAL: the environment file (.env) could not be loaded; its content is not shown. Aborting — NOT GO')
-        ->and(trim($run['log']))->toBe('FATAL: the environment file (.env) could not be loaded; its content is not shown. Aborting — NOT GO');
+        // One sanitized line that names the file, the status, and nothing of its content.
+        ->and(trim($run['out']))->toMatch(EVNE_FATAL)
+        ->and(trim($run['log']))->toMatch(EVNE_FATAL);
+    preg_match(EVNE_FATAL, trim($run['out']), $m);
+    expect((int) $m[1])->toBe($run['code']);
 })->with(function () {
     $s = EVNE_SECRET;
     $cases = [
@@ -171,5 +251,28 @@ it('refuses an environment file that tries to redirect the message to another de
 
     expect($run['code'])->not->toBe(0, $run['out'])
         ->and($run['out'])->not->toContain(EVNE_SECRET)
-        ->and(trim($run['out']))->toBe('FATAL: the environment file (.env) could not be loaded; its content is not shown. Aborting — NOT GO');
+        ->and(trim($run['out']))->toMatch(EVNE_FATAL);
+});
+
+it('never lets the environment file end the script as a success, and reports the status it stopped with (review INFO)', function (string $script, string $env, int $expected, string $status) {
+    $run = evneRun(evneBlock($script), $env);
+
+    expect($run['code'])->toBe($expected, $run['out'])
+        ->and(trim($run['out']))->toMatch(EVNE_FATAL)
+        ->and(trim($run['out']))->toContain("(exit {$status})")
+        ->and($run['out'])->not->toContain(EVNE_SECRET)->and($run['out'])->not->toContain('LOADED');
+})->with(function () {
+    $rows = [];
+    foreach (EVNE_SCRIPTS as $script) {
+        $rows["{$script}: exit 0 inside the file fails (exit 1)"] = [$script, 'A=1
+PW='.EVNE_SECRET.'
+exit 0
+B=2
+', 1, '0'];
+        $rows["{$script}: exit 7 inside the file keeps its status"] = [$script, 'A=1
+exit 7
+', 7, '7'];
+    }
+
+    return $rows;
 });
