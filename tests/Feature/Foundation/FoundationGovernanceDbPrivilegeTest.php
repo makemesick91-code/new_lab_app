@@ -2091,7 +2091,9 @@ function fgdpS1App(): array
     chmod($app.'/.env', 0640);
     $live = $app.'/bootstrap/cache/config.php';
     // Loading it leaves a marker outside the cache, then fails: the marker is the proof either way.
-    file_put_contents($live, "<?php\nfile_put_contents(".var_export($dir.'/live-cache-loaded', true).", '1');\nthrow new RuntimeException('fgdp-s1: the live configuration cache was loaded');\n");
+    // Loaded by the APPLICATION (artisan defines LARAVEL_START) it leaves a marker and fails. Read by the
+    // D-16 guard's inline reader (no LARAVEL_START) it is a configuration without a database URL.
+    file_put_contents($live, "<?php\nif (defined('LARAVEL_START')) {\n    file_put_contents(".var_export($dir.'/live-cache-loaded', true).", '1');\n    throw new RuntimeException('fgdp-s1: the live configuration cache was loaded');\n}\nreturn ['database' => ['default' => 'pgsql', 'connections' => ['pgsql' => ['url' => null]]]];\n");
     touch($live, 1700000000);
     mkdir($dir.'/cacheroot', 0700);
 
@@ -2255,7 +2257,8 @@ it('writes nothing to the live storage/logs when an exception reaches Laravel\'s
 
         // The verification: the same exception reaches the handler in its hop; nothing lands in storage/logs.
         [$code, $out] = fgdpS1Verify($s1);
-        expect($code)->toBe(2, $out)->and($out)->toContain('RUNTIME IDENTITY: UNKNOWN')
+        // The first hop (D-16's --url-state) already fails while booting: CANNOT VERIFY, no check.
+        expect($code)->toBe(2, $out)->and($out)->toContain('cannot be determined (D-16); the check is not run')
             ->and($out)->toContain('R6 PRIVILEGE VERIFY: CANNOT VERIFY')
             ->and(glob($logs.'/*'))->toBe([])
             // The report went to the hop's stderr, which the verification withholds.
@@ -2332,3 +2335,30 @@ it('compares the runtime role in SQL on the real preflight probe: only the runti
     'the runtime login, acting as another role' => ['the runtime login, acting as another role', false],
     'the runtime login, acting as itself' => ['the runtime login, acting as itself', true],
 ])->skip($fgdpSkip, $fgdpSkipReason);
+
+it('refuses, before any check runs, a DB_URL in the environment file that points the application at another database (D-16, verify path)', function (string $line) {
+    fgdpUseCluster();
+    fgdpMigrated();
+    fgdpProvisionedAndGranted();
+    $s1 = fgdpS1App();
+    try {
+        fgdpS1Switch($s1, (string) fgdpEnv('RUNTIME'));
+        // The same login, but another database of the cluster: F-PB8-2 alone would pass the login.
+        $url = 'pgsql://'.fgdpEnv('RUNTIME').':'.fgdpEnv('RUNTIME_PASSWORD').'@localhost/postgres?host='.fgdpEnv('SOCKET_DIR').'&port='.fgdpEnv('PORT');
+        file_put_contents($s1['app'].'/.env', (string) file_get_contents($s1['app'].'/.env').sprintf($line, $url)."\n");
+        [$code, $out] = fgdpS1Verify($s1);
+
+        expect($code)->toBe(2, $out)->and($out)->toContain('CANNOT VERIFY: a database URL is set (D-16); the check is not run')
+            ->and($out)->not->toContain('DB PRIVILEGE CHECK')->and($out)->not->toContain('RUNTIME IDENTITY')
+            ->and($out)->not->toContain((string) fgdpEnv('RUNTIME_PASSWORD'))->and($out)->not->toContain('postgres?host')
+            ->and(glob($s1['cacheRoot'].'/*'))->toBe([])
+            ->and(file_exists($s1['dir'].'/live-cache-loaded'))->toBeFalse();
+
+        // Control: the same shadow without the line verifies MATCH.
+        file_put_contents($s1['app'].'/.env', str_replace(sprintf($line, $url)."\n", '', (string) file_get_contents($s1['app'].'/.env')));
+        [$code, $out] = fgdpS1Verify($s1);
+        expect($code)->toBe(0, $out)->and($out)->toContain('R6 PRIVILEGE VERIFY: MATCH');
+    } finally {
+        (new Filesystem)->deleteDirectory($s1['dir']);
+    }
+})->with(['a plain line' => ['DB_URL=%s'], 'a quoted name with spaces' => ['"DB_URL" = %s']])->skip($fgdpSkip, $fgdpSkipReason);

@@ -1081,6 +1081,14 @@ _dms_r6_privilege_verify_body() {
     _dms_r6_cannot_verify "the environment file must not be trusted"
     return 2
   fi
+  # D-16: a database URL would decide which database the check inspects (F-PB8-2
+  # proves the login, not the database). The deploy's guard, reused: the process
+  # environment, the trusted environment file's lines, the live compiled
+  # configuration. No value is printed.
+  if ! _dms_r6_db_url_guard "$runtime_user"; then
+    _dms_r6_cannot_verify "a database URL is set (D-16); the check is not run"
+    return 2
+  fi
 
   cache="$(mktemp -d "$(_dms_r6_cache_root)/dms-r6-verify.XXXXXX")" \
     || { _dms_r6_cannot_verify "no private configuration directory"; return 2; }
@@ -1102,6 +1110,15 @@ _dms_r6_privilege_verify_body() {
     APP_ROUTES_CACHE="$cache/routes.php" APP_EVENTS_CACHE="$cache/events.php"
     DB_MIGRATE_OWNER_ROLE="$DMS_MIGRATE_OWNER_ROLE" DB_PRIVILEGE_RUNTIME_ROLE="$DMS_PRIVILEGE_RUNTIME_ROLE"
   )
+
+  # D-16: the hop's own effective configuration has no database URL (exit 0, url_state=empty only).
+  rc=0
+  out="$(_dms_r6_as_runtime_clean "$runtime_user" php artisan foundation:db-privilege-check --url-state)" || rc=$?
+  line="$(printf '%s\n' "$out" | tail -n 1)"
+  if [ "$rc:$line" != "0:url_state=empty" ]; then
+    _dms_r6_cannot_verify "the application's effective configuration carries a database URL, or it cannot be determined (D-16); the check is not run"
+    return 2
+  fi
 
   # F-PB8-2: the switch file's runtime role must be the application's actual login acting as itself.
   out="$(_dms_r6_as_runtime_clean "$runtime_user" php artisan foundation:db-privilege-check --session-identity)"

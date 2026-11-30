@@ -80,7 +80,7 @@ function r6vFixture(array $switch = [], int $switchMode = 0600): array
     file_put_contents($app.'/artisan', "<?php\n");
     file_put_contents($app.'/.env', "APP_KEY=base64:r6v-secret-app-key\nDB_USERNAME=r6v_runtime\nDB_PASSWORD=r6v-secret-password\n");
     chmod($app.'/.env', 0640);
-    file_put_contents($app.'/bootstrap/cache/config.php', "<?php return ['live' => true];\n");
+    file_put_contents($app.'/bootstrap/cache/config.php', "<?php return ['live' => true, 'database' => ['default' => 'pgsql', 'connections' => ['pgsql' => ['url' => null]]]];\n");
     touch($app.'/bootstrap/cache/config.php', 1700000000);
     mkdir($dir.'/cacheroot', 0700);
     mkdir($dir.'/hop', 0700);
@@ -119,6 +119,7 @@ function r6vFixture(array $switch = [], int $switchMode = 0600): array
         'stat -c "%a" -- "$c" > "$h/cache.$n" 2>/dev/null || echo missing > "$h/cache.$n"',
         'echo "<?php return [];" > "$c/packages.php" 2>/dev/null || true',
         'case "$*" in',
+        '  *--url-state*) cat "$h/urlstate" 2>/dev/null || echo url_state=empty; exit "$(cat "$h/urlstate.rc" 2>/dev/null || echo 0)" ;;',
         '  *--session-identity*) cat "$h/session"; exit "$(cat "$h/session.rc" 2>/dev/null || echo 0)" ;;',
         '  *) cat "$h/check"; exit "$(cat "$h/check.rc" 2>/dev/null || echo 0)" ;;',
         'esac',
@@ -152,7 +153,7 @@ function r6vHops(array $f): int
  *
  * @return array{0: int, 1: string}
  */
-function r6vVerify(array $f, array $define = [], ?string $runtime = null, ?string $cwd = null): array
+function r6vVerify(array $f, array $define = [], ?string $runtime = null, ?string $cwd = null, string $rootEnv = ''): array
 {
     $define += [
         '_dms_r6_trusted_uid' => r6vUid(), '_dms_r6_switch_file' => $f['switch'], '_dms_r6_cache_root' => $f['cacheRoot'],
@@ -167,6 +168,7 @@ function r6vVerify(array $f, array $define = [], ?string $runtime = null, ?strin
     }
     $lines[] = 'dms_r6_lock_constants';
     $lines[] = 'export APP_KEY=base64:r6v-secret-root-key DB_PASSWORD=r6v-secret-root-password R6V_ROOT_ONLY=x';
+    $lines[] = $rootEnv;
     $lines[] = 'rc=0; dms_r6_privilege_verify '.escapeshellarg($runtime ?? r6vUser()).' || rc=$?; echo "EXIT=$rc"';
     $proc = proc_open(['bash', '-c', implode("\n", $lines)], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd ?? $f['app'], ['PATH' => $f['path']]);
     $out = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
@@ -196,10 +198,10 @@ it('verifies MATCH outside a deploy: the runtime identity first, then the check,
         ->and($out)->toContain('  PASS  the runtime holds no elevated attribute')
         ->and($out)->toContain('DB PRIVILEGE CHECK: MATCH')
         ->and($out)->toContain('R6 PRIVILEGE VERIFY: MATCH')
-        ->and(r6vHops($f))->toBe(2);
+        ->and(r6vHops($f))->toBe(3);
     r6vNoValue($out);
 
-    foreach ([1, 2] as $n) {
+    foreach ([1, 2, 3] as $n) {
         $env = (string) file_get_contents($f['dir']."/hop/env.{$n}");
         // PWD and SHLVL are added by the bash stand-in itself when it starts.
         $names = array_values(array_diff(array_map(fn (string $l) => explode('=', $l, 2)[0], explode("\n", trim($env))), ['_', 'PWD', 'SHLVL']));
@@ -221,8 +223,9 @@ it('verifies MATCH outside a deploy: the runtime identity first, then the check,
             ->and(trim((string) file_get_contents($f['dir']."/hop/cwd.{$n}")))->toBe($f['app']);
     }
     // The values travel in the environment, never on a command line.
-    expect(explode("\n", trim((string) file_get_contents($f['dir'].'/hop/argv.1'))))->toBe(['-u', r6vUser(), '--', 'php', 'artisan', 'foundation:db-privilege-check', '--session-identity'])
-        ->and(explode("\n", trim((string) file_get_contents($f['dir'].'/hop/argv.2'))))->toBe(['-u', r6vUser(), '--', 'php', 'artisan', 'foundation:db-privilege-check']);
+    expect(explode("\n", trim((string) file_get_contents($f['dir'].'/hop/argv.1'))))->toBe(['-u', r6vUser(), '--', 'php', 'artisan', 'foundation:db-privilege-check', '--url-state'])
+        ->and(explode("\n", trim((string) file_get_contents($f['dir'].'/hop/argv.2'))))->toBe(['-u', r6vUser(), '--', 'php', 'artisan', 'foundation:db-privilege-check', '--session-identity'])
+        ->and(explode("\n", trim((string) file_get_contents($f['dir'].'/hop/argv.3'))))->toBe(['-u', r6vUser(), '--', 'php', 'artisan', 'foundation:db-privilege-check']);
 
     // The live compiled configuration is untouched, and nothing is left behind.
     expect([hash_file('sha256', $f['live']), filemtime($f['live']), fileperms($f['live'])])->toBe($liveBefore)
@@ -267,8 +270,8 @@ it('refuses as CANNOT VERIFY, without running the check, when the runtime identi
 
     expect($code)->toBe(2, $out)->and($out)->toContain('RUNTIME IDENTITY: '.$state)->and($out)->toContain($reason)
         ->and($out)->toContain('R6 PRIVILEGE VERIFY: CANNOT VERIFY')->and($out)->not->toContain('DB PRIVILEGE CHECK')
-        // Only the identity hop ran.
-        ->and(r6vHops($f))->toBe(1)
+        // Only the URL hop and the identity hop ran.
+        ->and(r6vHops($f))->toBe(2)
         ->and(glob($f['cacheRoot'].'/*'))->toBe([]);
     r6vNoValue($out);
 })->with([
@@ -588,3 +591,52 @@ it('keeps the library\'s verification read-only: no cache rebuild, no clear, no 
     expect($m[0])->not->toMatch('/config:cache|optimize|cache:clear|config:clear|db-privilege-apply|migrate |tinker|bootstrap\/cache/')
         ->and($m[0])->toContain('trap "rm -rf -- \'${cache}\'" EXIT');
 });
+
+// ── D-16 in the verify path: no database URL, before and after the hop ──────
+
+it('answers CANNOT VERIFY before any hop when a database URL is set, in any form, and prints nothing of it (D-16)', function (string $envLine, string $rootEnv, ?string $liveConfig) {
+    $f = r6vFixture();
+    $env = (string) file_get_contents($f['app'].'/.env');
+    file_put_contents($f['app'].'/.env', str_starts_with($envLine, "\xEF\xBB\xBF") ? $envLine.$env : $env.$envLine);
+    if ($liveConfig !== null) {
+        file_put_contents($f['live'], $liveConfig);
+    }
+    [$code, $out] = r6vVerify($f, [], null, null, $rootEnv);
+
+    expect($code)->toBe(2, $out)->and($out)->toContain('CANNOT VERIFY: a database URL is set (D-16); the check is not run')
+        ->and($out)->toContain('R6 PRIVILEGE VERIFY: CANNOT VERIFY')
+        ->and(r6vHops($f))->toBe(0)->and(glob($f['cacheRoot'].'/*'))->toBe([])
+        ->and($out)->not->toContain('r6v-url-secret')->and($out)->not->toContain('pgsql://');
+    r6vNoValue($out);
+})->with(function () {
+    $u = 'pgsql://u:r6v-url-secret@h/other';
+
+    return [
+        'a plain line' => ["DB_URL={$u}\n", '', null],
+        'spaces around =' => ["DB_URL = {$u}\n", '', null],
+        'a quoted name' => ["\"DB_URL\"={$u}\n", '', null],
+        'a byte-order mark on line 1' => ["\xEF\xBB\xBFDB_URL={$u}\n", '', null],
+        'a quote mismatch the shell sources cleanly' => ["APP_NAME=it's\n\"DB_URL\"={$u}\nAPP_TAG=v1'\n", '', null],
+        'a shell-only assignment' => ["FOO=1 DB_URL={$u}\n", '', null],
+        'the root process environment' => ['', "export DB_URL='{$u}'\n", null],
+        'the live compiled configuration' => ['', '', "<?php return ['database' => ['default' => 'pgsql', 'connections' => ['pgsql' => ['url' => '{$u}']]]];\n"],
+    ];
+});
+
+it('answers CANNOT VERIFY after the first hop when the hop\'s effective configuration has a database URL or cannot tell (D-16)', function (string $answer, int $exit) {
+    $f = r6vFixture();
+    file_put_contents($f['dir'].'/hop/urlstate', $answer."\n");
+    file_put_contents($f['dir'].'/hop/urlstate.rc', (string) $exit);
+    [$code, $out] = r6vVerify($f);
+
+    expect($code)->toBe(2, $out)->and($out)->toContain('carries a database URL, or it cannot be determined (D-16); the check is not run')
+        ->and($out)->not->toContain('RUNTIME IDENTITY')->and($out)->not->toContain('DB PRIVILEGE CHECK')
+        // Only the URL hop ran.
+        ->and(r6vHops($f))->toBe(1)->and(glob($f['cacheRoot'].'/*'))->toBe([]);
+    r6vNoValue($out);
+})->with([
+    'set' => ['url_state=set', 1],
+    'unknown' => ['url_state=unknown', 2],
+    'empty, but the command failed' => ['url_state=empty', 2],
+    'an error line' => ['In Connection.php line 1:', 1],
+]);
