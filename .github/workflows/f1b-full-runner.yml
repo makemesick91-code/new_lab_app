@@ -47,7 +47,7 @@ jobs:
           persist-credentials: false
 
       - name: Host-side defence in depth (nftables drop + counters for the production and legacy addresses)
-        run: sudo bash deploy/f1b-full-runner/host-guard.sh install "$GITHUB_WORKSPACE"
+        run: sudo --preserve-env=GITHUB_ACTIONS,F1B_TESTED_SHA,F1B_EARLIER_SHA,RUNNER_TEMP bash deploy/f1b-full-runner/host-guard.sh install "$GITHUB_WORKSPACE"
 
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0 (= v2)
         with:
@@ -64,15 +64,15 @@ jobs:
 
       - name: Build the synthetic host root filesystem (runner side, network)
         run: |
-          sudo bash deploy/f1b-full-runner/build-rootfs.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/f1b-cache" \
+          sudo --preserve-env=GITHUB_ACTIONS,F1B_TESTED_SHA,F1B_EARLIER_SHA,RUNNER_TEMP bash deploy/f1b-full-runner/build-rootfs.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/f1b-cache" \
             "$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")" "$(readlink -f "$(command -v composer)")"
 
       - name: Boot the isolated container and run the full pass (no network inside)
-        run: sudo bash deploy/f1b-full-runner/boot-and-run.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/f1b-out"
+        run: sudo --preserve-env=GITHUB_ACTIONS,F1B_TESTED_SHA,F1B_EARLIER_SHA,RUNNER_TEMP bash deploy/f1b-full-runner/boot-and-run.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/f1b-out"
 
       - name: Host-side counters (final)
         if: success() || failure()
-        run: sudo bash deploy/f1b-full-runner/host-guard.sh report "$GITHUB_WORKSPACE"
+        run: sudo --preserve-env=GITHUB_ACTIONS,F1B_TESTED_SHA,F1B_EARLIER_SHA,RUNNER_TEMP bash deploy/f1b-full-runner/host-guard.sh report "$GITHUB_WORKSPACE"
 
       - name: Make the synthetic evidence readable for upload
         if: success() || failure()
