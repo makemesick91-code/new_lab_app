@@ -70,16 +70,18 @@ r6v_main() {
     r6v_trusted_source 0 "${app_dir}/${f}" || r6v_cannot "${f} or a directory above it could have been written by another account"
   done
 
+  # Every step is checked: a library that cannot be sourced or locked is
+  # CANNOT VERIFY (exit 2), never an unrelated exit code (review L-5).
   # shellcheck source=lib/runtime-privsep.sh
-  . "${app_dir}/scripts/lib/runtime-privsep.sh"
+  . "${app_dir}/scripts/lib/runtime-privsep.sh" || r6v_cannot "scripts/lib/runtime-privsep.sh could not be loaded"
   # shellcheck source=lib/r6-migrate.sh
-  . "${app_dir}/scripts/lib/r6-migrate.sh"
-  dms_r6_lock_constants
+  . "${app_dir}/scripts/lib/r6-migrate.sh" || r6v_cannot "scripts/lib/r6-migrate.sh could not be loaded"
+  dms_r6_lock_constants || r6v_cannot "the library's fixed values could not be locked"
 
   DMS_RUNTIME_USER=""
   DMS_FORBIDDEN_RUNTIME_USERS=""
   # shellcheck disable=SC1091 # trust-checked above (root-owned, writable by nobody else)
-  . "${app_dir}/deploy/runtime-identity.conf"
+  . "${app_dir}/deploy/runtime-identity.conf" || r6v_cannot "the identity authority could not be loaded"
   runtime_user="${DMS_RUNTIME_USER:-}"
   [ -n "$runtime_user" ] || r6v_cannot "the identity authority declares no runtime user"
   for forbidden in root ${DMS_FORBIDDEN_RUNTIME_USERS:-root www-data}; do

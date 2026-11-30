@@ -395,11 +395,6 @@ function r6vEntry(array $args = [], ?string $cwd = null): array
 }
 
 it('refuses an argument and a caller that is not root, as CANNOT VERIFY (exit 2), touching nothing', function (array $args, string $reason) {
-    if (r6vUid() === '0') {
-        expect(true)->toBeTrue();
-
-        return;
-    }
     $live = base_path('bootstrap/cache/config.php');
     $before = is_file($live) ? hash_file('sha256', $live) : null;
     [$code, $out] = r6vEntry($args);
@@ -409,6 +404,97 @@ it('refuses an argument and a caller that is not root, as CANNOT VERIFY (exit 2)
 })->with([
     'an argument' => [['--switch-file=/tmp/x'], 'it takes no argument'],
     'not root' => [[], 'run it as root'],
+])->skip(fn () => r6vUid() === '0', 'runs as root: the non-root refusal cannot be observed (CI never runs tests as root, AIR-CIT-06)');
+
+/**
+ * r6v_main run past its root check in a controlled way (review L-3): a copy of the
+ * application tree the script trusts (the script, both libraries, the identity
+ * authority, artisan) and stand-ins on PATH, set AFTER the script is sourced (it
+ * pins its own PATH): `id -u` answers 0, and `stat` reports the test user's files
+ * as root's. Every other behaviour is the real script's.
+ *
+ * @return array{0: int, 1: string, 2: string} exit code, output, the copy's root
+ */
+function r6vMain(string $identity, int $identityMode = 0644, ?callable $tamper = null): array
+{
+    $dir = r6vTmp();
+    $app = $dir.'/app';
+    mkdir($app.'/scripts/lib', 0755, true);
+    mkdir($app.'/deploy', 0755, true);
+    chmod($app, 0755);
+    copy(base_path(R6V_SCRIPT), $app.'/scripts/r6-privilege-verify.sh');
+    copy(base_path('scripts/lib/runtime-privsep.sh'), $app.'/scripts/lib/runtime-privsep.sh');
+    copy(base_path('scripts/lib/r6-migrate.sh'), $app.'/scripts/lib/r6-migrate.sh');
+    file_put_contents($app.'/artisan', "<?php\n");
+    file_put_contents($app.'/deploy/runtime-identity.conf', $identity);
+    foreach (['scripts/r6-privilege-verify.sh', 'scripts/lib/runtime-privsep.sh', 'scripts/lib/r6-migrate.sh', 'artisan'] as $f) {
+        chmod($app.'/'.$f, 0644);
+    }
+    chmod($app.'/deploy/runtime-identity.conf', $identityMode);
+    if ($tamper !== null) {
+        $tamper($app);
+    }
+    mkdir($dir.'/bin', 0700);
+    file_put_contents($dir.'/bin/id', "#!/bin/bash\nif [ \"\$#\" = 1 ] && [ \"\$1\" = -u ]; then echo 0; else exec /usr/bin/id \"\$@\"; fi\n");
+    file_put_contents($dir.'/bin/stat', "#!/bin/bash\nout=\"\$(/usr/bin/stat \"\$@\")\" || exit \$?\nprintf '%s\\n' \"\$out\" | sed -E 's/^".r6vUid()." /0 /'\n");
+    chmod($dir.'/bin/id', 0755);
+    chmod($dir.'/bin/stat', 0755);
+
+    $script = '. '.escapeshellarg($app.'/scripts/r6-privilege-verify.sh').'; PATH='.escapeshellarg($dir.'/bin').':$PATH; r6v_main';
+    $proc = proc_open(['bash', '-c', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $app, ['PATH' => (string) getenv('PATH')]);
+    $out = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+
+    return [proc_close($proc), (string) $out, $dir];
+}
+
+it('reaches the verification only with a trusted identity authority that declares an allowed runtime user (review L-3)', function () {
+    [$code, $out] = r6vMain('DMS_RUNTIME_USER='.r6vUser()."\nDMS_FORBIDDEN_RUNTIME_USERS=\"root www-data\"\n");
+
+    // The control: past the root check, the trust loop and the authority, into the library
+    // (which then answers CANNOT VERIFY: this host has no switch file at its fixed path).
+    expect($out)->toContain('== R6 privilege verification')->and($code)->toBe(2, $out);
+});
+
+it('refuses a forbidden runtime user before the verification (review L-3, M5)', function (string $identity, string $reason) {
+    [$code, $out] = r6vMain($identity);
+
+    expect($code)->toBe(2, $out)->and($out)->toContain('CANNOT VERIFY: '.$reason)->and($out)->toContain('R6 PRIVILEGE VERIFY: CANNOT VERIFY')
+        ->and($out)->not->toContain('== R6 privilege verification');
+})->with([
+    'a user the authority forbids' => ['DMS_RUNTIME_USER='.r6vUser()."\nDMS_FORBIDDEN_RUNTIME_USERS=\"root ".r6vUser()."\"\n", 'the declared runtime user is forbidden'],
+    'root, even when the authority leaves it out' => ["DMS_RUNTIME_USER=root\nDMS_FORBIDDEN_RUNTIME_USERS=\"www-data\"\n", 'the declared runtime user is forbidden'],
+    'no runtime user' => ["DMS_FORBIDDEN_RUNTIME_USERS=\"root\"\n", 'the identity authority declares no runtime user'],
+]);
+
+it('never sources an identity authority another account could have written (review L-3, M6)', function (int $mode) {
+    $marker = sys_get_temp_dir().'/r6v-sourced-'.bin2hex(random_bytes(4));
+    [$code, $out] = r6vMain('touch '.escapeshellarg($marker)."\nDMS_RUNTIME_USER=".r6vUser()."\n", $mode);
+
+    expect($code)->toBe(2, $out)->and($out)->toContain('deploy/runtime-identity.conf or a directory above it could have been written by another account')
+        ->and($out)->not->toContain('== R6 privilege verification')
+        ->and(file_exists($marker))->toBeFalse();
+    @unlink($marker);
+})->with(['group-writable' => [0664], 'world-writable' => [0646]]);
+
+it('answers CANNOT VERIFY (exit 2, never 127) when a library cannot be loaded or locked (review L-5)', function (string $case, string $reason) {
+    [$code, $out] = r6vMain('DMS_RUNTIME_USER='.r6vUser()."\n", 0644, function (string $app) use ($case) {
+        $lib = $app.'/scripts/lib/'.($case === 'runtime-privsep fails to load' ? 'runtime-privsep.sh' : 'r6-migrate.sh');
+        $src = (string) file_get_contents($lib);
+        $src = match ($case) {
+            'runtime-privsep fails to load', 'r6-migrate fails to load' => $src."\nreturn 3\n",
+            'the lock function is missing' => (string) preg_replace('/^dms_r6_lock_constants\(\) \{.*?^\}\n/ms', '', $src),
+        };
+        file_put_contents($lib, $src);
+        chmod($lib, 0644);
+    });
+
+    expect($code)->toBe(2, $out)->and($out)->toContain('CANNOT VERIFY: '.$reason)->and($out)->not->toContain('== R6 privilege verification');
+})->with([
+    'runtime-privsep fails to load' => ['runtime-privsep fails to load', 'scripts/lib/runtime-privsep.sh could not be loaded'],
+    'r6-migrate fails to load' => ['r6-migrate fails to load', 'scripts/lib/r6-migrate.sh could not be loaded'],
+    'the lock function is missing' => ['the lock function is missing', 'the library\'s fixed values could not be locked'],
 ]);
 
 it('sources only trusted files: regular, owned by the trusted uid, writable by nobody else, in a directory chain nobody else can write', function (string $case, bool $trusted) {
