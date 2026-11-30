@@ -996,6 +996,12 @@ return [
         // scope's own 404 ("Not Found") byte for byte; flag OFF, the exempt roles
         // and the HTML page unchanged; never a 500. Same `DoctorPatientScope` token.
         'tests/Feature/RME/DoctorPatientScopeNotFoundBodyTest.php',
+        // Rule 243 §2.10 "Existence", status-code signal (b) — on the ten routes
+        // whose FormRequest validated before the policy, a scoped Doctor's invalid
+        // body gets the scope's 404 for an out-of-scope record, like a missing id
+        // (JSON and HTML, flag ON); flag OFF, the exempt roles, other accounts, the
+        // 403s and in-scope validation unchanged. Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeValidationExistenceTest.php',
         // PR A4 (rule 243 §2.13) — with the flag ON a doctor change on a queued
         // visit or a cancel ends the former doctor's auto_visit row (reason,
         // audited ids only) and an in_progress move only follows its own doctor
