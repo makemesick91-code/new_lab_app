@@ -6,7 +6,7 @@
 # Produces /var/lib/machines/f1b: Ubuntu 24.04 (noble) with systemd, PHP 8.3 + php-fpm, nginx, PostgreSQL 16, git,
 # acl, sudo, openssh-client (ssh-keygen), nftables, inotify-tools; Node 22 and Composer 2 copied from the runner;
 # the build identity with the offline package caches; and a local bare origin whose base branch carries the
-# OBJECTS of the tested commit plus four synthetic commits with exactly the tested tree. After this step the
+# OBJECTS of the tested commit plus five synthetic commits with exactly the tested tree. After this step the
 # file system holds no resolver configuration: the container boots with no network at all.
 set -euo pipefail
 [ "${GITHUB_ACTIONS:-}" = true ] && [ "$(id -u)" = 0 ] || { echo "refusing: only as root on a disposable GitHub-hosted runner"; exit 2; }
@@ -78,7 +78,7 @@ in_root chown -R "${BUILD_USER}:${BUILD_USER}" "$BUILD_HOME/cache"
 chmod 0700 "$ROOT$BUILD_HOME/cache"
 du -sh "$ROOT$BUILD_HOME/cache"/* || true
 
-echo "== the local bare origin (objects of ${TESTED} and its history; four synthetic commits with its exact tree)"
+echo "== the local bare origin (objects of ${TESTED} and its history; five synthetic commits with its exact tree)"
 O="$ROOT/srv/f1b/origin.git"
 rm -rf "$ROOT/srv/f1b"
 mkdir -p "$ROOT/srv/f1b"
@@ -91,20 +91,20 @@ export GIT_AUTHOR_NAME=f1b-harness GIT_AUTHOR_EMAIL=f1b-harness@example.invalid
 export GIT_COMMITTER_NAME=f1b-harness GIT_COMMITTER_EMAIL=f1b-harness@example.invalid
 parent="$TESTED"
 declare -a SYN=()
-for i in 1 2 3 4; do
+for i in 1 2 3 4 5; do
   export GIT_AUTHOR_DATE="2026-11-30T0${i}:00:00Z" GIT_COMMITTER_DATE="2026-11-30T0${i}:00:00Z"
   c="$(g -C "$O" commit-tree "$TREE" -p "$parent" -m "f1b-harness synthetic release S${i}: exactly the tree of ${TESTED} (no file changed)")"
   SYN+=("$c")
   parent="$c"
 done
-g -C "$O" update-ref "refs/heads/${BASE}" "${SYN[3]}"
+g -C "$O" update-ref "refs/heads/${BASE}" "${SYN[4]}"
 GOTAG="$(g -C "$O" show "${TESTED}:.sprint/current.yml" | sed -n 's/^go_tag:[[:space:]]*//p' | tail -n 1 | tr -d '[:space:]')"
 echo "tree ${TESTED}: $(g -C "$O" rev-parse "${TESTED}^{tree}")"
-for i in 0 1 2 3; do echo "tree S$((i + 1)) ${SYN[$i]}: $(g -C "$O" rev-parse "${SYN[$i]}^{tree}")"; done
+for i in 0 1 2 3 4; do echo "tree S$((i + 1)) ${SYN[$i]}: $(g -C "$O" rev-parse "${SYN[$i]}^{tree}")"; done
 for c in "${SYN[@]}"; do
   g -C "$O" diff-tree --quiet "$TESTED" "$c" || { echo "TREE MISMATCH ${c}"; exit 1; }
 done
-echo "TREE EQUALITY: S1, S2, S3, S4 == ${TESTED} (${TREE})"
+echo "TREE EQUALITY: S1, S2, S3, S4, S5 == ${TESTED} (${TREE})"
 cat > "$ROOT/srv/f1b/refs.env" <<EOF
 F1B_BASE=${BASE}
 F1B_R0=${EARLIER}
@@ -113,6 +113,7 @@ F1B_S1=${SYN[0]}
 F1B_S2=${SYN[1]}
 F1B_S3=${SYN[2]}
 F1B_S4=${SYN[3]}
+F1B_S5=${SYN[4]}
 F1B_TREE=${TREE}
 F1B_GOTAG=${GOTAG}
 EOF

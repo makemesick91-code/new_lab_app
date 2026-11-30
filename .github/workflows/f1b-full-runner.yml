@@ -10,7 +10,7 @@
 #     commit; nothing new is written here). The runner's own hostname and network are untouched.
 #   - Host-side defence in depth: an nftables table on the runner drops and counts any packet to the production
 #     address or the frozen legacy address, installed before anything else runs.
-#   - The deployed trees come from the git OBJECTS of 6cf14788 (tested) and b560005c (earlier release), never from
+#   - The deployed trees come from the git OBJECTS of F1B_TESTED_SHA (tested) and b560005c (earlier release), never from
 #     this branch's head. Every credential, key, approval and database is synthetic and generated per run.
 # Trigger: push to this one validation branch, or a manual dispatch. Permissions: contents: read.
 name: f1b-full-runner
@@ -33,7 +33,8 @@ defaults:
     shell: bash
 
 env:
-  F1B_TESTED_SHA: 6cf14788bee24d4c3304ce2977071518f1253a20
+  # The code under test: PR #715 head after the F-1 fix (was 6cf14788 for runs up to 46367823993).
+  F1B_TESTED_SHA: 282357ec29202597dc8d0b911f783205fb925ae1
   F1B_EARLIER_SHA: b560005cd92eec3e9895268b08e2208d0884180e
 
 jobs:
@@ -45,6 +46,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: The tested commit's objects are present (fetched read-only from this public repository if needed)
+        run: |
+          git cat-file -e "${F1B_TESTED_SHA}^{commit}" 2>/dev/null \
+            || git fetch --no-tags --quiet origin "+refs/pull/715/head:refs/f1b/tested"
+          git cat-file -e "${F1B_TESTED_SHA}^{commit}"
+          git merge-base --is-ancestor "$F1B_EARLIER_SHA" "$F1B_TESTED_SHA"
+          echo "tested ${F1B_TESTED_SHA} tree $(git rev-parse "${F1B_TESTED_SHA}^{tree}"); earlier ${F1B_EARLIER_SHA} is an ancestor"
 
       - name: Host-side defence in depth (nftables drop + counters for the production and legacy addresses)
         run: sudo --preserve-env=GITHUB_ACTIONS,F1B_TESTED_SHA,F1B_EARLIER_SHA,RUNNER_TEMP bash deploy/f1b-full-runner/host-guard.sh install "$GITHUB_WORKSPACE"

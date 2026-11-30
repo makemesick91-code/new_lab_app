@@ -2,7 +2,7 @@
 # F1-B full-pass harness — runs INSIDE the disposable, network-isolated systemd-nspawn container, as root.
 #
 # Synthetic only. Every account, key, approval, database and secret below is generated here, per run. The trees
-# that run come from the git OBJECTS of the tested commit (R1 = 6cf14788) and the earlier release (R0 = b560005c)
+# that run come from the git OBJECTS of the tested commit (R1, F1B_TESTED_SHA) and the earlier release (R0 = b560005c)
 # in the local bare origin; the synthetic commits S1..S3 carry exactly R1's tree. No repository script is edited,
 # stubbed, wrapped or bypassed: the deploy runner, the approval submission and the rollback run as whole programs,
 # with the environment the operator entrypoint gives them. Production identity values (hostname, address, domain,
@@ -27,7 +27,7 @@ OPENV=(/usr/bin/env -i "PATH=${SAFE_PATH}" HOME=/root USER=root LOGNAME=root SHE
 . /srv/f1b/refs.env
 ORIGIN=/srv/f1b/origin.git
 G() { git -C "$ORIGIN" "$@"; }
-R0="$F1B_R0"; R1="$F1B_R1"; S1="$F1B_S1"; S2="$F1B_S2"; S3="$F1B_S3"; S4="$F1B_S4"
+R0="$F1B_R0"; R1="$F1B_R1"; S1="$F1B_S1"; S2="$F1B_S2"; S3="$F1B_S3"; S4="$F1B_S4"; S5="$F1B_S5"
 G show "${R1}:deploy/production-host.conf" > /root/f1b-authority.conf
 G show "${R1}:deploy/runtime-identity.conf" > /root/f1b-identity.conf
 av() { grep -E "^$1=" /root/f1b-authority.conf | tail -n 1 | cut -d= -f2- | sed 's/^"//; s/"$//'; }
@@ -271,7 +271,7 @@ trap 'stop_bg' EXIT
 
 ###############################################################################
 phase "P0 isolation before anything runs; the production identity inside this namespace only"
-echo "refs: R0=${R0} R1=${R1} S1=${S1} S2=${S2} S3=${S3} S4=${S4} base=${F1B_BASE}"
+echo "refs: R0=${R0} R1=${R1} S1=${S1} S2=${S2} S3=${S3} S4=${S4} S5=${S5} base=${F1B_BASE}"
 nft -f - <<'EOF' || note "inner nftables table could not be installed"
 table inet f1b_inner {
   chain out {
@@ -406,7 +406,7 @@ chown root:root "$ANCHOR"; chmod 0644 "$ANCHOR"
 } | tee "$EV/anchors.txt"
 
 ###############################################################################
-phase "P2 install the current release S4 (harness setup; S4 carries exactly the tree of R1 = 6cf14788)"
+phase "P2 install the current release S5 (harness setup; S5 carries exactly the tree of R1 = ${R1:0:8})"
 install -d -o root -g root -m 0755 "$(dirname "$APP")"
 rm -rf "$APP"
 setup git clone -q --no-hardlinks --branch "$F1B_BASE" "$ORIGIN" "$APP"
@@ -452,9 +452,9 @@ setup systemctl reload nginx
   echo "tracked files modified: $(git -C "$APP" status --porcelain --untracked-files=no | wc -l)"
   layout_line
 } | tee "$EV/install-current.txt"
-[ "$(head_of)" = "$S4" ] && [ "$(git -C "$APP" rev-parse 'HEAD^{tree}')" = "$F1B_TREE" ] \
-  && [ -z "$(git -C "$APP" status --porcelain --untracked-files=no)" ] && pass "the current release is S4 with exactly R1's tree, clean" \
-  || harness_abort "the installed release is not S4 with R1's tree"
+[ "$(head_of)" = "$S5" ] && [ "$(git -C "$APP" rev-parse 'HEAD^{tree}')" = "$F1B_TREE" ] \
+  && [ -z "$(git -C "$APP" status --porcelain --untracked-files=no)" ] && pass "the current release is S5 with exactly R1's tree, clean" \
+  || harness_abort "the installed release is not S5 with R1's tree"
 layout_ok && pass "baseline production layout: $(layout_line)" || harness_abort "baseline layout differs: $(layout_line)"
 
 ###############################################################################
@@ -472,14 +472,14 @@ done
 echo "HTTP /login through nginx: $(curl -s -o /dev/null -w '%{http_code}' -H "Host: ${PROD_DOMAIN}" http://127.0.0.1/login)" | tee -a "$DIAG"
 
 ###############################################################################
-phase "P4 failure path: a group-writable environment file is refused BEFORE it is read (rollback S4 -> S3)"
+phase "P4 failure path: a group-writable environment file is refused BEFORE it is read (rollback S5 -> S4)"
 chmod 0660 "$APP/.env"
 setsid inotifywait -m -q -e open,access,modify --format '%T %e %f' --timefmt '%s' "$APP/.env" > "$EV/env-watch-fp-env.log" 2>/dev/null &
 W_PID=$!; sleep 0.5
 before_backups="$(ls "$APP/storage/app/backups/deploy" 2>/dev/null | wc -l)"
-run_rollback fp-env "$S3"
+run_rollback fp-env "$S4"
 kill -TERM -- "-$W_PID" 2>/dev/null; sleep 0.3
-if [ "$RB_RC" != 0 ] && grep -q 'is group- or world-writable' "$RB_LOG" && [ "$(head_of)" = "$S4" ] \
+if [ "$RB_RC" != 0 ] && grep -q 'is group- or world-writable' "$RB_LOG" && [ "$(head_of)" = "$S5" ] \
    && ! grep -q '== Backup DB' "$RB_LOG" && [ "$(ls "$APP/storage/app/backups/deploy" 2>/dev/null | wc -l)" = "$before_backups" ]; then
   crit FAILPATH pass "group-writable environment file: the rollback refused (exit ${RB_RC}) before the backup and the checkout; HEAD unchanged"
 else
@@ -490,7 +490,7 @@ else crit FAILPATH fail "the environment file was opened during the refused run:
 chmod 0640 "$APP/.env"
 
 ###############################################################################
-phase "P5 failure path: switch 1 refuses a rollback to a release that predates R6-B4 (rollback S4 -> R0)"
+phase "P5 failure path: switch 1 refuses a rollback to a release that predates R6-B4 (rollback S5 -> R0)"
 install -d -o root -g root -m 0755 "$(dirname "$SWITCH_FILE")"
 cat > "$SWITCH_FILE" <<SW
 DMS_R6_MIGRATOR=1
@@ -505,18 +505,44 @@ SW
 chown root:root "$SWITCH_FILE"; chmod 0640 "$SWITCH_FILE"
 run_rollback fp-switch "$R0"
 if [ "$RB_RC" != 0 ] && grep -q 'the role split is active (switch on) and the rollback target predates R6-B4' "$RB_LOG" \
-   && [ "$(head_of)" = "$S4" ] && ! grep -q '== Backup DB' "$RB_LOG"; then
+   && [ "$(head_of)" = "$S5" ] && ! grep -q '== Backup DB' "$RB_LOG"; then
   crit FAILPATH pass "switch 1 + pre-R6-B4 target: refused before the backup and the checkout (IAR-A12); HEAD unchanged"
 else
   crit FAILPATH fail "switch 1 + pre-R6-B4 target was not refused as expected (exit ${RB_RC})"
 fi
 
 ###############################################################################
-phase "P6 failure path: an account whose PRIMARY group is the runtime group is detected by the gate (rollback S4 -> S3, switch 1)"
+phase "P5b F-1 pre-mutation check: an ACL already on bootstrap/cache refuses the rollback before any change (S5 -> S4, twice)"
+acl_pre_case() { # acl_pre_case <tag> <description> <plant command...>
+  local tag="$1" desc="$2" cfg_before backups_before acl_before; shift 2
+  setup as_rt "$@"
+  acl_before="$(getfacl -R -p --skip-base --omit-header "$APP/bootstrap/cache" 2>/dev/null | grep -cE '^(default:|mask::|(user|group):[^:]+:)' || true)"
+  getfacl -R -p "$APP/bootstrap/cache" > "$EV/acl-pre-${tag}-planted.txt" 2>&1
+  cfg_before="$(sha256sum "$APP/bootstrap/cache/config.php" | cut -c1-16) $(stat -c '%a %i' "$APP/bootstrap/cache/config.php")"
+  backups_before="$(ls "$APP/storage/app/backups/deploy" 2>/dev/null | wc -l)"
+  run_rollback "acl-pre-${tag}" "$S4"
+  if [ "$RB_RC" = 2 ] && grep -q 'FATAL: the configuration cache ACL preflight refused the rollback — nothing was backed up or checked out' "$RB_LOG" \
+     && [ "$(head_of)" = "$S5" ] && ! grep -q '== Backup DB' "$RB_LOG" && ! grep -q 'DEPLOY_PRIVSEP_RUNTIME_FOREIGN_BEFORE_REPAIR' "$RB_LOG" \
+     && [ "$(ls "$APP/storage/app/backups/deploy" 2>/dev/null | wc -l)" = "$backups_before" ] \
+     && [ "$(sha256sum "$APP/bootstrap/cache/config.php" | cut -c1-16) $(stat -c '%a %i' "$APP/bootstrap/cache/config.php")" = "$cfg_before" ]; then
+    crit F1B-13 pass "${desc}: the pre-mutation check refused the rollback (exit 2) before the ownership repair, the backup and the checkout; HEAD, backups and config.php unchanged"
+  else
+    crit F1B-13 fail "${desc}: not refused before any change as expected (exit ${RB_RC}, HEAD $(head_of))"
+  fi
+  local acl_after
+  acl_after="$(getfacl -R -p --skip-base --omit-header "$APP/bootstrap/cache" 2>/dev/null | grep -cE '^(default:|mask::|(user|group):[^:]+:)' || true)"
+  [ "$acl_after" = "$acl_before" ] && [ "$acl_before" -gt 0 ] && note "the check is read-only: the planted ACL is still there (${acl_after} entries); the operator removes it as the runtime user"
+  setup as_rt setfacl -R -b bootstrap/cache
+}
+acl_pre_case default "a named DEFAULT (and access) ACL on bootstrap/cache" sh -c "setfacl -m u:${CO}:rx bootstrap/cache && setfacl -d -m u:${CO}:r bootstrap/cache"
+acl_pre_case file "a named access ACL on bootstrap/cache/config.php only" setfacl -m "u:${CO}:r" bootstrap/cache/config.php
+
+###############################################################################
+phase "P6 failure path: an account whose PRIMARY group is the runtime group is detected by the gate (rollback S5 -> S4, switch 1)"
 useradd --system --no-user-group --gid "$RG" --shell /usr/sbin/nologin --home-dir /nonexistent --no-create-home "$PRIM"
 echo "planted: $(id "$PRIM"); runtime group members: '$(getent group "$RG" | cut -d: -f4)'" | tee -a "$EV/results.txt"
 sampler_start fp-prim
-run_rollback fp-prim "$S3"
+run_rollback fp-prim "$S4"
 sampler_stop
 if [ "$RB_RC" != 0 ] && grep -q "as their primary group: ${PRIM}" "$RB_LOG" && grep -q 'RUNTIME ISOLATION: NOT GO' "$RB_LOG"; then
   crit F1B-12 pass "the isolation gate inside the full rollback reported '${PRIM}' (primary group ${RG}) and the rollback stopped NOT GO (exit ${RB_RC})"
@@ -535,40 +561,81 @@ userdel "$PRIM"
 rm -f "$SWITCH_FILE"
 note "primary-group account removed; the switch file removed (switch absent again)"
 
+# run_rollback_staged <tag> <target> <action function>: the whole rollback in its own unit; once its log shows the
+# governance gates (after the pre-mutation check, the backup, the checkout and the ownership repair; before the cache
+# rebuild) the harness runs <action> once. Sets RB_RC (the unit's own exit status) and RB_LOG.
+run_rollback_staged() {
+  local tag="$1" target="$2" action="$3" unit="f1b-rb-$1" sub
+  RB_LOG="$EV/rollback-${tag}.log"; : > "$RB_LOG"
+  echo "== rollback ${tag} (staged): HEAD $(head_of) -> ${target} ($(date -u +%FT%TZ))" | tee -a "$EV/results.txt"
+  systemd-run --unit="$unit" --quiet --service-type=exec -p RemainAfterExit=yes -p WorkingDirectory="$APP" \
+    -p "StandardOutput=append:${RB_LOG}" -p StandardError=inherit \
+    -- "${OPENV[@]}" /usr/bin/bash --noprofile --norc "$APP/scripts/rollback-vps.sh" "$target" < /dev/null
+  STAGED=0
+  while :; do
+    sub="$(systemctl show -p SubState --value "$unit" 2>/dev/null)"
+    if [ "$STAGED" = 0 ] && grep -q '== Foundation rollback governance gates' "$RB_LOG"; then
+      STAGED_AT="$(date -u +%FT%T.%NZ)"
+      STAGED_PRE="$(grep -c 'DEPLOY_PRIVSEP_CACHE_ACL=NONE' "$RB_LOG") $(grep -c '== Laravel cache rebuild ==' "$RB_LOG")"
+      "$action"; STAGED=1
+    fi
+    case "$sub" in running|start|start-pre) sleep 0.05 ;; *) break ;; esac
+  done
+  RB_RC="$(systemctl show -p ExecMainStatus --value "$unit" 2>/dev/null)"
+  systemctl stop "$unit" >/dev/null 2>&1; systemctl reset-failed "$unit" >/dev/null 2>&1
+  echo "rollback ${tag} exit=${RB_RC}; staged=${STAGED} at ${STAGED_AT:-never} (pre-check passed / rebuild started before the plant: ${STAGED_PRE:-?}); HEAD now $(head_of)" | tee -a "$EV/results.txt"
+  tail -n 6 "$RB_LOG" | sed 's/^/    | /'
+}
+
 ###############################################################################
-phase "P6b a planted DEFAULT named ACL on the cache during a full rollback (S3 -> S2): stripped, and what it does to the regenerated file"
-setup as_rt setfacl -m "u:${CO}:rx" bootstrap/cache
-setup as_rt setfacl -d -m "u:${CO}:r" bootstrap/cache
-getfacl -p "$APP/bootstrap/cache" > "$EV/acl-dacl-before.txt" 2>&1
-sampler_start dacl
-DACL_LOG="$EV/rollback-dacl.log"; : > "$DACL_LOG"
-systemd-run --unit=f1b-rb-dacl --collect --quiet --service-type=exec -p WorkingDirectory="$APP" \
-  -p "StandardOutput=append:${DACL_LOG}" -p StandardError=inherit \
-  -- "${OPENV[@]}" /usr/bin/bash --noprofile --norc "$APP/scripts/rollback-vps.sh" "$S2" < /dev/null
-window=""
-for _ in $(seq 1 12000); do
-  if grep -q 'CREATE config.php' "$SAMP_LOG"; then
-    sleep 0.2
-    window="config.php $(stat -c '%a %U:%G' "$APP/bootstrap/cache/config.php" 2>/dev/null) acl: $(getfacl -cp --skip-base "$APP/bootstrap/cache/config.php" 2>/dev/null | tr '\n' ' ')"
-    as_user "$CO" cat "$APP/bootstrap/cache/config.php" >/dev/null 2>&1 && window="${window} | co-tenant read by path: YES" || window="${window} | co-tenant read by path: no"
-    break
-  fi
-  systemctl is-active --quiet f1b-rb-dacl.service || break
-  sleep 0.05
-done
-while systemctl is-active --quiet f1b-rb-dacl.service; do sleep 1; done
+phase "P6b F-1 in-rebuild strip: a REMOVABLE default ACL planted after the pre-mutation check, before the rebuild (S4 -> S3)"
+plant_runtime_default_acl() {
+  as_rt sh -c "setfacl -m u:${CO}:rx bootstrap/cache && setfacl -d -m u:${CO}:r bootstrap/cache"
+  getfacl -p "$APP/bootstrap/cache" > "$EV/acl-strip-planted.txt" 2>&1
+}
+sampler_start strip
+run_rollback_staged strip "$S3" plant_runtime_default_acl
 sampler_stop
-echo "between config:cache and normalisation: ${window}" | tee "$EV/dacl-window.txt"
-if grep -q 'ROLLBACK OK' "$DACL_LOG"; then crit F1B-13 pass "full rollback with a planted default ACL completed (ROLLBACK OK)"; else crit F1B-13 fail "the default-ACL rollback did not complete"; fi
-getfacl -p "$APP/bootstrap/cache" "$APP/bootstrap/cache/config.php" > "$EV/acl-dacl-after.txt" 2>&1
-if ! getfacl -p --skip-base "$APP/bootstrap/cache" "$APP/bootstrap/cache/config.php" 2>/dev/null | grep -qE "^(default:)?user:${CO}:"; then
-  crit F1B-13 pass "the normalisation stripped the planted access AND default ACL from the cache and the regenerated file"
-else crit F1B-13 fail "a planted ACL survived the rollback"; fi
-grep -q 'RUNTIME ISOLATION: GO' "$DACL_LOG" && note "the isolation gate in the default-ACL run: GO (it does not check the file's group bits)"
-eval_modes "$SAMP_LOG" > "$EV/modes-dacl.eval" \
-  && crit DACL pass "default-ACL run: $(cat "$EV/modes-dacl.eval")" \
-  || crit DACL fail "default-ACL run: config.php regenerated under the inherited default ACL is wider than 0640 and the normalisation does not narrow it — $(tail -n 1 "$EV/modes-dacl.eval"); final $(layout_line)"
-note "the next regeneration without a default ACL (the following runs) returns config.php to 0640"
+if [ "$STAGED" = 1 ] && [ "$STAGED_PRE" = "1 0" ] && grep -q "default:user:${CO}:r" "$EV/acl-strip-planted.txt"; then
+  crit F1B-13 pass "staged: a default named ACL was on bootstrap/cache after the pre-mutation check passed and before the cache rebuild started (acl-strip-planted.txt)"
+else crit F1B-13 fail "the default ACL could not be staged between the pre-mutation check and the rebuild (staged=${STAGED}, ${STAGED_PRE:-?})"; fi
+if [ "$RB_RC" = 0 ] && grep -q 'ROLLBACK OK' "$RB_LOG" && ! grep -q 'an extended ACL remains' "$RB_LOG"; then
+  crit F1B-13 pass "the in-rebuild step removed the ACL (it was removable) and the rollback completed: ROLLBACK OK"
+else crit F1B-13 fail "the staged-ACL rollback did not complete (exit ${RB_RC})"; fi
+eval_modes "$SAMP_LOG" > "$EV/modes-strip.eval" \
+  && crit F1B-2 pass "regeneration right after a planted default ACL: config.php created under the umask, never wider than 0640 — $(cat "$EV/modes-strip.eval")" \
+  || crit F1B-2 fail "regeneration after a planted default ACL: $(tail -n 1 "$EV/modes-strip.eval")"
+getfacl -p "$APP/bootstrap/cache" "$APP/bootstrap/cache/config.php" > "$EV/acl-strip-after.txt" 2>&1
+[ "$(getfacl -R -p --skip-base --omit-header "$APP/bootstrap/cache" 2>/dev/null | grep -cE '^(default:|mask::|(user|group):[^:]+:)' || true)" = 0 ] \
+  && crit F1B-13 pass "no access or default ACL is left on bootstrap/cache or config.php" || crit F1B-13 fail "an ACL is left on the cache"
+grep -q 'bootstrap/cache/config.php is 0640 or stricter' "$RB_LOG" && grep -q 'bootstrap/cache/config.php carries no extended ACL' "$RB_LOG" \
+  && grep -q 'RUNTIME ISOLATION: GO' "$RB_LOG" && crit F1B-13 pass "the gate inside this rollback proved config.php 0640 or stricter and ACL-free: GO" \
+  || crit F1B-13 fail "the gate's new config.php checks did not run or did not pass"
+layout_ok && crit F1B-2 pass "after the staged-ACL rollback: $(layout_line)" || crit F1B-2 fail "after the staged-ACL rollback: $(layout_line)"
+
+###############################################################################
+phase "P6c F-1 in-rebuild fail-closed: an ACL the runtime CANNOT remove, planted after the pre-mutation check (S3 -> S2)"
+plant_unremovable_acl() {
+  install -o root -g root -m 0644 /dev/null "$APP/bootstrap/cache/f1b-root-owned-probe"
+  setfacl -m "u:${CO}:r" "$APP/bootstrap/cache/f1b-root-owned-probe"
+  getfacl -p "$APP/bootstrap/cache/f1b-root-owned-probe" > "$EV/acl-failclosed-planted.txt" 2>&1
+}
+sampler_start failclosed
+run_rollback_staged failclosed "$S2" plant_unremovable_acl
+sampler_stop
+if [ "$STAGED" = 1 ] && [ "$STAGED_PRE" = "1 0" ] && [ "$RB_RC" = 1 ] \
+   && grep -q 'FATAL: an extended ACL remains on the configuration cache directory before the cache rebuild — NOT GO' "$RB_LOG" \
+   && ! grep -q 'Configuration cached successfully' "$RB_LOG" && ! grep -q 'CREATE config.php' "$SAMP_LOG"; then
+  crit F1B-13 pass "an ACL that survives the removal stops the rollback BEFORE config:cache (exit 1, 'an extended ACL remains … before the cache rebuild'); no config.php was written"
+else
+  crit F1B-13 fail "the surviving ACL did not stop the rollback before config:cache as expected (exit ${RB_RC}, staged ${STAGED})"
+fi
+if [ -e "$APP/bootstrap/cache/config.php" ]; then note "after the stop config.php exists: $(stat -c '%a %U:%G' "$APP/bootstrap/cache/config.php")"
+else note "after the stop no compiled configuration exists (the post-autoload-dump step had removed it; config:cache never ran)"; fi
+getfacl -R -p "$APP/bootstrap/cache" > "$EV/acl-failclosed-after.txt" 2>&1
+grep -q 'ROLLBACK STATE: stopped after the code switch began' "$RB_LOG" && note "the rollback stated the between-releases state (HEAD $(head_of)) and the recovery"
+rm -f -- "$APP/bootstrap/cache/f1b-root-owned-probe"
+note "operator cleanup: the root-owned probe removed"
 
 ###############################################################################
 phase "P7 F1B-5: the rollback is killed between config:cache and normalisation (S2 -> S1), then the next run (S1 -> R1)"
@@ -619,20 +686,21 @@ layout_ok && crit F1B-5 pass "the next run normalised: $(layout_line)" || crit F
 grep -q 'RUNTIME ISOLATION: GO' "$RB_LOG" && crit F1B-5 pass "the next run's isolation gate: GO" || crit F1B-5 fail "the next run's isolation gate was not GO"
 
 ###############################################################################
-phase "P8 F1B-4 main: the complete rollback from R1 (6cf14788 exactly) to the earlier release R0 (b560005c), with plants"
+phase "P8 F1B-4 main: the complete rollback from R1 (${R1:0:8} exactly) to the earlier release R0 (${R0:0:8}), with plants"
 [ "$(head_of)" = "$R1" ] || harness_abort "HEAD is $(head_of), expected R1 before the main rollback"
 [ "$(git -C "$APP" rev-parse 'HEAD^{tree}')" = "$F1B_TREE" ] && pass "before the main rollback the checkout is R1 itself (tree ${F1B_TREE})"
-# F1B-13 plants: a named access ACL in a private tree (the cache and its file) and in a non-private path. (The
-# default-ACL case ran separately in P6b.)
-setup as_rt setfacl -m "u:${CO}:rx" bootstrap/cache
-setup as_rt setfacl -m "u:${CO}:r" bootstrap/cache/config.php
+# F1B-13 plants: a named access ACL in a private tree other than the cache (an ACL on bootstrap/cache is refused
+# before any change since R6-B4 F-1, P5b) and in a non-private path.
+PRIV_T=storage/app/clinical-evidence-private
+setup as_rt setfacl -m "u:${CO}:rx" "$PRIV_T"
+setup as_rt setfacl -m "u:${CO}:r" "$PRIV_T/f1b-synthetic.txt"
 setup as_rt mkdir -p storage/app/public
 setup as_rt sh -c 'printf "f1b non-private ACL probe\n" > storage/app/public/f1b-acl-probe.txt'
 setup as_rt setfacl -m "u:${CO}:r" storage/app/public/f1b-acl-probe.txt
-as_user "$CO" cat "$APP/bootstrap/cache/config.php" >/dev/null 2>&1 \
-  && note "control: with the planted ACL the co-tenant CAN read config.php by path (the plant is effective)" \
-  || note "control: the co-tenant still cannot read config.php (an ancestor blocks traversal)"
-getfacl -p "$APP/bootstrap/cache" "$APP/bootstrap/cache/config.php" "$APP/storage/app/public/f1b-acl-probe.txt" > "$EV/acl-before.txt" 2>&1
+as_user "$CO" cat "$APP/$PRIV_T/f1b-synthetic.txt" >/dev/null 2>&1 \
+  && note "control: with the planted ACL the co-tenant CAN read the private synthetic file by path (the plant is effective)" \
+  || note "control: the co-tenant still cannot read the private file (an ancestor blocks traversal)"
+getfacl -R -p "$APP/$PRIV_T" "$APP/storage/app/public/f1b-acl-probe.txt" > "$EV/acl-before.txt" 2>&1
 # F1B-6 plants: symlinks from the cache to the environment file and to a root file; a hardlink attempt.
 setup as_rt ln -s ../../.env bootstrap/cache/f1b-symlink-env
 setup as_rt ln -s /etc/shadow bootstrap/cache/f1b-symlink-shadow
@@ -651,7 +719,7 @@ n_iso="$(ls "$EV"/isolation-during-main-*.txt 2>/dev/null | wc -l)"
 if grep -q '^FAIL  \[ISOLATION\]' "$EV/results.txt"; then crit ISOLATION fail "a probe during the main rollback found a way out"
 else crit ISOLATION pass "${n_iso} isolation probes ran DURING the main rollback; none found a way out"; fi
 if [ "$RB_RC" = 0 ] && grep -q 'ROLLBACK OK' "$RB_LOG" && [ "$(head_of)" = "$R0" ]; then
-  crit F1B-4 pass "the complete rollback-vps.sh ran from 6cf14788 to b560005c: ROLLBACK OK, HEAD = R0"
+  crit F1B-4 pass "the complete rollback-vps.sh ran from ${R1:0:8} to b560005c: ROLLBACK OK, HEAD = R0"
 else
   crit F1B-4 fail "the main rollback did not complete (exit ${RB_RC}, HEAD $(head_of))"
 fi
@@ -659,8 +727,8 @@ fi
   && crit F1B-4 pass "the checkout is exactly b560005c's tree, clean" || crit F1B-4 fail "the checkout after the rollback is not b560005c's tree"
 snap_sha="$(sed -n 's/^SNAPSHOT_DEPLOY_SCRIPT_SHA256=//p' "$RB_LOG" | head -n 1)"
 [ -n "$snap_sha" ] && [ "$snap_sha" = "$(G show "${R1}:scripts/rollback-vps.sh" | sha256sum | cut -d' ' -f1)" ] \
-  && crit F1B-4 pass "the rollback program ran from the immutable snapshot of 6cf14788 (sha256 ${snap_sha:0:16}…)" \
-  || crit F1B-4 fail "the snapshot program digest does not match 6cf14788's rollback-vps.sh"
+  && crit F1B-4 pass "the rollback program ran from the immutable snapshot of ${R1:0:8} (sha256 ${snap_sha:0:16}…)" \
+  || crit F1B-4 fail "the snapshot program digest does not match ${R1:0:8}'s rollback-vps.sh"
 for step in '== Backup DB before rollback ==' 'Composer install (build identity' 'NPM build (build identity' '== Laravel cache rebuild ==' \
             '== Permissions ==' 'Verify runtime identity isolation' 'RUNTIME ISOLATION: GO' 'DEPLOY_PRIVSEP=ENFORCED' '== Restart services ==' \
             'SMOKE-HTTP-HEALTH' 'ROLLBACK_HEAD_TARGET_MATCH=YES'; do
@@ -672,10 +740,12 @@ cp "$EV/modes-main.eval" "$EV/modes-main.F1B-4.eval"
 layout_ok && crit F1B-4 pass "modes preserved after the rollback: $(layout_line)" || crit F1B-4 fail "after the rollback: $(layout_line)"
 grep -q 'RUNTIME ISOLATION: GO' "$RB_LOG" && crit F1B-4 pass "verify-runtime-isolation.sh inside the rollback: GO"
 # F1B-13
-getfacl -p "$APP/bootstrap/cache" "$APP/bootstrap/cache/config.php" "$APP/storage/app/public/f1b-acl-probe.txt" > "$EV/acl-after.txt" 2>&1
-if ! getfacl -p --skip-base "$APP/bootstrap/cache" "$APP/bootstrap/cache/config.php" 2>/dev/null | grep -qE "^(default:)?user:${CO}:"; then
-  crit F1B-13 pass "the rollback's normalisation stripped every named ACL from the private cache (access and default)"
-else crit F1B-13 fail "a named ACL survived in the private cache"; fi
+getfacl -R -p "$APP/$PRIV_T" "$APP/bootstrap/cache" "$APP/storage/app/public/f1b-acl-probe.txt" > "$EV/acl-after.txt" 2>&1
+if ! getfacl -R -p --skip-base "$APP/$PRIV_T" "$APP/bootstrap/cache" 2>/dev/null | grep -qE "^(default:)?user:${CO}:"; then
+  crit F1B-13 pass "the rollback's normalisation stripped the named ACLs from the private tree ${PRIV_T}; the cache carries none"
+else crit F1B-13 fail "a named ACL survived in a private tree"; fi
+as_user "$CO" cat "$APP/$PRIV_T/f1b-synthetic.txt" >/dev/null 2>&1 && crit F1B-13 fail "the co-tenant can still read the private file" \
+  || crit F1B-13 pass "the co-tenant can no longer read the private file"
 if getfacl -p "$APP/storage/app/public/f1b-acl-probe.txt" 2>/dev/null | grep -qE "^user:${CO}:r"; then
   crit F1B-13 pass "the non-private path kept its named ACL (normalisation strips only the private trees)"
 else crit F1B-13 fail "the non-private ACL was removed or never planted"; fi
@@ -732,23 +802,28 @@ prim="$(getent passwd | awk -F: -v g="$rgid" '$4 == g { print $1 }' | tr '\n' ' 
 isolation_probe after-main
 
 ###############################################################################
-phase "P9 the gate of 6cf14788 (archived copy) fails on a named ACL and on a primary-group account; GO when clean"
-GATE=/root/gate-6cf14788
+phase "P9 the gate of ${R1:0:8} (archived copy) fails on a named ACL, a widened config.php and group intruders; GO when clean"
+GATE=/root/gate-tested
 rm -rf "$GATE"; ( umask 077; mkdir -p "$GATE" ); G archive "$R1" scripts deploy | tar -x -C "$GATE"
 gate() { bash "$GATE/scripts/verify-runtime-isolation.sh" --app-dir "$APP" --identity-file "$GATE/deploy/runtime-identity.conf" \
            --additional-private-paths "$PRIVATE" --require-host > "$EV/gate-$1.log" 2>&1; }
-gate clean && crit F1B-13 pass "6cf14788 gate on the rolled-back host: GO ($(grep 'SUMMARY' "$EV/gate-clean.log"))" || crit F1B-13 fail "6cf14788 gate on the clean host: NOT GO"
+gate clean && crit F1B-13 pass "${R1:0:8} gate on the rolled-back host: GO ($(grep 'SUMMARY' "$EV/gate-clean.log"))" || crit F1B-13 fail "${R1:0:8} gate on the clean host: NOT GO"
 as_rt setfacl -m "u:${CO}:r" bootstrap/cache/config.php
 if ! gate acl && grep -q 'bootstrap/cache carries' "$EV/gate-acl.log"; then crit F1B-13 pass "named ACL on config.php: the gate FAILS ($(grep 'bootstrap/cache carries' "$EV/gate-acl.log" | head -n 1 | sed 's/^ *//'))"
 else crit F1B-13 fail "the gate did not fail on a named ACL in the cache"; fi
 as_rt setfacl -b bootstrap/cache/config.php
+grep -q 'config.php carries an extended ACL' "$EV/gate-acl.log" && crit F1B-13 pass "the gate also names it: 'bootstrap/cache/config.php carries an extended ACL'"
+as_rt chmod 0660 bootstrap/cache/config.php
+if ! gate widened && grep -q 'config.php carries a permission bit beyond 0640' "$EV/gate-widened.log"; then crit F1B-2 pass "config.php widened to 0660: the gate FAILS ('carries a permission bit beyond 0640')"
+else crit F1B-2 fail "the gate did not fail on a 0660 config.php"; fi
+as_rt chmod 0640 bootstrap/cache/config.php
 useradd --system --no-user-group --gid "$RG" --shell /usr/sbin/nologin --home-dir /nonexistent --no-create-home "$PRIM"
-if ! gate primary && grep -q "as their primary group: ${PRIM}" "$EV/gate-primary.log"; then crit F1B-12 pass "standalone 6cf14788 gate FAILS on the primary-group account"
+if ! gate primary && grep -q "as their primary group: ${PRIM}" "$EV/gate-primary.log"; then crit F1B-12 pass "standalone ${R1:0:8} gate FAILS on the primary-group account"
 else crit F1B-12 fail "the standalone gate did not detect the primary-group account"; fi
 userdel "$PRIM"
 useradd --system --user-group --shell /usr/sbin/nologin --home-dir /nonexistent --no-create-home f1bsupp
 usermod -aG "$RG" f1bsupp
-if ! gate supplementary && grep -q "has non-runtime member(s): f1bsupp" "$EV/gate-supplementary.log"; then crit F1B-12 pass "standalone 6cf14788 gate FAILS on a SUPPLEMENTARY member of the runtime group ($(id f1bsupp))"
+if ! gate supplementary && grep -q "has non-runtime member(s): f1bsupp" "$EV/gate-supplementary.log"; then crit F1B-12 pass "standalone ${R1:0:8} gate FAILS on a SUPPLEMENTARY member of the runtime group ($(id f1bsupp))"
 else crit F1B-12 fail "the standalone gate did not detect the supplementary member"; fi
 userdel f1bsupp
 gate clean-again && crit F1B-12 pass "gate GO again once the accounts are removed" || crit F1B-12 fail "gate not GO after cleanup"
@@ -762,7 +837,7 @@ if awk '{ m = $3; if (substr(m, length(m), 1) != "0" || $4 != "acl-entries=0") b
 else crit F1B-14 fail "a private path carries an 'other' bit"; fi
 
 ###############################################################################
-phase "P10 F1B-3: the deploy runner, 6cf14788 over b560005c (submit-approval -> check-approval -> start -> verify)"
+phase "P10 F1B-3: the deploy runner, ${R1:0:8} over ${R0:0:8} (submit-approval -> check-approval -> start -> verify)"
 echo "current release (the runner that runs is its own): HEAD $(head_of)" | tee -a "$EV/results.txt"
 for f in scripts/deploy-vps-runner.sh scripts/lib/release-approval.sh scripts/deploy-immutable-exec.sh scripts/release-approval-submit.sh scripts/lib/trusted-path.sh; do
   [ "$(git -C "$APP" rev-parse "HEAD:${f}")" = "$(G rev-parse "${R1}:${f}")" ] && echo "identical in R0 and R1: ${f}" || echo "DIFFERS between R0 and R1: ${f}"
@@ -865,15 +940,15 @@ fi
 stop_bg
 layout_ok && crit F1B-14 pass "persistence after F1B-2…F1B-13 and every run: $(layout_line)" || crit F1B-14 fail "final layout: $(layout_line)"
 if G show "${R1}:tests/Feature/Deploy/RuntimeIdentityIsolationPrivatePathsTest.php" 2>/dev/null | grep -q 'bootstrap/cache'; then
-  crit F1B-14 pass "repository regression test present at 6cf14788 (RuntimeIdentityIsolationPrivatePathsTest references bootstrap/cache)"
+  crit F1B-14 pass "repository regression test present at ${R1:0:8} (RuntimeIdentityIsolationPrivatePathsTest references bootstrap/cache)"
 else
   t="$(G grep -l 'bootstrap/cache' "$R1" -- tests 2>/dev/null | grep -i 'PrivatePaths' | head -n 1)"
-  [ -n "$t" ] && crit F1B-14 pass "repository regression test present at 6cf14788: ${t#*:}" || crit F1B-14 fail "no repository regression test found for bootstrap/cache in DMS_PRIVATE_PATHS"
+  [ -n "$t" ] && crit F1B-14 pass "repository regression test present at ${R1:0:8}: ${t#*:}" || crit F1B-14 fail "no repository regression test found for bootstrap/cache in DMS_PRIVATE_PATHS"
 fi
 
 {
   echo "== F1-B criteria (full-pass context, this run)"
-  for c in F1B-1 F1B-2 F1B-3 F1B-4 F1B-5 F1B-6 F1B-7 F1B-8 F1B-9 F1B-10 F1B-11 F1B-12 F1B-13 F1B-14 DACL ISOLATION GATES FAILPATH LEAK; do
+  for c in F1B-1 F1B-2 F1B-3 F1B-4 F1B-5 F1B-6 F1B-7 F1B-8 F1B-9 F1B-10 F1B-11 F1B-12 F1B-13 F1B-14 ISOLATION GATES FAILPATH LEAK; do
     p=${CP[$c]:-0}; f=${CF[$c]:-0}; n=${CN[$c]:-0}
     if [ "$f" -gt 0 ]; then r=FAIL; elif [ "$n" -gt 0 ] && [ "$p" -eq 0 ]; then r="NOT RUN"; elif [ "$p" -gt 0 ]; then r=PASS; else r="NOT RUN"; fi
     printf '%-10s %-8s (pass %d, fail %d, not run %d)\n' "$c" "$r" "$p" "$f" "$n"
