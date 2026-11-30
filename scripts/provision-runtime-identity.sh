@@ -381,11 +381,19 @@ step "Runtime cache rebuild"
 # Cache artefacts written by a previous identity would be unwritable to the new
 # one. Rebuilding AS the runtime user is the same rule
 # FIX-LOGIN-REDIRECT-RUNTIME-PERMISSIONS established.
-( cd "$APP_DIR" && run runuser -u "$RUNTIME_USER" -- php artisan optimize:clear )
-( cd "$APP_DIR" && run runuser -u "$RUNTIME_USER" -- php artisan config:cache )
-( cd "$APP_DIR" && run runuser -u "$RUNTIME_USER" -- php artisan route:cache )
-( cd "$APP_DIR" && run runuser -u "$RUNTIME_USER" -- php artisan view:cache )
-( cd "$APP_DIR" && run runuser -u "$RUNTIME_USER" -- php artisan event:cache )
+# R6-B4 / F-1 (review LOW #3): the same three steps as the deploy and the
+# rollback. Every extended ACL is stripped from bootstrap/cache first (a survivor
+# stops the run), the rebuild runs through the runtime hop (umask 027, so the
+# compiled configuration is never created 0644 under root's umask), and the
+# compiled configuration is then restricted to 0640 or stricter — which the
+# verification below requires.
+( cd "$APP_DIR" && run dms_privsep_as_runtime_fn "$RUNTIME_USER" "" dms_privsep_strip_cache_acls "${PRIVATE_PATHS[@]}" )
+( cd "$APP_DIR" && run dms_privsep_as_runtime "$RUNTIME_USER" php artisan optimize:clear )
+( cd "$APP_DIR" && run dms_privsep_as_runtime "$RUNTIME_USER" php artisan config:cache )
+( cd "$APP_DIR" && run dms_privsep_as_runtime "$RUNTIME_USER" php artisan route:cache )
+( cd "$APP_DIR" && run dms_privsep_as_runtime "$RUNTIME_USER" php artisan view:cache )
+( cd "$APP_DIR" && run dms_privsep_as_runtime "$RUNTIME_USER" php artisan event:cache )
+( cd "$APP_DIR" && run dms_privsep_as_runtime_fn "$RUNTIME_USER" "" dms_privsep_restrict_secret_file bootstrap/cache/config.php )
 
 lift_maintenance
 trap - EXIT

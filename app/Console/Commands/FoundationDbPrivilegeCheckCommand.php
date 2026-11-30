@@ -22,6 +22,8 @@ class FoundationDbPrivilegeCheckCommand extends Command
 {
     protected $signature = 'foundation:db-privilege-check
         {--database= : The runtime connection to check (default: the default connection)}
+        {--split-state : Only report, read-only, whether the role split is in place (split=1/0); exit 2 when it cannot tell}
+        {--identity : Only print, read-only, a digest of the cluster system identifier and the database name; exit 2 when it cannot tell}
         {--json : Print the result as JSON}
         {--print-baseline : Print the PostgreSQL 16 privilege baseline of a fresh database instead of checking (R6-B3c)}';
 
@@ -35,6 +37,22 @@ class FoundationDbPrivilegeCheckCommand extends Command
 
     public function handle(DatabasePrivilegeCheck $check): int
     {
+        // R6-B4: the deploy refuses a migrator switch that disagrees with the database.
+        if ($this->option('split-state')) {
+            $state = $check->splitState($this->option('database') ?: null);
+            $this->line($state === null ? 'split=unknown' : 'split='.($state ? '1' : '0'));
+
+            return $state === null ? DatabasePrivilegeCheck::CANNOT_VERIFY : DatabasePrivilegeCheck::MATCH;
+        }
+
+        // R6-B4: the deploy proves the migration connection reaches the runtime's database (no value is printed).
+        if ($this->option('identity')) {
+            $identity = $check->identity($this->option('database') ?: null);
+            $this->line('identity='.($identity ?? 'unknown'));
+
+            return $identity === null ? DatabasePrivilegeCheck::CANNOT_VERIFY : DatabasePrivilegeCheck::MATCH;
+        }
+
         if ($this->option('print-baseline')) {
             $baseline = $check->baseline($this->option('database') ?: null);
             if ($baseline['text'] !== null) {
