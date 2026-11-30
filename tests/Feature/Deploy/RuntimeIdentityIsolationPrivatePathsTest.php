@@ -157,8 +157,10 @@ function f8AssertNormalizedTree(string $app, array $declared): void
 
     // SECURITY-F8B-CONFIG-CACHE-PRIVATE-1: the compiled configuration holds the
     // database password and the application key. It used to come out 0664 here
-    // in a 2775 directory — readable by every local account.
-    expect(f8Mode($app.'/bootstrap/cache/config.php'))->toBe('0660')
+    // in a 2775 directory — readable by every local account. R6-B4 / F-1: it now
+    // ends 0640, never 0660 — the group-write bit a default ACL (or this
+    // fixture's legacy 0664) left behind is cleared, never kept.
+    expect(f8Mode($app.'/bootstrap/cache/config.php'))->toBe('0640')
         ->and(f8Mode($app.'/bootstrap/cache'))->toBe('2770');
 
     // Private trees are NOT widened: an owner-only file stays owner-only. Under
@@ -488,3 +490,46 @@ it('never widens a private tree when a rollback normalizes storage', function ()
     expect($exit)->toBe(0, $out);
     f8AssertNormalizedTree($app, explode(' ', f8FixturePrivatePaths()));
 });
+
+/** The real post-rebuild normalization of a script, with the library sourced. */
+function f8NormalizationBody(string $script): string
+{
+    $lib = '. '.escapeshellarg(base_path('scripts/lib/runtime-privsep.sh'))."\n";
+    $code = f8Read($script);
+    if ($script === 'scripts/deploy-vps.sh') {
+        return $lib.f8ShellFunction($code, 'normalize_runtime_ownership')."\nnormalize_runtime_ownership";
+    }
+    $start = strpos($code, 'echo "== Permissions =="');
+    $end = strpos($code, '# ─── INFRA-SEC-ENV-1', (int) $start);
+    expect($start)->not->toBeFalse()->and($end)->not->toBeFalse();
+
+    return $lib.substr($code, (int) $start, (int) $end - (int) $start);
+}
+
+// R6-B4 / F-1: a default ACL on bootstrap/cache when `config:cache` runs makes
+// the compiled configuration 0660; stripping the ACL keeps the group write. The
+// normalization after the rebuild must clear it, and only clear: an owner-only
+// file is never widened to 0640.
+it('ends the compiled configuration at 0640 or stricter after the normalization (F-1)', function (string $script, int $created, string $expected) {
+    $app = f8StorageFixture();
+    chmod($app.'/bootstrap/cache', 02770);
+    chmod($app.'/bootstrap/cache/config.php', $created);
+
+    [$exit, $out] = f8RunNormalization($app, f8NormalizationBody($script), f8FixturePrivatePaths());
+
+    expect($exit)->toBe(0, $out)
+        ->and(f8Mode($app.'/bootstrap/cache/config.php'))->toBe($expected)
+        ->and(f8Mode($app.'/bootstrap/cache'))->toBe('2770')
+        // Only the compiled configuration is restricted: the private trees keep
+        // their group bits as found (rule 209), the rest is unchanged policy.
+        ->and(f8Mode($app.'/storage/app/clinical-evidence-private'))->toBe('0770')
+        ->and(f8Mode($app.'/storage/framework/views/compiled.php'))->toBe('0664');
+})->with([
+    'deploy' => ['scripts/deploy-vps.sh'],
+    'rollback' => ['scripts/rollback-vps.sh'],
+])->with([
+    'created 0660 under a default ACL' => [0660, '0640'],
+    'created 0640 under the umask' => [0640, '0640'],
+    'owner-only, never widened' => [0600, '0600'],
+    'an execute bit' => [0750, '0640'],
+]);
