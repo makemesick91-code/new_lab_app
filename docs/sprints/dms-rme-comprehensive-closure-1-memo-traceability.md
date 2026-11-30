@@ -155,8 +155,9 @@ status column for progress reporting under rule 251 (`docs/governance/mandatory-
 M2.2 as implemented. That gave implementation and deployment 15/20 (75.0 %) and the historical rise +65.0 pp. A
 code-level check found the two rule 243 "Preconditions for ON" still open, so both are partial. The corrected figures
 are 13/20 (65.0 %) and +55.0 pp. Active production (12/20), user acceptance (3/20) and closure (3/20) are unchanged.
-This is a correction of the count, not a regression. The owner's acknowledgement of the corrected figures is
-pending.
+This is a correction of the count, not a regression. The owner accepted the corrected figures (13/20, 13/20, active
+12/20, UAT 3/20, closure 3/20; +55.0 pp) on 2026-11-27, in the directive "PACK 59 ACCEPTANCE AND NEXT ENGINEERING
+SPRINT", recorded in Evidence Pack 60.
 
 **Remaining dependencies:**
 - **Re-runs and Phase 2:** re-test UAT items 1, 2, 4 and 5 with the front-office role; run Phase 2 (items 12–14).

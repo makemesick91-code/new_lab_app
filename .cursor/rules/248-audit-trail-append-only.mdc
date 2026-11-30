@@ -1,5 +1,5 @@
 ---
-description: RME-LAB-FEE-APPROVAL-1 (rule 248) — financial, approval and LAB-evidence records are append-only at three layers: model guard, PostgreSQL trigger (UPDATE, DELETE, TRUNCATE) owned by the object owner, and runtime privileges (rule 245). DESIGN LOCKED 2026-11-20, NOT IMPLEMENTED.
+description: RME-LAB-FEE-APPROVAL-1 (rule 248) — financial, approval and LAB-evidence records are append-only at three layers: model guard, PostgreSQL trigger (UPDATE, DELETE, TRUNCATE) owned by the object owner, and runtime privileges (rule 245). DESIGN LOCKED 2026-11-20; layer 1 IMPLEMENTED and RELEASED (Release-2, 2026-11-25), layers 2 to 5 open.
 globs: app/Modules/LabOrder/Models/AuditLog.php, app/Modules/RmeInvoice/**, app/Modules/PatientMerge/**, app/Modules/LabOrder/**, database/migrations/**
 alwaysApply: false
 ---

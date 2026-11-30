@@ -14,8 +14,13 @@ Loaded automatically when you open a file under the paths above. Global rules CG
 not repeated here. Authority: owner decisions > canonical `.cursor/rules/` > this file > archive; code is evidence of
 current behaviour. A mismatch is implementation drift: report it.
 
-Status: rules 245 and 248 are DESIGN LOCKED (owner, 2026-11-20) and NOT IMPLEMENTED; production privileges are NOT
-VERIFIED (Gate 1 R6-01, R6-02). Architecture: `docs/architecture/database-least-privilege-r6.md`.
+Status: rules 245 and 248 are DESIGN LOCKED (owner, 2026-11-20). Rule 248 layer 1 (model guards, append-only and
+ledger triggers, restricting keys; #702) is implemented and released (Release-2, 2026-11-25); layers 2 to 5 remain
+open. Rule 245 is implemented in the repository only in part: the runtime privilege registry (#699, released in
+REL-1), and `pgsql_migrate`, the per-deploy runtime grants with `foundation:db-privilege-check`, and the deploy's
+migrator switch, OFF unless the host enables it (#712, #713, #715; merged, not released). The role split (R6-D) is not
+authorised, and production privileges are NOT VERIFIED (Gate 1 R6-01, R6-02). Architecture:
+`docs/architecture/database-least-privilege-r6.md`.
 
 ## Invariants
 
