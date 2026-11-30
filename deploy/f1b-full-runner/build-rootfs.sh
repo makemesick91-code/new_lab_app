@@ -50,7 +50,7 @@ in_root() { systemd-nspawn -q --register=no --resolv-conf=copy-host -D "$ROOT" -
 
 echo "== packages (build time only; the booted container has no network)"
 PKGS="systemd systemd-sysv dbus ca-certificates curl git sudo acl iproute2 nftables procps psmisc inotify-tools
- openssh-client openssh-server unzip xz-utils tzdata util-linux bsdutils findutils coreutils
+ openssh-client openssh-server python3 unzip xz-utils tzdata util-linux bsdutils findutils coreutils
  php8.3-cli php8.3-fpm php8.3-common php8.3-pgsql php8.3-mbstring php8.3-xml php8.3-curl php8.3-zip
  php8.3-bcmath php8.3-gd php8.3-intl php8.3-gmp php8.3-readline php8.3-opcache
  nginx postgresql-16 postgresql-client-16"
