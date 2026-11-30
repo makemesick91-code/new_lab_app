@@ -757,7 +757,7 @@ for p in $PRIVATE; do
     "$(getfacl -R -p --skip-base --omit-header "$APP/$p" 2>/dev/null | grep -cE '^(default:)?(user|group):[^:]+:' || true)"
 done > "$EV/private-paths.txt"
 cat "$EV/private-paths.txt"
-if awk '{ m = $3; if (substr(m, length(m), 1) != "0") bad = 1 } END { exit bad }' "$EV/private-paths.txt"; then
+if awk '{ m = $3; if (substr(m, length(m), 1) != "0" || $4 != "acl-entries=0") bad = 1 } END { exit bad }' "$EV/private-paths.txt"; then
   crit F1B-14 pass "every declared private path that exists carries no 'other' bit and no named ACL ($(wc -l < "$EV/private-paths.txt") paths)"
 else crit F1B-14 fail "a private path carries an 'other' bit"; fi
 
