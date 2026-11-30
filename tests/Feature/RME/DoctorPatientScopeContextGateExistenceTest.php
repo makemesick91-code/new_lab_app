@@ -32,6 +32,7 @@ use App\Modules\ClinicVisit\Models\ClinicVisit;
 use App\Modules\Doctor\Models\Doctor;
 use App\Modules\DoctorAccess\Middleware\EnsureDoctorSessionLease;
 use App\Modules\DoctorDevice\Middleware\EnsureDoctorDeviceSession;
+use App\Modules\FrontOfficeDevice\Middleware\EnsureFrontOfficeDeviceSession;
 use App\Modules\MedicalRecord\Models\MedicalRecord;
 use App\Modules\Patient\Models\Patient;
 use App\Modules\Prescription\Models\RmePrescription;
@@ -42,6 +43,7 @@ use App\Support\Storage\ClinicalEvidenceStorage;
 use Carbon\Carbon;
 use Database\Seeders\BranchSeeder;
 use Illuminate\Auth\Middleware\Authenticate;
+use Illuminate\Auth\Middleware\Authorize;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Contracts\Routing\UrlRoutable;
 use Illuminate\Http\Request;
@@ -51,6 +53,9 @@ use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Spatie\Permission\Middleware\PermissionMiddleware;
+use Spatie\Permission\Middleware\RoleMiddleware;
+use Spatie\Permission\Middleware\RoleOrPermissionMiddleware;
 use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
@@ -356,10 +361,16 @@ it('DPCG-06 closes the same signal for the other context roles, flag ON and OFF 
     }
 })->with(['flag ON' => true, 'flag OFF' => false])->with(['Admin Klinik', 'Front Office', 'Perawat', 'Kasir']);
 
-it('DPCG-07 runs the four session gates as one block between authentication and binding, the device gate after', function () {
+it('DPCG-07 runs every account gate before binding: session gates, device gates, then route permissions; `can:` after', function () {
     $router = dpcgRouter();
-    $block = [EnsureDoctorSessionLease::class, EnsureAccountIsActive::class, TouchOnlineContextLastSeen::class, EnsureRmeOnlineContext::class];
+    $block = [
+        EnsureDoctorSessionLease::class, EnsureAccountIsActive::class, TouchOnlineContextLastSeen::class,
+        EnsureRmeOnlineContext::class, EnsureDoctorDeviceSession::class, EnsureFrontOfficeDeviceSession::class,
+    ];
+    $spatie = [PermissionMiddleware::class, RoleMiddleware::class, RoleOrPermissionMiddleware::class];
+    $isSpatie = static fn (string $m): bool => in_array(explode(':', $m, 2)[0], $spatie, true);
     $checked = 0;
+    $withPermission = 0;
 
     foreach ($router->getRoutes()->getRoutes() as $route) {
         $order = array_values(array_filter($router->gatherRouteMiddleware($route), 'is_string'));
@@ -370,20 +381,33 @@ it('DPCG-07 runs the four session gates as one block between authentication and 
         }
 
         $checked++;
-        $positions = array_map(static fn (string $gate): int|false => array_search($gate, $order, true), $block);
         $name = $route->getName() ?? $route->uri();
+        $positions = array_map(static fn (string $gate): int|false => array_search($gate, $order, true), $block);
 
-        // Contiguous, in their documented order, right before binding.
-        expect($positions)->toBe(range($bindings - 4, $bindings - 1), $name);
+        // The six gates, contiguous and in their documented order.
+        expect($positions)->toBe(range($positions[0], $positions[0] + 5), $name);
+
+        // Then the route's own permission / role checks, then binding: nothing else in between.
+        $between = array_slice($order, $positions[5] + 1, $bindings - $positions[5] - 1);
+        expect(array_values(array_filter($between, static fn (string $m): bool => ! $isSpatie($m))))->toBe([], $name);
+        $withPermission += $between === [] ? 0 : 1;
+
+        // No account gate after binding; `can:` (it asks a policy about the record) only after it.
+        foreach (array_slice($order, $bindings + 1) as $after) {
+            expect($isSpatie($after) || in_array($after, $block, true))->toBeFalse($name.': '.$after);
+        }
+        foreach ($order as $i => $m) {
+            if (explode(':', $m, 2)[0] === Authorize::class) {
+                expect($i)->toBeGreaterThan($bindings, $name);
+            }
+        }
 
         $auth = array_search(Authenticate::class, $order, true);
         if ($auth !== false) {
             expect($auth)->toBeLessThan($positions[0], $name);
         }
-
-        $device = array_search(EnsureDoctorDeviceSession::class, $order, true);
-        expect($device)->toBeGreaterThan($bindings, $name);
     }
 
-    expect($checked)->toBeGreaterThan(800);
+    expect($checked)->toBeGreaterThan(800)
+        ->and($withPermission)->toBeGreaterThan(500);
 });

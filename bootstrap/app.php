@@ -156,22 +156,30 @@ return Application::configure(basePath: dirname(__DIR__))
             EnsureFrontOfficeDeviceSession::class,
         ]);
 
-        // Rule 243 §2.10 (Existence, status-code signal (a)) — the context gate
-        // answers BEFORE route-model binding. Appended after SubstituteBindings,
-        // a session needing an online context and holding none got 404 for an
-        // id that does not exist but the context answer (403 JSON, 302 to the
-        // selector) for one that exists, so the answer told which ids exist.
-        // Raising the four session gates above SubstituteBindings in the
-        // priority list moves them as ONE block, so both ids now get the context
-        // answer. The only change to any route's resolved order is that
-        // SubstituteBindings runs right after the block: the four keep their
-        // order among themselves (lease, active account, presence touch,
-        // context: $sessionGates above) and against every other middleware,
-        // `auth` included. None of the four reads a route-bound model; they read
-        // the account, the session and the route NAME, which exist before
-        // binding. The device gates stay after binding, as before.
-        foreach ($sessionGates as $sessionGate) {
-            $middleware->prependToPriorityList(before: SubstituteBindings::class, prepend: $sessionGate);
+        // Rule 243 §2.10 (Existence, status-code signals) — every gate that
+        // decides on the ACCOUNT alone answers BEFORE route-model binding.
+        // After SubstituteBindings, an account the gate refuses got 404 for an
+        // id that does not exist but the gate's own answer for one that exists
+        // (the context gate: 403 JSON / 302 to the selector; a missing route
+        // permission or role: 403), so the answer told which ids exist.
+        // Raised above SubstituteBindings in the priority list, in this order:
+        // (a) the four session gates ($sessionGates above), then the two device
+        // gates, then (M-1) Spatie's permission, role and role-or-permission
+        // middleware. Each keeps its order against every other middleware,
+        // `auth` included; the only change to any route's resolved order is
+        // that SubstituteBindings now runs after them. None reads a route-bound
+        // model: they read the account, the session and the route NAME, which
+        // exist before binding. `can:` (Authorize) asks a policy about the
+        // record, so it stays after binding.
+        foreach ([
+            ...$sessionGates,
+            EnsureDoctorDeviceSession::class,
+            EnsureFrontOfficeDeviceSession::class,
+            PermissionMiddleware::class,
+            RoleMiddleware::class,
+            RoleOrPermissionMiddleware::class,
+        ] as $accountGate) {
+            $middleware->prependToPriorityList(before: SubstituteBindings::class, prepend: $accountGate);
         }
 
         $middleware->alias([

@@ -1009,6 +1009,13 @@ return [
         // (JSON and HTML, flag ON); flag OFF, the exempt roles, other accounts, the
         // 403s and in-scope validation unchanged. Same `DoctorPatientScope` token.
         'tests/Feature/RME/DoctorPatientScopeValidationExistenceTest.php',
+        // Rule 243 §2.10 "Existence", review M-1 and LOW-3 — the route permission /
+        // role middleware and the device-session gates answer before route-model
+        // binding: the seeded Doctor gets one 403 for a missing and an existing
+        // record on a route whose permission it lacks (consent, patient master
+        // data, cashier), flag ON and OFF; holders and exempt roles unchanged; an
+        // unbound device session one answer for both. Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeAccountGateExistenceTest.php',
         // PR A4 (rule 243 §2.13) — with the flag ON a doctor change on a queued
         // visit or a cancel ends the former doctor's auto_visit row (reason,
         // audited ids only) and an in_progress move only follows its own doctor
