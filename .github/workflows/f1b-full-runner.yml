@@ -13,6 +13,18 @@
 #   - The deployed trees come from the git OBJECTS of F1B_TESTED_SHA (tested) and b560005c (earlier release), never from
 #     this branch's head. Every credential, key, approval and database is synthetic and generated per run.
 # Trigger: push to this one validation branch, or a manual dispatch. Permissions: contents: read.
+#
+# Owner decision D-12 option (a) (directive "PACK 67 DECISIONS AND ENGINEERING ACCELERATION" §2): on a MANUAL DISPATCH
+# the evidence leg runs in the GitHub environment `f1b-isolated-harness` (created by the owner, deployment branches
+# limited to validation/f1b-full-runner) and reads its environment secret F1B_PROD_SSH_HOST_PUBKEY: production's PUBLIC
+# SSH host key, a trust-anchor input only. A push never names the environment (so it never creates it) and has no
+# such secret: F1B-3 is then NOT RUN (D-12 secret absent). The secret reaches exactly two steps, through env: the
+# runner-side validation (fingerprint against the TESTED commit's pin; install into the container root only on an
+# exact match) and the leak count. Its value is never printed. No private key, signing key, credential, approval
+# artifact or production data is involved, and the container keeps no route out.
+#
+# Matrix leg `selftest` (push only): MACHINERY SELF-TEST — NON-EVIDENCE. Copies of the authority re-pinned to a
+# throwaway public key, to debug the emulated origin, contract 2 and the runner before D-12. Never F1B evidence.
 name: f1b-full-runner
 
 on:
@@ -39,8 +51,17 @@ env:
 
 jobs:
   full-pass:
+    name: full-pass (${{ matrix.mode }})
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["evidence"]') || fromJSON('["evidence","selftest"]') }}
+    # Only a manual dispatch of the evidence leg names the environment; an empty name runs the job without one.
+    environment: ${{ (github.event_name == 'workflow_dispatch' && matrix.mode == 'evidence') && 'f1b-isolated-harness' || '' }}
+    env:
+      F1B_MODE: ${{ matrix.mode }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -56,7 +77,7 @@ jobs:
           echo "tested ${F1B_TESTED_SHA} tree $(git rev-parse "${F1B_TESTED_SHA}^{tree}"); earlier ${F1B_EARLIER_SHA} is an ancestor"
 
       - name: Host-side defence in depth (nftables drop + counters for the production and legacy addresses)
-        run: sudo --preserve-env=GITHUB_ACTIONS,F1B_TESTED_SHA,F1B_EARLIER_SHA,RUNNER_TEMP bash deploy/f1b-full-runner/host-guard.sh install "$GITHUB_WORKSPACE"
+        run: sudo --preserve-env=GITHUB_ACTIONS,F1B_TESTED_SHA,F1B_EARLIER_SHA,RUNNER_TEMP,F1B_MODE bash deploy/f1b-full-runner/host-guard.sh install "$GITHUB_WORKSPACE"
 
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0 (= v2)
         with:
@@ -73,15 +94,31 @@ jobs:
 
       - name: Build the synthetic host root filesystem (runner side, network)
         run: |
-          sudo --preserve-env=GITHUB_ACTIONS,F1B_TESTED_SHA,F1B_EARLIER_SHA,RUNNER_TEMP bash deploy/f1b-full-runner/build-rootfs.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/f1b-cache" \
+          sudo --preserve-env=GITHUB_ACTIONS,F1B_TESTED_SHA,F1B_EARLIER_SHA,RUNNER_TEMP,F1B_MODE bash deploy/f1b-full-runner/build-rootfs.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/f1b-cache" \
             "$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")" "$(readlink -f "$(command -v composer)")"
 
+      - name: D-12 validator, fail-closed cases (synthetic keys only, scratch root; never the production key)
+        if: matrix.mode == 'evidence'
+        run: sudo --preserve-env=GITHUB_ACTIONS,F1B_TESTED_SHA bash deploy/f1b-full-runner/d12-validator-test.sh "$GITHUB_WORKSPACE"
+
+      - name: D-12 (a) — validate production's PUBLIC host key against the pin; install into the container root only on a match
+        if: matrix.mode == 'evidence'
+        env:
+          F1B_D12_PUBKEY: ${{ secrets.F1B_PROD_SSH_HOST_PUBKEY }}
+        run: sudo --preserve-env=GITHUB_ACTIONS,F1B_TESTED_SHA,F1B_D12_PUBKEY bash deploy/f1b-full-runner/d12-hostkey.sh install "$GITHUB_WORKSPACE"
+
       - name: Boot the isolated container and run the full pass (no network inside)
-        run: sudo --preserve-env=GITHUB_ACTIONS,F1B_TESTED_SHA,F1B_EARLIER_SHA,RUNNER_TEMP bash deploy/f1b-full-runner/boot-and-run.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/f1b-out"
+        run: sudo --preserve-env=GITHUB_ACTIONS,F1B_TESTED_SHA,F1B_EARLIER_SHA,RUNNER_TEMP,F1B_MODE bash deploy/f1b-full-runner/boot-and-run.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/f1b-out"
 
       - name: Host-side counters (final)
         if: success() || failure()
-        run: sudo --preserve-env=GITHUB_ACTIONS,F1B_TESTED_SHA,F1B_EARLIER_SHA,RUNNER_TEMP bash deploy/f1b-full-runner/host-guard.sh report "$GITHUB_WORKSPACE"
+        run: sudo --preserve-env=GITHUB_ACTIONS,F1B_TESTED_SHA,F1B_EARLIER_SHA,RUNNER_TEMP,F1B_MODE bash deploy/f1b-full-runner/host-guard.sh report "$GITHUB_WORKSPACE"
+
+      - name: D-12 — count the files holding the supplied public key's body (counts only; the key is never printed)
+        if: matrix.mode == 'evidence' && (success() || failure())
+        env:
+          F1B_D12_PUBKEY: ${{ secrets.F1B_PROD_SSH_HOST_PUBKEY }}
+        run: sudo --preserve-env=GITHUB_ACTIONS,F1B_TESTED_SHA,F1B_D12_PUBKEY bash deploy/f1b-full-runner/d12-hostkey.sh leakcheck "$GITHUB_WORKSPACE" "$RUNNER_TEMP/f1b-out"
 
       - name: Make the synthetic evidence readable for upload
         if: success() || failure()
@@ -90,7 +127,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: success() || failure()
         with:
-          name: f1b-full-runner-evidence
+          name: f1b-full-runner-evidence-${{ matrix.mode }}
           path: ${{ runner.temp }}/f1b-out/evidence
           retention-days: 14
           if-no-files-found: warn

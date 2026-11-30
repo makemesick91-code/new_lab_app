@@ -50,13 +50,19 @@ in_root() { systemd-nspawn -q --register=no --resolv-conf=copy-host -D "$ROOT" -
 
 echo "== packages (build time only; the booted container has no network)"
 PKGS="systemd systemd-sysv dbus ca-certificates curl git sudo acl iproute2 nftables procps psmisc inotify-tools
- openssh-client unzip xz-utils tzdata util-linux bsdutils findutils coreutils
+ openssh-client openssh-server unzip xz-utils tzdata util-linux bsdutils findutils coreutils
  php8.3-cli php8.3-fpm php8.3-common php8.3-pgsql php8.3-mbstring php8.3-xml php8.3-curl php8.3-zip
  php8.3-bcmath php8.3-gd php8.3-intl php8.3-gmp php8.3-readline php8.3-opcache
  nginx postgresql-16 postgresql-client-16"
 # shellcheck disable=SC2086
 in_root bash -c "export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8; apt-get -qq update && apt-get -qq -o Dpkg::Use-Pty=0 install -y --no-install-recommends $(echo $PKGS) >/var/log/f1b-apt.log 2>&1 || { tail -n 60 /var/log/f1b-apt.log; exit 1; }"
 in_root bash -c 'php --version | head -n 1; nginx -v 2>&1; /usr/lib/postgresql/16/bin/postgres --version; git --version; ssh -V 2>&1'
+
+echo "== no system sshd: the package's generated host keys are removed and its units masked (D-12: nothing may pair a"
+echo "   private key with the host key file the guard reads; the emulated GitHub endpoint runs its own sshd, own key)"
+rm -f "$ROOT"/etc/ssh/ssh_host_*
+for u in ssh.service ssh.socket sshd.service; do ln -sfn /dev/null "$ROOT/etc/systemd/system/${u}"; done
+ls -l "$ROOT/etc/ssh/" | sed 's/^/  /'
 
 echo "== Node 22 and Composer 2 from the runner (root-owned copies)"
 rm -rf "$ROOT/usr/local/lib/nodejs22"
@@ -87,13 +93,42 @@ g -C "$WS" push -q "$O" "${TESTED}:refs/heads/${BASE}"
 g -C "$O" cat-file -e "${EARLIER}^{commit}"
 g -C "$O" merge-base --is-ancestor "$EARLIER" "$TESTED"
 TREE="$(g -C "$O" rev-parse "${TESTED}^{tree}")"
+R0_REF="$EARLIER"; R1_REF="$TESTED"
+MODE="${F1B_MODE:-evidence}"
+if [ "$MODE" = selftest ]; then
+  # MACHINERY SELF-TEST — NON-EVIDENCE. Copies of the authority (R0's and R1's deploy/production-host.conf) re-pinned
+  # to a throwaway public key, so the origin, contract-2 and runner path can be exercised before the owner supplies
+  # production's public host key (D-12). These commits' trees DIFFER from the code under test by that one line;
+  # nothing this mode produces is F1B-3 evidence. Only the PUBLIC half is kept; the private half is deleted at once.
+  KD="$(mktemp -d)"; ssh-keygen -q -t ed25519 -N '' -C f1b-selftest-nonevidence -f "$KD/k"; rm -f "$KD/k"
+  SELF_FP="$(ssh-keygen -l -E sha256 -f "$KD/k.pub" | awk '{print $2}')"
+  install -d -m 0755 "$ROOT/srv/f1b"
+  repin() { # repin <commit> -> prints a tree: the commit's tree with the pinned fingerprint replaced
+    local c="$1" blob idx
+    idx="$(mktemp)"; rm -f "$idx"
+    blob="$(g -C "$O" show "${c}:deploy/production-host.conf" | sed -E "s|^DMS_PRODUCTION_HOST_KEY_SHA256=.*$|DMS_PRODUCTION_HOST_KEY_SHA256=${SELF_FP}|" | g -C "$O" hash-object -w --stdin)"
+    GIT_INDEX_FILE="$idx" g -C "$O" read-tree "$c"
+    GIT_INDEX_FILE="$idx" g -C "$O" update-index --cacheinfo "100644,${blob},deploy/production-host.conf"
+    GIT_INDEX_FILE="$idx" g -C "$O" write-tree
+    rm -f "$idx"
+  }
+  export GIT_AUTHOR_NAME=f1b-selftest GIT_AUTHOR_EMAIL=f1b-selftest@example.invalid GIT_COMMITTER_NAME=f1b-selftest GIT_COMMITTER_EMAIL=f1b-selftest@example.invalid
+  export GIT_AUTHOR_DATE=2026-11-29T23:00:00Z GIT_COMMITTER_DATE=2026-11-29T23:00:00Z
+  R0_REF="$(g -C "$O" commit-tree "$(repin "$EARLIER")" -p "$EARLIER" -m "f1b SELF-TEST (NON-EVIDENCE): ${EARLIER} with a re-pinned authority copy")"
+  R1_REF="$(g -C "$O" commit-tree "$(repin "$TESTED")" -p "$TESTED" -p "$R0_REF" -m "f1b SELF-TEST (NON-EVIDENCE): ${TESTED} with a re-pinned authority copy")"
+  TREE="$(g -C "$O" rev-parse "${R1_REF}^{tree}")"
+  install -o root -g root -m 0644 "$KD/k.pub" "$ROOT/srv/f1b/selftest-hostkey.pub"
+  rm -rf "$KD"
+  echo "SELF-TEST (NON-EVIDENCE): R0x ${R0_REF} R1x ${R1_REF} tree ${TREE}; re-pinned to ${SELF_FP}"
+  g -C "$O" diff-tree -r --name-only "$TESTED" "$R1_REF"
+fi
 export GIT_AUTHOR_NAME=f1b-harness GIT_AUTHOR_EMAIL=f1b-harness@example.invalid
 export GIT_COMMITTER_NAME=f1b-harness GIT_COMMITTER_EMAIL=f1b-harness@example.invalid
-parent="$TESTED"
+parent="$R1_REF"
 declare -a SYN=()
 for i in 1 2 3 4 5; do
   export GIT_AUTHOR_DATE="2026-11-30T0${i}:00:00Z" GIT_COMMITTER_DATE="2026-11-30T0${i}:00:00Z"
-  c="$(g -C "$O" commit-tree "$TREE" -p "$parent" -m "f1b-harness synthetic release S${i}: exactly the tree of ${TESTED} (no file changed)")"
+  c="$(g -C "$O" commit-tree "$TREE" -p "$parent" -m "f1b-harness synthetic release S${i}: exactly the tree of ${R1_REF} (no file changed)")"
   SYN+=("$c")
   parent="$c"
 done
@@ -102,13 +137,16 @@ GOTAG="$(g -C "$O" show "${TESTED}:.sprint/current.yml" | sed -n 's/^go_tag:[[:s
 echo "tree ${TESTED}: $(g -C "$O" rev-parse "${TESTED}^{tree}")"
 for i in 0 1 2 3 4; do echo "tree S$((i + 1)) ${SYN[$i]}: $(g -C "$O" rev-parse "${SYN[$i]}^{tree}")"; done
 for c in "${SYN[@]}"; do
-  g -C "$O" diff-tree --quiet "$TESTED" "$c" || { echo "TREE MISMATCH ${c}"; exit 1; }
+  g -C "$O" diff-tree --quiet "$R1_REF" "$c" || { echo "TREE MISMATCH ${c}"; exit 1; }
 done
-echo "TREE EQUALITY: S1, S2, S3, S4, S5 == ${TESTED} (${TREE})"
+echo "TREE EQUALITY: S1, S2, S3, S4, S5 == ${R1_REF} (${TREE})"
 cat > "$ROOT/srv/f1b/refs.env" <<EOF
 F1B_BASE=${BASE}
-F1B_R0=${EARLIER}
-F1B_R1=${TESTED}
+F1B_MODE=${MODE}
+F1B_R0=${R0_REF}
+F1B_R1=${R1_REF}
+F1B_REAL_R0=${EARLIER}
+F1B_REAL_R1=${TESTED}
 F1B_S1=${SYN[0]}
 F1B_S2=${SYN[1]}
 F1B_S3=${SYN[2]}

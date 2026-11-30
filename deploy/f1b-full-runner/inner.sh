@@ -10,6 +10,14 @@
 # deploy/runtime-identity.conf. Secret values are never printed; the leak scan reports names and counts only.
 #
 # Output: /f1b/out/inner.log (stdout), /f1b/out/evidence/* and /f1b/out/inner.rc.
+#
+# Modes (refs.env F1B_MODE):
+#   evidence  R1 is the code under test itself. The host presents production's PUBLIC host key only when the owner
+#             supplied it (D-12 (a), d12.state MATCH); then P10 runs the full deploy runner. Otherwise a synthetic
+#             host key is presented and F1B-3 is NOT RUN, exactly as before.
+#   selftest  MACHINERY SELF-TEST — NON-EVIDENCE. R0/R1 are copies whose authority is re-pinned to a throwaway public
+#             key; their trees differ from the code under test by that one line. Used only to debug the origin,
+#             contract-2 and runner path before D-12. Nothing it produces is F1B evidence.
 set -uo pipefail
 umask 022
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8
@@ -28,6 +36,9 @@ OPENV=(/usr/bin/env -i "PATH=${SAFE_PATH}" HOME=/root USER=root LOGNAME=root SHE
 ORIGIN=/srv/f1b/origin.git
 G() { git -C "$ORIGIN" "$@"; }
 R0="$F1B_R0"; R1="$F1B_R1"; S1="$F1B_S1"; S2="$F1B_S2"; S3="$F1B_S3"; S4="$F1B_S4"; S5="$F1B_S5"
+F1B_MODE="${F1B_MODE:-evidence}"
+# D-12 (a): written on the runner by d12-hostkey.sh before the boot (evidence mode only).
+D12_STATE="$(head -n 1 /srv/f1b/d12.state 2>/dev/null || echo ABSENT)"
 G show "${R1}:deploy/production-host.conf" > /root/f1b-authority.conf
 G show "${R1}:deploy/runtime-identity.conf" > /root/f1b-identity.conf
 av() { grep -E "^$1=" /root/f1b-authority.conf | tail -n 1 | cut -d= -f2- | sed 's/^"//; s/"$//'; }
@@ -389,16 +400,49 @@ systemctl daemon-reload
 systemctl disable "$QUEUE_UNIT" >/dev/null 2>&1 || true
 
 install -d -m 0755 /etc/daengtisiams "$(dirname "$HOSTKEY_FILE")"
-rm -f "${HOSTKEY_FILE%.pub}" "$HOSTKEY_FILE"
-setup ssh-keygen -q -t ed25519 -N '' -C f1b-synthetic-host-key -f "${HOSTKEY_FILE%.pub}"
-SYNTH_FP="$(ssh-keygen -l -E sha256 -f "$HOSTKEY_FILE" | awk '{print $2}')"
+# A second throwaway public key: the fingerprint a "wrong host-key binding" record names when the host presents the
+# pinned one. Public half only.
+( umask 077; rm -rf /root/f1b-other-hostkey; mkdir -p /root/f1b-other-hostkey )
+setup ssh-keygen -q -t ed25519 -N '' -C f1b-other-host-key -f /root/f1b-other-hostkey/k
+rm -f /root/f1b-other-hostkey/k
+OTHER_FP="$(ssh-keygen -l -E sha256 -f /root/f1b-other-hostkey/k.pub | awk '{print $2}')"
+RUNNER_PATH=0; NOTRUN_WHY=""
+case "${F1B_MODE}:${D12_STATE}" in
+  selftest:*)
+    rm -f -- "${HOSTKEY_FILE%.pub}" "$HOSTKEY_FILE"
+    install -o root -g root -m 0644 /srv/f1b/selftest-hostkey.pub "$HOSTKEY_FILE"
+    HK_KIND="SELF-TEST throwaway public key (NON-EVIDENCE; the re-pinned authority copy pins it)"; RUNNER_PATH=1 ;;
+  evidence:MATCH\ *)
+    HK_KIND="production's PUBLIC host key (owner decision D-12 (a); validated against the pin on the runner)"
+    if [ -f "$HOSTKEY_FILE" ] && [ ! -L "$HOSTKEY_FILE" ] && [ ! -e "${HOSTKEY_FILE%.pub}" ] \
+       && [ "$(stat -c '%U:%G %a' "$HOSTKEY_FILE")" = "root:root 644" ] \
+       && [ "$(ssh-keygen -l -E sha256 -f "$HOSTKEY_FILE" | awk '{print $2}')" = "$PINNED_FP" ] && [ "${D12_STATE#MATCH }" = "$PINNED_FP" ]; then
+      RUNNER_PATH=1
+    else
+      harness_abort "the D-12 public host key is not installed as validated (file, owner, mode, private path or fingerprint)"
+    fi ;;
+  evidence:ABSENT) NOTRUN_WHY="D-12 secret absent" ;;
+  *) NOTRUN_WHY="fail closed: ${D12_STATE#FAIL }" ;;
+esac
+if [ "$RUNNER_PATH" = 0 ]; then
+  HK_KIND="synthetic host key (no D-12 public key: ${NOTRUN_WHY})"
+  rm -f "${HOSTKEY_FILE%.pub}" "$HOSTKEY_FILE"
+  setup ssh-keygen -q -t ed25519 -N '' -C f1b-synthetic-host-key -f "${HOSTKEY_FILE%.pub}"
+fi
+PRESENT_FP="$(ssh-keygen -l -E sha256 -f "$HOSTKEY_FILE" | awk '{print $2}')"
+# The fingerprint a record binds when it must NOT match this host: the synthetic key (no D-12) or the other key.
+if [ "$RUNNER_PATH" = 1 ]; then SYNTH_FP="$OTHER_FP"; else SYNTH_FP="$PRESENT_FP"; fi
 install -d -o "$OWNER" -g "$OWNER" -m 0700 "/home/${OWNER}/.ssh"
 setup runuser -u "$OWNER" -- ssh-keygen -q -t ed25519 -N '' -C f1b-synthetic-approver -f "/home/${OWNER}/.ssh/dms_release_approval_ed25519"
 setup runuser -u "$OWNER" -- ssh-keygen -q -t ed25519 -N '' -C f1b-synthetic-wrong-key -f "/home/${OWNER}/.ssh/f1b_wrong_ed25519"
 printf '%s namespaces="dms-release-approval" %s\n' "$APPROVER" "$(cat "/home/${OWNER}/.ssh/dms_release_approval_ed25519.pub")" > "$ANCHOR"
 chown root:root "$ANCHOR"; chmod 0644 "$ANCHOR"
 {
-  echo "synthetic host key (${HOSTKEY_FILE}): ${SYNTH_FP}"
+  echo "mode: ${F1B_MODE}; D-12 state: ${D12_STATE}"
+  echo "host key presented at ${HOSTKEY_FILE}: ${HK_KIND}: ${PRESENT_FP}"
+  echo "private key beside it (${HOSTKEY_FILE%.pub}): $([ -e "${HOSTKEY_FILE%.pub}" ] && echo "present (synthetic pair, no D-12)" || echo absent)"
+  [ "$RUNNER_PATH" = 1 ] && echo "NOTE: the release guard reads a public-key FILE; a fingerprint match proves that binding only, never possession of the production host's private key (no such key exists here)"
+  echo "a non-matching fingerprint for negative records: ${SYNTH_FP}"
   echo "pinned production host key fingerprint (R1 deploy/production-host.conf): ${PINNED_FP}"
   echo "synthetic approver key: $(ssh-keygen -l -E sha256 -f "/home/${OWNER}/.ssh/dms_release_approval_ed25519.pub" | awk '{print $2}')"
   echo "synthetic wrong key:    $(ssh-keygen -l -E sha256 -f "/home/${OWNER}/.ssh/f1b_wrong_ed25519.pub" | awk '{print $2}')"
@@ -406,11 +450,94 @@ chown root:root "$ANCHOR"; chmod 0644 "$ANCHOR"
 } | tee "$EV/anchors.txt"
 
 ###############################################################################
+phase "P1c the emulated GitHub origin: a container-local sshd on 127.0.0.2 with its OWN synthetic host key (no DNS, no route)"
+# git remote get-url origin must literally be a GitHub URL of the declared repository (the guard expands insteadOf, so
+# no URL rewrite is used). Root's SSH client maps the name github.com to 127.0.0.2 through a Host block (HostName,
+# HostKeyAlias): nothing resolves github.com, and the isolation probes are unchanged. The endpoint's host key and the
+# client key are synthetic and per run; known_hosts pins the endpoint key. Nothing in the code under test checks
+# GitHub's real host keys. The emulated endpoint's sshd never reads the host key file the release guard reads.
+EMU=/etc/f1b-github-emu
+rm -rf "$EMU"; install -d -o root -g root -m 0755 "$EMU" "$EMU/authorized_keys"; install -d -o root -g root -m 0700 "$EMU/client"
+setup ssh-keygen -q -t ed25519 -N '' -C f1b-emulated-github-endpoint -f "$EMU/ssh_host_ed25519_key"
+setup ssh-keygen -q -t ed25519 -N '' -C f1b-root-git-client -f "$EMU/client/id_ed25519"
+id git >/dev/null 2>&1 || setup useradd --system --user-group --home-dir /srv/f1b-github --create-home --shell /usr/bin/git-shell git
+setup usermod -p '*' git
+install -d -o git -g git -m 0755 "/srv/f1b-github/${REPO%%/*}"
+ln -sfn "$ORIGIN" "/srv/f1b-github/${REPO}.git"
+printf '[safe]\n\tdirectory = *\n' > /srv/f1b-github/.gitconfig; chown git:git /srv/f1b-github/.gitconfig
+printf 'restrict %s\n' "$(cut -d' ' -f1,2 "$EMU/client/id_ed25519.pub")" > "$EMU/authorized_keys/git"; chmod 0644 "$EMU/authorized_keys/git"
+cat > "$EMU/sshd_config" <<CFG
+# f1b harness: the emulated GitHub endpoint, inside the isolated namespace only
+Port 22
+ListenAddress 127.0.0.2
+AddressFamily inet
+HostKey ${EMU}/ssh_host_ed25519_key
+PidFile none
+AuthorizedKeysFile ${EMU}/authorized_keys/%u
+AllowUsers git
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+UsePAM no
+AllowTcpForwarding no
+AllowAgentForwarding no
+X11Forwarding no
+PermitTunnel no
+PermitTTY no
+StrictModes yes
+LogLevel VERBOSE
+CFG
+printf 'github.com %s\n' "$(cut -d' ' -f1,2 "$EMU/ssh_host_ed25519_key.pub")" > "$EMU/known_hosts"
+install -d -m 0755 /etc/ssh/ssh_config.d
+cat > /etc/ssh/ssh_config.d/00-f1b-github-emu.conf <<CFG
+# f1b harness: github.com is the emulated endpoint inside this namespace (no DNS; no route out)
+Host github.com
+  HostName 127.0.0.2
+  Port 22
+  User git
+  HostKeyAlias github.com
+  UserKnownHostsFile ${EMU}/known_hosts
+  GlobalKnownHostsFile ${EMU}/known_hosts
+  StrictHostKeyChecking yes
+  CheckHostIP no
+  UpdateHostKeys no
+  IdentityFile ${EMU}/client/id_ed25519
+  IdentitiesOnly yes
+  BatchMode yes
+  ConnectTimeout 5
+CFG
+setup /usr/sbin/sshd -t -f "$EMU/sshd_config"
+setup systemd-run --quiet --unit=f1b-github-emu -p RuntimeDirectory=sshd -p RuntimeDirectoryPreserve=yes -- /usr/sbin/sshd -D -e -f "$EMU/sshd_config"
+for _ in $(seq 1 25); do ss -Hltn 'sport = :22' 2>/dev/null | grep -q '127.0.0.2:22' && break; sleep 0.2; done
+{
+  echo "== emulated GitHub endpoint $(date -u +%FT%TZ)"
+  echo "endpoint host key (synthetic): $(ssh-keygen -l -E sha256 -f "$EMU/ssh_host_ed25519_key.pub")"
+  echo "sshd -T host keys: $(/usr/sbin/sshd -T -f "$EMU/sshd_config" 2>/dev/null | grep -i '^hostkey ' | tr '\n' ' ')"
+  echo "listeners on port 22: $(ss -Hltn 'sport = :22' 2>/dev/null | awk '{print $4}' | tr '\n' ' ')"
+  echo "system sshd units: ssh.service=$(systemctl is-enabled ssh.service 2>&1) ssh.socket=$(systemctl is-enabled ssh.socket 2>&1)"
+  echo "sshd processes: $(pgrep -a sshd | sed 's/^[0-9]* //' | tr '\n' ';')"
+  echo "-- ssh -G github.com (root)"
+  ssh -G github.com 2>&1 | grep -E '^(hostname|port|user|hostkeyalias|stricthostkeychecking|userknownhostsfile|globalknownhostsfile|identityfile|batchmode) '
+  echo "-- getent ahosts github.com: $(getent ahosts github.com >/dev/null 2>&1 && echo RESOLVED || echo 'no resolution')"
+  echo "-- git ls-remote git@github.com:${REPO}.git (root, the operator entrypoint's environment)"
+  ( cd / && "${OPENV[@]}" git ls-remote "git@github.com:${REPO}.git" "refs/heads/${F1B_BASE}" 2>&1 )
+} > "$EV/github-emulation.txt" 2>&1
+cat "$EV/github-emulation.txt"
+grep -q "refs/heads/${F1B_BASE}" "$EV/github-emulation.txt" && pass "the emulated GitHub origin answers git@github.com:${REPO}.git inside the namespace (no DNS, no route)" \
+  || harness_abort "the emulated GitHub origin does not answer"
+[ ! -e "${HOSTKEY_FILE%.pub}" ] || [ "$RUNNER_PATH" = 0 ] || harness_abort "a private key exists beside the presented host key"
+/usr/sbin/sshd -T -f "$EMU/sshd_config" 2>/dev/null | grep -i '^hostkey ' | grep -qv "^hostkey ${EMU}/" && harness_abort "the emulated sshd would read another host key"
+for _ in $(seq 1 50); do pgrep -a sshd | grep -v -- "-f ${EMU}/sshd_config" | grep -q . || break; sleep 0.2; done
+pgrep -a sshd | grep -v -- "-f ${EMU}/sshd_config" | grep -q . && harness_abort "an sshd other than the emulated endpoint is running: $(pgrep -a sshd | tr '\n' ';')"
+pass "no sshd pairs ${HOSTKEY_FILE} with a private key: the system sshd units are masked, the only sshd is the emulated endpoint with its own key"
+
+###############################################################################
 phase "P2 install the current release S5 (harness setup; S5 carries exactly the tree of R1 = ${R1:0:8})"
 install -d -o root -g root -m 0755 "$(dirname "$APP")"
 rm -rf "$APP"
 setup git clone -q --no-hardlinks --branch "$F1B_BASE" "$ORIGIN" "$APP"
-setup git -C "$APP" remote set-url origin "https://github.com/${REPO}.git"
+setup git -C "$APP" remote set-url origin "git@github.com:${REPO}.git"
 chown -R root:root "$APP"
 chmod -R go-w "$APP"
 install -o root -g "$RG" -m 0640 "$SECRETS/env" "$APP/.env"
@@ -458,12 +585,20 @@ setup systemctl reload nginx
 layout_ok && pass "baseline production layout: $(layout_line)" || harness_abort "baseline layout differs: $(layout_line)"
 
 ###############################################################################
-phase "P3 diagnostics: every command the rollback runs after the switch, as the runtime (not evidence; finds environment gaps)"
+phase "P3 diagnostics: every command the rollback and the deploy run after the switch, as the runtime (not evidence; finds environment gaps)"
 DIAG="$EV/diag-gates.txt"; : > "$DIAG"
 for cmd in about architecture:foundation-roadmap-check foundation:queue-retry-failed-job-check foundation:idempotency-outbox-check \
   foundation:developer-console-check foundation:health-check foundation:security-compliance-check foundation:cicd-enterprise-gate-check \
   foundation:deployment-rollback-check foundation:deployment-entrypoint-check foundation:release-safety-check \
-  architecture:foundation-governance-summary "release:automated-smoke --base-url=http://127.0.0.1"; do
+  architecture:foundation-governance-summary "release:automated-smoke --base-url=http://127.0.0.1" \
+  data-quality:dq1-audit\ --fail-on=error inventory:batch-governance-audit\ --fail-on=error inventory:source-document-batch-audit\ --fail-on=error \
+  inventory:ambiguous-batch-review-pack architecture:dmo-governance-check "architecture:nsf-governance-check --include-observability" \
+  foundation:feature-flags foundation:cache-governance-check foundation:queue-governance-check foundation:backup-dr-check \
+  foundation:load-test-baseline-check foundation:load-test-scale-projection-check foundation:enterprise-documentation-check \
+  foundation:enterprise-closure-check foundation:ent-1-4-audit-check foundation:queue-worker-runtime-check foundation:runtime-hardening-check \
+  foundation:devflow-check foundation:idempotency-audit foundation:outbox-audit "foundation:db-performance-check --include-db-stats" \
+  "foundation:postgres-runtime-check --include-db-stats" "foundation:reporting-summary-check --include-db-inventory" \
+  "foundation:reporting-summary-refresh --dry-run" release:automated-smoke "deploy:auth-landing-smoke --strict"; do
   # shellcheck disable=SC2086
   out="$(as_rt php artisan $cmd 2>&1)"; rc=$?
   echo "DIAG rc=${rc} php artisan ${cmd}" | tee -a "$DIAG"
@@ -719,12 +854,12 @@ n_iso="$(ls "$EV"/isolation-during-main-*.txt 2>/dev/null | wc -l)"
 if grep -q '^FAIL  \[ISOLATION\]' "$EV/results.txt"; then crit ISOLATION fail "a probe during the main rollback found a way out"
 else crit ISOLATION pass "${n_iso} isolation probes ran DURING the main rollback; none found a way out"; fi
 if [ "$RB_RC" = 0 ] && grep -q 'ROLLBACK OK' "$RB_LOG" && [ "$(head_of)" = "$R0" ]; then
-  crit F1B-4 pass "the complete rollback-vps.sh ran from ${R1:0:8} to b560005c: ROLLBACK OK, HEAD = R0"
+  crit F1B-4 pass "the complete rollback-vps.sh ran from ${R1:0:8} to ${R0:0:8}: ROLLBACK OK, HEAD = R0"
 else
   crit F1B-4 fail "the main rollback did not complete (exit ${RB_RC}, HEAD $(head_of))"
 fi
 [ "$(git -C "$APP" rev-parse 'HEAD^{tree}')" = "$(G rev-parse "${R0}^{tree}")" ] && [ -z "$(git -C "$APP" status --porcelain --untracked-files=no)" ] \
-  && crit F1B-4 pass "the checkout is exactly b560005c's tree, clean" || crit F1B-4 fail "the checkout after the rollback is not b560005c's tree"
+  && crit F1B-4 pass "the checkout is exactly ${R0:0:8}'s tree, clean" || crit F1B-4 fail "the checkout after the rollback is not ${R0:0:8}'s tree"
 snap_sha="$(sed -n 's/^SNAPSHOT_DEPLOY_SCRIPT_SHA256=//p' "$RB_LOG" | head -n 1)"
 [ -n "$snap_sha" ] && [ "$snap_sha" = "$(G show "${R1}:scripts/rollback-vps.sh" | sha256sum | cut -d' ' -f1)" ] \
   && crit F1B-4 pass "the rollback program ran from the immutable snapshot of ${R1:0:8} (sha256 ${snap_sha:0:16}…)" \
@@ -837,23 +972,31 @@ if awk '{ m = $3; if (substr(m, length(m), 1) != "0" || $4 != "acl-entries=0") b
 else crit F1B-14 fail "a private path carries an 'other' bit"; fi
 
 ###############################################################################
-phase "P10 F1B-3: the deploy runner, ${R1:0:8} over ${R0:0:8} (submit-approval -> check-approval -> start -> verify)"
+phase "P10 F1B-3: the deploy runner, ${R1:0:8} over ${R0:0:8} (trust-check, contract-3 and contract-2 approvals, start -> verify)"
 echo "current release (the runner that runs is its own): HEAD $(head_of)" | tee -a "$EV/results.txt"
+echo "mode ${F1B_MODE}; host key presented: ${HK_KIND} ${PRESENT_FP}; pinned by the authority: ${PINNED_FP}; full runner path: $([ "$RUNNER_PATH" = 1 ] && echo YES || echo "NO — ${NOTRUN_WHY}")" | tee -a "$EV/results.txt"
+[ "$F1B_MODE" = selftest ] && note "SELF-TEST — NON-EVIDENCE: the authority copy is re-pinned; nothing below is F1B-3 evidence"
 for f in scripts/deploy-vps-runner.sh scripts/lib/release-approval.sh scripts/deploy-immutable-exec.sh scripts/release-approval-submit.sh scripts/lib/trusted-path.sh; do
   [ "$(git -C "$APP" rev-parse "HEAD:${f}")" = "$(G rev-parse "${R1}:${f}")" ] && echo "identical in R0 and R1: ${f}" || echo "DIFFERS between R0 and R1: ${f}"
 done | tee "$EV/runner-code-identity.txt"
 nothing_mutated_snapshot > "$EV/runner-state-before.txt"
 runner trust-check trust-check
-grep -q 'HOST_KEY=MISMATCH' "$RN_LOG" && note "trust-check: the synthetic host key is not the pinned production key (expected)"
-# Bundle A: the owner flow — scripts/release-approval-sign.sh with the synthetic approver key (it binds the
-# authority's pinned host key, as on the owner's workstation; YES typed through a pseudo-terminal).
+if [ "$RUNNER_PATH" = 1 ]; then
+  if grep -qF "HOST_KEY=OK (${PINNED_FP})" "$RN_LOG"; then
+    crit GATES pass "trust-check: HOST_KEY=OK — the presented public host key file's fingerprint is the pinned one (a public-key file binding only; no private key exists here)"
+  else crit GATES fail "trust-check did not report HOST_KEY=OK for the presented key"; fi
+else
+  grep -q 'HOST_KEY=MISMATCH' "$RN_LOG" && note "trust-check: the synthetic host key is not the pinned production key (expected without D-12)"
+fi
+
+# ── contract 3: owner-signed bundles through submit-approval (a release id of their own) ───────────────────────
+C3_RELEASE=f1b-synthetic-c3
 rm -rf "/home/${OWNER}/repo"; git clone -q --no-hardlinks --branch "$F1B_BASE" "$ORIGIN" "/home/${OWNER}/repo"; chown -R "$OWNER:$OWNER" "/home/${OWNER}/repo"
 ( printf 'YES\n'; sleep 15 ) | runuser -u "$OWNER" -- script -qec \
-  "bash /home/${OWNER}/repo/scripts/release-approval-sign.sh --release-id ${RELEASE_ID} --target-sha ${R1} --go-tag ${F1B_GOTAG} --hours 2 --repo-dir /home/${OWNER}/repo" \
+  "bash /home/${OWNER}/repo/scripts/release-approval-sign.sh --release-id ${C3_RELEASE} --target-sha ${R1} --go-tag ${F1B_GOTAG} --hours 2 --repo-dir /home/${OWNER}/repo" \
   /dev/null > "$EV/sign-A.log" 2>&1
 BUNDLE_A="$(sed -n 's/^RELEASE APPROVAL BUNDLE: //p' "$EV/sign-A.log" | tr -d '\r' | head -n 1)"
 [ -n "$BUNDLE_A" ] && [ -s "$BUNDLE_A" ] && pass "bundle A signed by the synthetic approver through release-approval-sign.sh" || fail "bundle A was not produced ($(tail -n 3 "$EV/sign-A.log" | tr '\n' ' '))"
-# Bundle B: the same canonical record, but binding the SYNTHETIC host key (the requested synthetic binding).
 WORKB="/home/${OWNER}/f1b-bundles"; install -d -o "$OWNER" -g "$OWNER" -m 0700 "$WORKB"
 now="$(date -u +%s)"
 runuser -u "$OWNER" -- bash -c '
@@ -866,36 +1009,376 @@ runuser -u "$OWNER" -- bash -c '
   dms_release_approval_render_direct "$(od -An -tx1 -N16 /dev/urandom | tr -d " \n")" "$3" "$4" "$5" "${14}" "$7" "$8" "$9" "${10}" "${11}" "${12}" "${13}" > D.approval
   ssh-keygen -q -Y sign -f "$HOME/.ssh/f1b_wrong_ed25519" -n dms-release-approval D.approval
   cat D.approval D.approval.sig > D.bundle
-' f1b "/home/${OWNER}/repo" "$WORKB" "$RELEASE_ID" "$REPO" "$PROD_HOST" "$SYNTH_FP" "$F1B_BASE" "$R1" "$F1B_TREE" "$F1B_GOTAG" "$APPROVER" \
+' f1b "/home/${OWNER}/repo" "$WORKB" "$C3_RELEASE" "$REPO" "$PROD_HOST" "$SYNTH_FP" "$F1B_BASE" "$R1" "$F1B_TREE" "$F1B_GOTAG" "$APPROVER" \
   "$(date -u -d "@${now}" +%Y-%m-%dT%H:%M:%SZ)" "$(date -u -d "@$((now + 7200))" +%Y-%m-%dT%H:%M:%SZ)" "$PINNED_FP" > "$EV/sign-BCD.log" 2>&1 \
   || fail "bundles B/C/D could not be produced ($(tail -n 3 "$EV/sign-BCD.log" | tr '\n' ' '))"
-for b in A B C D; do
-  case "$b" in A) f="$BUNDLE_A"; d="valid synthetic signature, binds the pinned host key (owner flow)" ;;
-               B) f="$WORKB/B.bundle"; d="valid synthetic signature, binds the synthetic host key" ;;
+submit_c3() { # submit_c3 <tag> <bundle>
+  local tag="$1" bundle="$2"
+  SB_LOG="$EV/submit-${tag}.log"
+  systemd-run --unit="f1b-submit-${tag}" --collect --wait --pipe --quiet --service-type=exec -p WorkingDirectory="$APP" \
+    -- "${OPENV[@]}" SUDO_USER=f1boperator /usr/bin/bash --noprofile --norc "$APP/scripts/release-approval-submit.sh" \
+       --release-id "$C3_RELEASE" > "$SB_LOG" 2>&1 < "$bundle"
+  SB_RC=$?
+  echo "submit-approval ${tag} exit=${SB_RC}" | tee -a "$EV/results.txt"
+  sed 's/^/    | /' "$SB_LOG" | tail -n 8
+}
+for b in B C D; do
+  case "$b" in B) f="$WORKB/B.bundle"; d="valid synthetic signature, binds a host key that is NOT this host's" ;;
                C) f="$WORKB/C.bundle"; d="unsigned record" ;;
                D) f="$WORKB/D.bundle"; d="signed by a key that is not in the trust anchor" ;; esac
   [ -s "$f" ] || { fail "bundle ${b} missing"; continue; }
-  submit "$b" "$f"
-  if [ "$SB_RC" = 77 ] && grep -q 'DENIED' "$SB_LOG"; then crit GATES pass "submit-approval bundle ${b} (${d}): DENIED — $(grep -m1 'DENIED —' "$SB_LOG" | sed 's/.*DENIED — //' | cut -c1-160)"
+  submit_c3 "$b" "$f"
+  if [ "$SB_RC" = 77 ] && grep -q 'DENIED' "$SB_LOG"; then crit GATES pass "submit-approval bundle ${b} (${d}): DENIED — $(grep -m1 'DENIED —' "$SB_LOG" | sed 's/.*DENIED — //' | cut -c1-170)"
   else crit GATES fail "submit-approval bundle ${b} (${d}) was not denied (exit ${SB_RC})"; fi
 done
-runner check-approval check-approval --release-id "$RELEASE_ID" --approved-sha "$R1"
-[ "$RN_RC" = 77 ] && grep -q 'DEPLOYMENT=DENIED' "$RN_LOG" && crit GATES pass "check-approval: DENIED — $(grep -m1 'DENIED —' "$RN_LOG" | sed 's/.*DENIED — //' | cut -c1-160)" \
+if [ "$RUNNER_PATH" = 1 ]; then
+  grep -qi 'signature' "$EV/submit-D.log" && note "bundle D was refused at the SIGNATURE layer (the host-key binding passed first): the signature check is reached and enforced"
+fi
+runner check-approval check-approval --release-id "$C3_RELEASE" --approved-sha "$R1"
+[ "$RN_RC" = 77 ] && grep -q 'DEPLOYMENT=DENIED' "$RN_LOG" && crit GATES pass "check-approval ${C3_RELEASE} (no valid stored approval): DENIED — $(grep -m1 'DENIED —' "$RN_LOG" | sed 's/.*DENIED — //' | cut -c1-170)" \
   || crit GATES fail "check-approval was not denied (exit ${RN_RC})"
-runner start start --release-id "$RELEASE_ID" --approved-sha "$R1"
-[ "$RN_RC" = 77 ] && grep -q 'refused before launch' "$RN_LOG" && crit GATES pass "start: DENIED before launch (exit 77) — $(grep -m1 'DENIED —' "$RN_LOG" | sed 's/.*DENIED — //' | cut -c1-160)" \
+runner start start --release-id "$C3_RELEASE" --approved-sha "$R1"
+[ "$RN_RC" = 77 ] && grep -q 'refused before launch' "$RN_LOG" && crit GATES pass "start ${C3_RELEASE}: DENIED before launch (exit 77) — $(grep -m1 'DENIED —' "$RN_LOG" | sed 's/.*DENIED — //' | cut -c1-170)" \
   || crit GATES fail "start was not denied before launch (exit ${RN_RC})"
 nothing_mutated_snapshot > "$EV/runner-state-after.txt"
 diff "$EV/runner-state-before.txt" "$EV/runner-state-after.txt" > "$EV/runner-state-diff.txt" 2>&1 \
-  && crit GATES pass "the refused deploy changed nothing: HEAD, tree, evidence directory, approval store, lock root, cache, backups, processes" \
-  || crit GATES fail "the refused deploy changed state: $(tr '\n' ' ' < "$EV/runner-state-diff.txt")"
-if grep -q "this host presents host key '${SYNTH_FP}', the declared production host key is '${PINNED_FP}'" "$RN_LOG"; then
-  crit F1B-3 notrun "BLOCKED: the release guard refuses this synthetic host before any approval is read — it presents the synthetic host key ${SYNTH_FP}, and R1's deploy/production-host.conf pins ${PINNED_FP} (a repository file the harness must not change). No synthetic host can pass without production's real public host key or a repository change; start -> verify (DEPLOY RUNNER OK) is unreachable"
+  && crit GATES pass "the refused approvals and deploy changed nothing: HEAD, tree, evidence directory, approval store, lock root, cache, backups, processes" \
+  || crit GATES fail "a refused approval or deploy changed state: $(tr '\n' ' ' < "$EV/runner-state-diff.txt")"
+# Bundle A, the owner flow (binds the pinned key): denied at the host key without D-12; with the key presented it is
+# STORED (a valid signed approval is accepted), and contract 3 then still fails closed because the host cannot ask
+# GitHub for the commit's required CI (no network) — no deploy can start from it.
+submit_c3 A "$BUNDLE_A"
+if [ "$RUNNER_PATH" = 0 ]; then
+  [ "$SB_RC" = 77 ] && grep -q 'DENIED' "$SB_LOG" && crit GATES pass "submit-approval bundle A (valid synthetic signature, binds the pinned host key): DENIED — $(grep -m1 'DENIED —' "$SB_LOG" | sed 's/.*DENIED — //' | cut -c1-170)" \
+    || crit GATES fail "bundle A was not denied without the pinned host key (exit ${SB_RC})"
 else
-  crit F1B-3 fail "the runner did not stop at the host-key binding as analysed (see runner-start.log)"
+  [ "$SB_RC" = 0 ] && crit GATES pass "submit-approval bundle A (the owner flow, binds the pinned key, good signature): accepted and stored ($(grep -m1 -iE 'stored|accepted' "$SB_LOG" | cut -c1-140))" \
+    || crit GATES fail "the valid owner-flow bundle A was not stored (exit ${SB_RC})"
+  runner check-approval-c3 check-approval --release-id "$C3_RELEASE" --approved-sha "$R1"
+  [ "$RN_RC" = 77 ] && grep -q 'DEPLOYMENT=DENIED' "$RN_LOG" && crit GATES pass "contract 3 with a valid stored approval but no reachable GitHub API: DENIED (fails closed) — $(grep -m1 'DENIED —' "$RN_LOG" | sed 's/.*DENIED — //' | cut -c1-170)" \
+    || crit GATES fail "contract 3 did not fail closed without the GitHub API (exit ${RN_RC})"
 fi
-crit F1B-1 notrun "BLOCKED with F1B-3: the initial creation through the deploy step needs a deploy that passes the release guard"
-crit F1B-10 notrun "BLOCKED with F1B-3: the migrate step (pgsql_migrate, switch 1) runs only inside an approved deploy"
+
+if [ "$RUNNER_PATH" = 0 ]; then
+  if grep -q "this host presents host key '${SYNTH_FP}', the declared production host key is '${PINNED_FP}'" "$RN_LOG"; then
+    crit F1B-3 notrun "${NOTRUN_WHY}: the release guard refuses this synthetic host before any approval is read — it presents the synthetic host key ${SYNTH_FP}, and R1's deploy/production-host.conf pins ${PINNED_FP} (a repository file the harness must not change). start -> verify (DEPLOY RUNNER OK) is unreachable"
+  else
+    crit F1B-3 fail "the runner did not stop at the host-key binding as analysed (see runner-start.log)"
+  fi
+  crit F1B-1 notrun "${NOTRUN_WHY} (with F1B-3): the initial creation through the deploy step needs a deploy that passes the release guard"
+  crit F1B-10 notrun "${NOTRUN_WHY} (with F1B-3): the migrate step (pgsql_migrate, switch 1) runs only inside an approved deploy"
+  crit F1B-5 notrun "${NOTRUN_WHY}: the DEPLOY variant of the interruption (the rollback variant above ran)"
+else
+  # ── contract 2 (rule 231): records, signatures and evidence documents committed on the emulated origin's base ──
+  c2_record_text() { # <release> <target> <host fp> <approved_at> <not_after>
+    printf 'DMS_APPROVAL_CONTRACT=2\nDMS_APPROVAL_RELEASE_ID=%s\nDMS_APPROVAL_REPOSITORY=%s\nDMS_APPROVAL_HOST=%s\nDMS_APPROVAL_HOST_KEY_SHA256=%s\nDMS_APPROVAL_BASE_BRANCH=%s\nDMS_APPROVAL_TARGET_SHA=%s\nDMS_APPROVAL_TARGET_TREE=%s\nDMS_APPROVAL_GO_TAG=%s\nDMS_APPROVAL_APPROVED_BY=%s\nDMS_APPROVAL_APPROVED_AT=%s\nDMS_APPROVAL_NOT_AFTER=%s\nDMS_APPROVAL_EVIDENCE=docs/f1b-synthetic-approvals/%s.md\n' \
+      "$1" "$REPO" "$PROD_HOST" "$3" "$F1B_BASE" "$2" "$(G rev-parse "${2}^{tree}")" "$F1B_GOTAG" "$APPROVER" "$4" "$5" "$1"
+  }
+  mk_c2() { # mk_c2 <release> <target> <host fp> <approved_at epoch> <not_after epoch> <good|wrong|none> -> a commit on top of the base tip (the ref is not moved)
+    local rel="$1" tgt="$2" fp="$3" sig="$6" d tip idx tree c
+    d="$(runuser -u "$OWNER" -- mktemp -d "/home/${OWNER}/f1b-c2.XXXXXX")"
+    c2_record_text "$rel" "$tgt" "$fp" "$(date -u -d "@$4" +%Y-%m-%dT%H:%M:%SZ)" "$(date -u -d "@$5" +%Y-%m-%dT%H:%M:%SZ)" \
+      | runuser -u "$OWNER" -- tee "$d/r.approval" >/dev/null
+    case "$sig" in
+      good)  runuser -u "$OWNER" -- ssh-keygen -q -Y sign -f "/home/${OWNER}/.ssh/dms_release_approval_ed25519" -n dms-release-approval "$d/r.approval" ;;
+      wrong) runuser -u "$OWNER" -- ssh-keygen -q -Y sign -f "/home/${OWNER}/.ssh/f1b_wrong_ed25519" -n dms-release-approval "$d/r.approval" ;;
+    esac
+    printf '# F1B synthetic approval evidence: %s\n\nSynthetic harness approval of commit %s (release %s). Not a production approval.\n' "$rel" "$tgt" "$rel" > "$d/e.md"
+    tip="$(G rev-parse "refs/heads/${F1B_BASE}")"
+    idx="$(mktemp -u /root/f1b-idx.XXXXXX)"
+    GIT_INDEX_FILE="$idx" G read-tree "$tip"
+    GIT_INDEX_FILE="$idx" G update-index --add --cacheinfo "100644,$(G hash-object -w "$d/r.approval"),deploy/release-approvals/${rel}.approval"
+    [ -f "$d/r.approval.sig" ] && GIT_INDEX_FILE="$idx" G update-index --add --cacheinfo "100644,$(G hash-object -w "$d/r.approval.sig"),deploy/release-approvals/${rel}.approval.sig"
+    GIT_INDEX_FILE="$idx" G update-index --add --cacheinfo "100644,$(G hash-object -w "$d/e.md"),docs/f1b-synthetic-approvals/${rel}.md"
+    tree="$(GIT_INDEX_FILE="$idx" G write-tree)"; rm -f "$idx"
+    c="$(G -c user.name=f1b-harness -c user.email=f1b-harness@example.invalid commit-tree "$tree" -p "$tip" -m "f1b-harness synthetic approval ${rel} (contract 2) of ${tgt}")"
+    rm -rf "$d"
+    printf '%s' "$c"
+  }
+  set_tip() { G update-ref "refs/heads/${F1B_BASE}" "$1"; }
+  BASE_TIP0="$(G rev-parse "refs/heads/${F1B_BASE}")"
+  # Pre-state for the deploy: R0 as a deploy leaves it (the local base branch at the running commit, HEAD on it).
+  # The harness installed R1's tree first and rolled back to R0, which leaves the local branch at S5.
+  setup git -C "$APP" checkout -q -B "$F1B_BASE" "$R0"
+  echo "pre-state: HEAD $(head_of) on $(git -C "$APP" symbolic-ref -q --short HEAD); local ${F1B_BASE} = $(git -C "$APP" rev-parse "refs/heads/${F1B_BASE}")" | tee -a "$EV/results.txt"
+
+  neg_c2() { # neg_c2 <tag> <release> <approved sha for start> <commit to publish> <expected denial text>
+    local tag="$1" rel="$2" sha="$3" c="$4" want="$5"
+    set_tip "$c"
+    nothing_mutated_snapshot > "$EV/neg-${tag}-before.txt"
+    runner "neg-${tag}" start --release-id "$rel" --approved-sha "$sha"
+    nothing_mutated_snapshot > "$EV/neg-${tag}-after.txt"
+    if [ "$RN_RC" = 77 ] && grep -q 'refused before launch' "$RN_LOG" && grep -qF -- "$want" "$RN_LOG" \
+       && diff -q "$EV/neg-${tag}-before.txt" "$EV/neg-${tag}-after.txt" >/dev/null; then
+      crit GATES pass "contract 2 ${tag}: start DENIED before launch, nothing changed — $(grep -m1 'DENIED —' "$RN_LOG" | sed 's/.*DENIED — //' | cut -c1-170)"
+    else
+      crit GATES fail "contract 2 ${tag}: not denied as expected (exit ${RN_RC}; wanted '${want}')"
+    fi
+    set_tip "$BASE_TIP0"
+  }
+  now="$(date -u +%s)"
+  neg_c2 unsigned    f1b-neg-unsigned "$R1" "$(mk_c2 f1b-neg-unsigned "$R1" "$PINNED_FP" $((now - 60)) $((now + 7200)) none)"  "an unsigned record is not an approval"
+  neg_c2 wrong-key   f1b-neg-wrongkey "$R1" "$(mk_c2 f1b-neg-wrongkey "$R1" "$PINNED_FP" $((now - 60)) $((now + 7200)) wrong)" "does not verify for '${APPROVER}'"
+  neg_c2 wrong-sha   f1b-neg-sha      "$S5" "$(mk_c2 f1b-neg-sha      "$R1" "$PINNED_FP" $((now - 60)) $((now + 7200)) good)"  "no substitution"
+  neg_c2 expired     f1b-neg-expired  "$R1" "$(mk_c2 f1b-neg-expired  "$R1" "$PINNED_FP" $((now - 7200)) $((now - 3600)) good)" "the approval expired at"
+  neg_c2 wrong-host-key f1b-neg-hostkey "$R1" "$(mk_c2 f1b-neg-hostkey "$R1" "$OTHER_FP" $((now - 60)) $((now + 7200)) good)" "the record approves host key '${OTHER_FP}'"
+
+  # ── deploy helpers: the runner as the operator entrypoint runs it; the detached deploy outlives `start` ─────────
+  deploy_start() { # deploy_start <tag> <release>: sets DEP_ID DEP_PID RN_RC RN_LOG
+    RN_LOG="$EV/runner-start-$1.log"
+    ( cd "$APP" && exec "${OPENV[@]}" /usr/bin/bash --noprofile --norc "$APP/scripts/deploy-vps-runner.sh" start --release-id "$2" --approved-sha "$R1" ) > "$RN_LOG" 2>&1 < /dev/null
+    RN_RC=$?
+    DEP_ID="$(sed -n 's/^deploy-runner: deploy_id=//p' "$RN_LOG" | head -n 1)"
+    DEP_PID="$(sed -n 's/^deploy-runner: started detached pid=//p' "$RN_LOG" | head -n 1)"
+    echo "start $1 ($2) exit=${RN_RC} deploy_id=${DEP_ID:-none} launcher=${DEP_PID:-none}" | tee -a "$EV/results.txt"
+    sed 's/^/    | /' "$RN_LOG" | tail -n 8
+  }
+  deploy_wait() { # deploy_wait <tag>: until the status exists or the launcher is gone (max 60 min); copies the run's files
+    local st="$EVID_DIR/deploy-${DEP_ID}.status" i
+    for i in $(seq 1 1800); do
+      [ -s "$st" ] && break
+      kill -0 "$DEP_PID" 2>/dev/null || { sleep 2; break; }
+      sleep 2
+    done
+    DEP_STATUS="$(cat "$st" 2>/dev/null || echo none)"
+    cp "$EVID_DIR/deploy-${DEP_ID}.log" "$EV/deploy-$1.log" 2>/dev/null
+    cp "$EVID_DIR/deploy-${DEP_ID}.host" "$EV/deploy-$1.host" 2>/dev/null
+    echo "deploy $1 (${DEP_ID}) status: ${DEP_STATUS}; HEAD $(head_of)" | tee -a "$EV/results.txt"
+    tail -n 25 "$EV/deploy-$1.log" 2>/dev/null | sed 's/^/    | /'
+  }
+  deploy_verify() { # deploy_verify <tag>: the runner's own verify; sets VF_RC
+    runner "verify-$1" verify "$DEP_ID"; VF_RC="$RN_RC"
+  }
+  deploy_steps() { # deploy_steps <criterion> <log> <step...>
+    local c="$1" log="$2" st; shift 2
+    for st in "$@"; do grep -qF -- "$st" "$log" && crit "$c" pass "step in the deploy log: ${st}" || crit "$c" fail "step missing from the deploy log: ${st}"; done
+  }
+
+  # ── deploy 1: the full runner, R0 -> R1, switch absent (F1B-3, F1B-1) ─────────────────────────────────────────
+  REL1=f1b-synthetic-release-1
+  C1="$(mk_c2 "$REL1" "$R1" "$PINNED_FP" $(( $(date -u +%s) - 60 )) $(( $(date -u +%s) + 7200 )) good)"
+  set_tip "$C1"
+  G diff-tree -r --name-only "$R1" "$C1" > "$EV/c2-${REL1}-after-target.txt"
+  echo "contract 2 ${REL1}: tip ${C1}; changed after ${R1:0:8}: $(tr '\n' ' ' < "$EV/c2-${REL1}-after-target.txt")" | tee -a "$EV/results.txt"
+  runner check-1 check-approval --release-id "$REL1" --approved-sha "$R1"
+  [ "$RN_RC" = 0 ] && grep -q 'RELEASE APPROVAL CHECK: GO' "$RN_LOG" && crit GATES pass "check-approval ${REL1}: GO (read-only: nothing claimed, recorded or launched)" \
+    || crit GATES fail "check-approval ${REL1} was not GO (exit ${RN_RC})"
+  # F1B-1: no compiled configuration before the deploy; the deploy creates it.
+  setup as_rt rm -f -- bootstrap/cache/config.php
+  [ ! -e "$APP/bootstrap/cache/config.php" ] && note "pre-state: bootstrap/cache/config.php absent (the deploy must create it)"
+  sampler_start deploy-1
+  isolation_probe during-deploy-1-start
+  ( for _ in $(seq 1 40); do sleep 15; isolation_probe "during-deploy-$(date +%H%M%S)" >/dev/null 2>&1; done ) &
+  ISO_LOOP=$!
+  deploy_start 1 "$REL1"
+  if [ "$RN_RC" = 0 ] && [ -n "$DEP_ID" ]; then
+    crit GATES pass "start ${REL1}: the guard approved and the runner launched the deploy detached (deploy ${DEP_ID})"
+    deploy_wait 1
+  else
+    crit F1B-3 fail "start ${REL1} did not launch (exit ${RN_RC})"
+  fi
+  kill "$ISO_LOOP" 2>/dev/null
+  sampler_stop
+  if [ -n "${DEP_ID:-}" ]; then
+    deploy_verify 1
+    if [ "$DEP_STATUS" = "exit=0" ] && grep -q '^DEPLOY OK: ' "$EV/deploy-1.log" && [ "$VF_RC" = 0 ] && grep -q 'DEPLOY RUNNER OK' "$RN_LOG"; then
+      crit F1B-3 pass "the full deploy runner: status exit=0, the log's DEPLOY OK, and verify ${DEP_ID} = DEPLOY RUNNER OK"
+    else
+      crit F1B-3 fail "deploy ${REL1}: status '${DEP_STATUS}', verify exit ${VF_RC:-?} (see deploy-1.log and runner-verify-1.log)"
+    fi
+    [ "$(head_of)" = "$R1" ] && [ "$(git -C "$APP" rev-parse 'HEAD^{tree}')" = "$F1B_TREE" ] && [ -z "$(git -C "$APP" status --porcelain --untracked-files=no)" ] \
+      && crit F1B-3 pass "after the deploy the checkout is ${R1:0:8} itself, tree ${F1B_TREE:0:12}, clean" || crit F1B-3 fail "after the deploy HEAD is $(head_of)"
+    deploy_steps F1B-3 "$EV/deploy-1.log" 'PRODUCTION HOST PREFLIGHT: GO' 'RELEASE APPROVAL: GO' "DEPLOY_APPROVED_SHA=${R1}" 'R6-B4 preflight: switch 0' \
+      'R6 migrator switch: 0' '== Backup DB ==' '== Foundation deploy governance gates ==' '== NSF-10 release evidence capture/check (vps profile) ==' \
+      '== Laravel cache rebuild (as PHP-FPM runtime user) ==' '== Functional runtime permission + authenticated-authorization smoke ==' \
+      'RUNTIME ISOLATION: GO' '== Verify privilege separation (rule 233) ==' '== Restart services ==' "DEPLOY_HEAD_TARGET_MATCH=YES (${R1})" 'DEPLOY OK: '
+    [ -f "$EVID_DIR/spent/${REL1}.spent" ] && crit GATES pass "the completed deploy spent release ${REL1} (spend record written inside the release lock)" || crit GATES fail "no spend record for ${REL1}"
+    eval_modes "$SAMP_LOG" > "$EV/modes-deploy-1.eval" \
+      && crit F1B-1 pass "initial creation through the deploy: config.php absent before, created by the deploy's config:cache, never wider than 0640 — $(cat "$EV/modes-deploy-1.eval")" \
+      || crit F1B-1 fail "deploy-1 modes: $(head -n 3 "$EV/modes-deploy-1.eval" | tr '\n' ' ')"
+    layout_ok && crit F1B-1 pass "after the deploy: $(layout_line)" || crit F1B-1 fail "after the deploy: $(layout_line)"
+    grep -q 'bootstrap/cache/config.php is 0640 or stricter' "$EV/deploy-1.log" && crit F1B-2 pass "the deploy's own gate proved config.php 0640 or stricter" || crit F1B-2 fail "the deploy's gate did not report the config.php mode check"
+    systemctl restart php8.3-fpm; sleep 1
+    code="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: ${PROD_DOMAIN}" http://127.0.0.1/login)"
+    case "$code" in 2??|3??) crit F1B-7 pass "after the deploy: GET /login through nginx -> PHP-FPM: HTTP ${code}" ;; *) crit F1B-7 fail "after the deploy: GET /login returned ${code}" ;; esac
+    denial_battery F1B-11 "$CO" "$ADMIN" www-data nobody
+    denial_battery F1B-9 "$MIG"
+    # replay: the release is spent
+    runner replay-1 start --release-id "$REL1" --approved-sha "$R1"
+    [ "$RN_RC" = 77 ] && grep -q 'already deployed on this host' "$RN_LOG" && crit GATES pass "replay of the spent release ${REL1}: DENIED before launch (a release deploys once)" \
+      || crit GATES fail "the spent release was not refused (exit ${RN_RC})"
+  fi
+  isolation_probe after-deploy-1
+
+  # ── F1B-4 after a real deploy: the complete rollback R1 -> R0 (switch absent) ───────────────────────────────────
+  sampler_start rollback-after-deploy
+  run_rollback after-deploy "$R0"
+  sampler_stop
+  if [ "$RB_RC" = 0 ] && grep -q 'ROLLBACK OK' "$RB_LOG" && [ "$(head_of)" = "$R0" ] && layout_ok; then
+    crit F1B-4 pass "rollback compatibility after the runner's deploy: rollback-vps.sh ${R1:0:8} -> ${R0:0:8}, ROLLBACK OK, $(layout_line)"
+  else crit F1B-4 fail "the rollback after the deploy did not complete (exit ${RB_RC}, HEAD $(head_of))"; fi
+  [ -n "${DEP_ID:-}" ] && { runner verify-stale verify "$DEP_ID"; [ "$RN_RC" != 0 ] && grep -q 'STALE' "$RN_LOG" && crit GATES pass "verify of the rolled-back deploy: STALE, never OK" || crit GATES fail "verify of a rolled-back deploy did not report STALE (exit ${RN_RC})"; }
+
+  # ── F1B-5, the DEPLOY variant: SIGKILL between config:cache and normalisation, then the retry ──────────────────
+  REL2=f1b-synthetic-release-2
+  set_tip "$(mk_c2 "$REL2" "$R1" "$PINNED_FP" $(( $(date -u +%s) - 60 )) $(( $(date -u +%s) + 7200 )) good)"
+  sampler_start deploy-interrupt
+  deploy_start 2-killed "$REL2"
+  killed=0
+  if [ "$RN_RC" = 0 ] && [ -n "$DEP_ID" ]; then
+    for _ in $(seq 1 36000); do
+      if grep -q 'CREATE config.php' "$SAMP_LOG" && grep -q 'CREATE routes-v7.php' "$SAMP_LOG"; then
+        pkill -KILL -s "$DEP_PID" 2>/dev/null; killed=1; break
+      fi
+      kill -0 "$DEP_PID" 2>/dev/null || break
+      sleep 0.05
+    done
+  fi
+  sleep 1
+  pkill -KILL -s "$DEP_PID" 2>/dev/null || true
+  sampler_stop
+  KILLED_ID="$DEP_ID"
+  cp "$EVID_DIR/deploy-${KILLED_ID}.log" "$EV/deploy-2-killed.log" 2>/dev/null
+  {
+    echo "killed=${killed} at $(date -u +%FT%TZ); last log lines at the kill:"; tail -n 6 "$EV/deploy-2-killed.log"
+    echo "deploy processes left: $(pgrep -fc 'deploy-vps.sh|deploy-immutable-exec.sh' || true)"
+    echo "status file: $(cat "$EVID_DIR/deploy-${KILLED_ID}.status" 2>&1)"
+    echo "lock root: $(ls -A /run/daengtisiams-deploy 2>&1 | tr '\n' ' ')"
+    echo "release lock free now: $(flock -n /run/daengtisiams-deploy/release.lock true && echo yes || echo no)"
+    echo "normalisation reached: $(grep -c '== Re-normalize ownership' "$EV/deploy-2-killed.log")"
+    echo "layout at the interruption: $(layout_line)"
+  } | tee "$EV/deploy-interrupt-state.txt"
+  if [ "$killed" = 1 ] && ! grep -q '== Re-normalize ownership' "$EV/deploy-2-killed.log" && grep -q '== Laravel cache rebuild' "$EV/deploy-2-killed.log"; then
+    crit F1B-5 pass "the detached deploy was SIGKILLed (whole session) after config:cache and before its normalisation"
+  else crit F1B-5 fail "the kill did not land between config:cache and normalisation in the deploy (killed=${killed})"; fi
+  eval_modes "$SAMP_LOG" > "$EV/modes-deploy-interrupt.eval" && crit F1B-5 pass "deploy up to the kill: $(cat "$EV/modes-deploy-interrupt.eval")" \
+    || crit F1B-5 fail "deploy up to the kill: $(head -n 3 "$EV/modes-deploy-interrupt.eval" | tr '\n' ' ')"
+  [ "$(mode_of "$APP/bootstrap/cache")" = 2770 ] && crit F1B-5 pass "after the killed deploy the directory boundary holds: bootstrap/cache $(own_of "$APP/bootstrap/cache") 2770" \
+    || crit F1B-5 fail "after the killed deploy bootstrap/cache is $(mode_of "$APP/bootstrap/cache")"
+  denial_battery F1B-5 "$CO" "$MIG" "$ADMIN" www-data nobody
+  runner verify-killed verify "$KILLED_ID"
+  [ "$RN_RC" != 0 ] && grep -q 'INTERRUPTED' "$RN_LOG" && crit GATES pass "verify of the killed deploy: INTERRUPTED, never OK (exit ${RN_RC})" || crit GATES fail "verify of the killed deploy did not report INTERRUPTED (exit ${RN_RC})"
+  isolation_probe after-deploy-interrupt
+  deploy_start 2-retry "$REL2"
+  [ "$RN_RC" = 0 ] && [ -n "$DEP_ID" ] && deploy_wait 2-retry
+  deploy_verify 2-retry
+  if [ "${DEP_STATUS:-}" = "exit=0" ] && [ "$VF_RC" = 0 ] && grep -q 'DEPLOY RUNNER OK' "$RN_LOG" && grep -q 'DEPLOY_STALE_SNAPSHOT_RECONCILED=deploy-' "$EV/deploy-2-retry.log"; then
+    crit F1B-5 pass "the retry of the unspent release reconciled the killed run's snapshot and completed: DEPLOY RUNNER OK (${DEP_ID})"
+  else crit F1B-5 fail "the retry after the killed deploy did not complete as expected (status ${DEP_STATUS:-none}, verify ${VF_RC:-?})"; fi
+  layout_ok && crit F1B-5 pass "the retry normalised: $(layout_line)" || crit F1B-5 fail "after the retry: $(layout_line)"
+
+  # ── F1B-10: switch 1 — a synthetic role split, then a deploy whose migrate runs through pgsql_migrate ──────────
+  OWNER_ROLE=dms_f1b_owner; MIG_ROLE=dms_f1b_migrator
+  PSU() { ( cd / && runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 "$@" ); }
+  # 1. one migration is rolled back while the runtime still owns the schema, so the switch-1 deploy has one to apply
+  as_rt php artisan migrate:status > "$EV/split-migrate-status-before.txt" 2>&1
+  if as_rt php artisan migrate:rollback --step=1 --force > "$EV/split-rollback-one.txt" 2>&1; then
+    note "rolled back one migration for the switch-1 deploy to apply: $(grep -Eo '[0-9]{4}_[0-9]{2}_[0-9]{2}_[0-9]{6}_[A-Za-z0-9_]+' "$EV/split-rollback-one.txt" | head -n 1)"
+  else note "migrate:rollback --step=1 failed (see split-rollback-one.txt); the switch-1 deploy will have no pending migration"; fi
+  # 2. the synthetic R6-D emulation (as the cluster superuser; PB-7's provisioning, on this database)
+  {
+    PSU -d postgres <<SQL
+CREATE ROLE ${OWNER_ROLE} NOLOGIN;
+CREATE ROLE ${MIG_ROLE} LOGIN;
+GRANT ${OWNER_ROLE} TO ${MIG_ROLE} WITH INHERIT FALSE, SET TRUE;
+SQL
+    PSU -d "$DB_NAME" <<SQL
+REASSIGN OWNED BY ${DB_USER} TO ${OWNER_ROLE};
+ALTER SCHEMA public OWNER TO ${OWNER_ROLE};
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO ${DB_USER};
+ALTER DEFAULT PRIVILEGES FOR ROLE ${OWNER_ROLE} IN SCHEMA public GRANT SELECT ON TABLES TO ${DB_USER};
+REVOKE CREATE, TEMPORARY ON DATABASE ${DB_NAME} FROM PUBLIC;
+GRANT CONNECT ON DATABASE ${DB_NAME} TO ${MIG_ROLE}, ${DB_USER};
+SQL
+    for fn in $(PSU -d "$DB_NAME" -At -c "select distinct p.oid::regprocedure from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace join pg_proc p on p.oid = t.tgfoid where n.nspname = 'public' and not t.tgisinternal"); do
+      PSU -d "$DB_NAME" -c "ALTER FUNCTION ${fn} SET search_path = pg_catalog, pg_temp"
+    done
+    HBA="$(PSU -At -c 'show hba_file')"; IDENT="$(PSU -At -c 'show ident_file')"
+    printf 'f1bmig %s %s\n' "$MIG" "$MIG_ROLE" >> "$IDENT"
+    { printf 'local %s %s peer map=f1bmig\n' "$DB_NAME" "$MIG_ROLE"; cat "$HBA"; } > "${HBA}.f1b" && cat "${HBA}.f1b" > "$HBA" && rm -f "${HBA}.f1b"
+    PSU -c 'select pg_reload_conf()'
+  } > "$EV/split-provision.txt" 2>&1 || note "the synthetic split provisioning reported an error (split-provision.txt)"
+  PSU -d "$DB_NAME" -At -c "select count(*) filter (where c.relowner = '${DB_USER}'::regrole) || ' runtime-owned / ' || count(*) || ' public tables' from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind in ('r','p')" > "$EV/split-ownership-before.txt" 2>&1
+  note "split: $(cat "$EV/split-ownership-before.txt")"
+  # 3. the switch file (root 0640, the canonical socket directory)
+  cat > "$SWITCH_FILE" <<SW
+DMS_R6_MIGRATOR=1
+DMS_R6_MIGRATION_OS_USER=${MIG}
+DMS_MIGRATE_SOCKET_DIR=/run/postgresql
+DMS_MIGRATE_PORT=5432
+DMS_MIGRATE_DATABASE=${DB_NAME}
+DMS_MIGRATE_USERNAME=${MIG_ROLE}
+DMS_MIGRATE_OWNER_ROLE=${OWNER_ROLE}
+DMS_PRIVILEGE_RUNTIME_ROLE=${DB_USER}
+SW
+  chown root:root "$SWITCH_FILE"; chmod 0640 "$SWITCH_FILE"
+  # 4. R6-D's first grants (as the migration account, the deploy's allowlisted environment) and the check as the runtime
+  MC="$(mktemp -d /run/f1b-mig-cache.XXXXXX)"; chown "$MIG" "$MC"; chmod 0700 "$MC"
+  ( cd "$APP" && runuser -u "$MIG" -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent APP_ENV=production LOG_CHANNEL=stderr \
+      CACHE_STORE=array QUEUE_CONNECTION=sync SESSION_DRIVER=array DB_CONNECTION=pgsql_migrate DB_MIGRATE_SOCKET_DIR=/run/postgresql \
+      DB_MIGRATE_PORT=5432 DB_MIGRATE_DATABASE="$DB_NAME" DB_MIGRATE_USERNAME="$MIG_ROLE" DB_MIGRATE_OWNER_ROLE="$OWNER_ROLE" \
+      DB_PRIVILEGE_RUNTIME_ROLE="$DB_USER" APP_CONFIG_CACHE="$MC/config.php" APP_SERVICES_CACHE="$MC/services.php" \
+      APP_PACKAGES_CACHE="$MC/packages.php" APP_ROUTES_CACHE="$MC/routes.php" APP_EVENTS_CACHE="$MC/events.php" \
+      php artisan foundation:db-privilege-apply --apply ) < /dev/null > "$EV/split-apply.txt" 2>&1
+  APPLY_RC=$?
+  rm -rf "$MC"
+  NC="$(mktemp -d /run/f1b-rt-nocache.XXXXXX)"; chown "$RT" "$NC"; chmod 0700 "$NC"
+  ( export DB_MIGRATE_OWNER_ROLE="$OWNER_ROLE" DB_PRIVILEGE_RUNTIME_ROLE="$DB_USER" APP_CONFIG_CACHE="$NC/config.php"; as_rt php artisan foundation:db-privilege-check ) > "$EV/split-check-before.txt" 2>&1
+  CHECK_RC=$?
+  rm -rf "$NC"
+  [ "$APPLY_RC" = 0 ] && [ "$CHECK_RC" = 0 ] && note "synthetic R6-D: first apply exit 0, check MATCH as the runtime before the switch-1 deploy" \
+    || note "synthetic R6-D: apply exit ${APPLY_RC}, check exit ${CHECK_RC} (split-apply.txt, split-check-before.txt)"
+  # 5. the switch-1 deploy (watch every process of the migration account: environment variable NAMES and secret hits)
+  REL3=f1b-synthetic-release-3
+  set_tip "$(mk_c2 "$REL3" "$R1" "$PINNED_FP" $(( $(date -u +%s) - 60 )) $(( $(date -u +%s) + 7200 )) good)"
+  MIG_UID="$(id -u "$MIG")"
+  ( while :; do
+      for p in $(pgrep -u "$MIG_UID" 2>/dev/null); do
+        e="$(tr '\0' '\n' < "/proc/${p}/environ" 2>/dev/null)" || continue
+        printf 'comm=%s secret_hits=%s names=%s\n' "$(cat "/proc/${p}/comm" 2>/dev/null)" "$(printf '%s\n' "$e" | grep -cF -f "$SECRETS/patterns")" \
+          "$(printf '%s\n' "$e" | cut -d= -f1 | LC_ALL=C sort | tr '\n' ' ')"
+      done
+      sleep 0.05
+    done ) > /root/f1b-mig-env.raw 2>/dev/null &
+  MIG_SAMP=$!
+  sampler_start deploy-switch1
+  deploy_start 3-switch1 "$REL3"
+  [ "$RN_RC" = 0 ] && [ -n "$DEP_ID" ] && deploy_wait 3-switch1
+  sampler_stop
+  kill "$MIG_SAMP" 2>/dev/null; wait "$MIG_SAMP" 2>/dev/null
+  LC_ALL=C sort -u /root/f1b-mig-env.raw > "$EV/migrator-process-environments.txt"; rm -f /root/f1b-mig-env.raw
+  deploy_verify 3-switch1
+  D3="$EV/deploy-3-switch1.log"
+  if [ "${DEP_STATUS:-}" = "exit=0" ] && [ "$VF_RC" = 0 ] && grep -q 'DEPLOY RUNNER OK' "$RN_LOG"; then
+    crit F1B-10 pass "switch 1: the full deploy completed, DEPLOY RUNNER OK (${DEP_ID})"
+  else crit F1B-10 fail "switch 1: the deploy did not complete (status ${DEP_STATUS:-none}, verify ${VF_RC:-?}; see deploy-3-switch1.log)"; fi
+  deploy_steps F1B-10 "$D3" 'R6-B4 preflight: switch 1, the database state agrees' 'R6 migrator switch: 1 (migrations as the dedicated migration OS account through pgsql_migrate)' \
+    '== R6-B4 migrate (migration OS account, pgsql_migrate) ==' '== R6-B4 runtime grants (foundation:db-privilege-apply --apply) ==' \
+    '== R6-B4 privilege check as the runtime (foundation:db-privilege-check) ==' 'R6-B4: migrations, runtime grants and the privilege check: GO' 'DEPLOY OK: '
+  grep -E 'DONE|Running migrations|Nothing to migrate' "$D3" | head -n 5 > "$EV/switch1-migrate-lines.txt"
+  grep -q 'DONE' "$EV/switch1-migrate-lines.txt" && crit F1B-10 pass "a migration was applied through pgsql_migrate as the owner role: $(grep -m1 DONE "$EV/switch1-migrate-lines.txt" | sed 's/  */ /g' | cut -c1-120)" \
+    || note "no migration line with DONE in the switch-1 migrate (see switch1-migrate-lines.txt)"
+  PSU -d "$DB_NAME" -At -c "select count(*) filter (where c.relowner = '${DB_USER}'::regrole) || ' runtime-owned / ' || count(*) || ' public tables' from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind in ('r','p')" > "$EV/split-ownership-after.txt" 2>&1
+  grep -q '^0 runtime-owned' "$EV/split-ownership-after.txt" && crit F1B-10 pass "after the switch-1 deploy the runtime owns no table ($(cat "$EV/split-ownership-after.txt"))" \
+    || crit F1B-10 fail "after the switch-1 deploy: $(cat "$EV/split-ownership-after.txt")"
+  n_mig="$(wc -l < "$EV/migrator-process-environments.txt")"
+  if [ "$n_mig" -gt 0 ] && ! grep -qv 'secret_hits=0 ' "$EV/migrator-process-environments.txt"; then
+    crit F1B-10 pass "every observed process of the migration account (${n_mig} distinct environment shapes) held 0 synthetic secret values in its environment"
+  elif [ "$n_mig" = 0 ]; then note "no process of the migration account was observed by the 50 ms sampler"
+  else crit F1B-10 fail "a migration-account process held a synthetic secret in its environment (migrator-process-environments.txt)"; fi
+  grep -q "'${MIG}' cannot read the environment file" "$D3" && grep -q "'${MIG}' cannot read bootstrap/cache/config.php" "$D3" \
+    && crit F1B-9 pass "switch 1: the deploy's own isolation gate proved the migration account cannot read the environment file or config.php" \
+    || crit F1B-9 fail "switch 1: the deploy's gate did not cover the migration account"
+  layout_ok && crit F1B-10 pass "after the switch-1 deploy: $(layout_line)" || crit F1B-10 fail "after the switch-1 deploy: $(layout_line)"
+  denial_battery F1B-9 "$MIG"
+  # 6. with the role split live, a rollback to a release older than R6-B4 is refused before any change
+  run_rollback after-split "$R0"
+  [ "$RB_RC" != 0 ] && grep -q 'predates R6-B4' "$RB_LOG" && [ "$(head_of)" = "$R1" ] && ! grep -q '== Backup DB' "$RB_LOG" \
+    && crit FAILPATH pass "after the split: a rollback to ${R0:0:8} (pre-R6-B4) is refused before the backup and the checkout" \
+    || crit FAILPATH fail "after the split: the rollback to a pre-R6-B4 release was not refused as expected (exit ${RB_RC})"
+  isolation_probe after-deploys
+fi
 
 ###############################################################################
 phase "P11 no runtime-secret leakage (patterns from a root-0600 file; names and counts only)"
@@ -946,8 +1429,11 @@ else
   [ -n "$t" ] && crit F1B-14 pass "repository regression test present at ${R1:0:8}: ${t#*:}" || crit F1B-14 fail "no repository regression test found for bootstrap/cache in DMS_PRIVATE_PATHS"
 fi
 
+journalctl --no-pager -o cat > /root/f1b-journal-final.txt 2>/dev/null
+grep -q '^FAIL  \[ISOLATION\]' "$EV/results.txt" && ! [ "${CF[ISOLATION]:-0}" -gt 0 ] && crit ISOLATION fail "a background isolation probe (during a deploy or rollback) found a way out"
 {
-  echo "== F1-B criteria (full-pass context, this run)"
+  [ "$F1B_MODE" = selftest ] && echo "######## MACHINERY SELF-TEST — NON-EVIDENCE: re-pinned authority copy; R1 here is ${R1:0:12}, NOT the code under test ${F1B_REAL_R1:0:12}; nothing below is F1-B evidence"
+  echo "== F1-B criteria (full-pass context, this run; mode ${F1B_MODE}; D-12 state ${D12_STATE}; host key: ${HK_KIND})"
   for c in F1B-1 F1B-2 F1B-3 F1B-4 F1B-5 F1B-6 F1B-7 F1B-8 F1B-9 F1B-10 F1B-11 F1B-12 F1B-13 F1B-14 ISOLATION GATES FAILPATH LEAK; do
     p=${CP[$c]:-0}; f=${CF[$c]:-0}; n=${CN[$c]:-0}
     if [ "$f" -gt 0 ]; then r=FAIL; elif [ "$n" -gt 0 ] && [ "$p" -eq 0 ]; then r="NOT RUN"; elif [ "$p" -gt 0 ]; then r=PASS; else r="NOT RUN"; fi
