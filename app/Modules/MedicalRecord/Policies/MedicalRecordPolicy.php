@@ -89,7 +89,9 @@ class MedicalRecordPolicy
      * already follows its own visit, so for it this is exactly `view`. The BOOK
      * is read patient-level, but its anchor content is decided on its ANCHOR
      * visit (rule 243 §2.12 precondition (a)): the read permission, the
-     * clinical-document scope of the sheet's branch, the working-branch scope of
+     * clinical-document scope of the sheet's branch, an existing anchor visit and
+     * patient (404 otherwise; `view` refused a gone patient too), the
+     * working-branch scope of
      * the anchor's branch (as viewWorkspace asks at the same anchor, review
      * LOW-1) and then the anchor visit through the scope
      * (DoctorPatientScopeService::authorizeVisitAccess(), the same predicate as
@@ -114,7 +116,10 @@ class MedicalRecordPolicy
 
         $anchor = $medicalRecord->clinicVisit;
 
-        if ($anchor === null) {
+        // Never wider than `view`: the book's patient-level `view` refused a
+        // sheet whose patient is gone (soft-deleted, with a 403); the anchor
+        // path refuses it too, as not found (the scope's existence rule).
+        if ($anchor === null || $medicalRecord->patient === null) {
             return Response::denyAsNotFound();
         }
 

@@ -17,10 +17,11 @@ declare(strict_types=1);
 | anchor visit (`listsVisitFor(anchor)` plus the read permission, the
 | clinical-document scope and the working-branch scope); a per-visit sheet keeps
 | its own `view`. Nothing wider: another doctor in `own` or `none` mode, a
-| finalizer who is not the anchor's doctor, a soft-deleted anchor and a
-| context-bound dual-role doctor outside the working branch stay refused; an
-| unlinked doctor account keeps its 403; Supervisor RME and the flag OFF are
-| unchanged.
+| finalizer who is not the anchor's doctor, a soft-deleted anchor, a gone
+| patient, an account without the read permission, a book row outside the
+| clinical-document scope and a context-bound dual-role doctor working in
+| another branch stay refused (in the anchor's branch: allowed); an unlinked
+| doctor account keeps its 403; Supervisor RME and the flag OFF are unchanged.
 |
 | Selected by the existing `DoctorPatientScope` critical-gate token in both
 | runner variants; declared in critical_gate_mandatory_suites. Helper prefix
@@ -40,11 +41,14 @@ use App\Modules\Patient\Models\Patient;
 use App\Modules\RME\Services\DoctorPatientScopeService;
 use App\Modules\RmeAmendment\Models\RmeAmendment;
 use App\Modules\RmeAmendment\Services\RmeAmendmentService;
+use App\Modules\RmeOnlineContext\Services\RmeWorkingBranchScope;
 use App\Support\Storage\ClinicalEvidenceStorage;
 use Carbon\Carbon;
 use Database\Seeders\BranchSeeder;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
+use Spatie\Permission\Models\Role;
+use Spatie\Permission\PermissionRegistrar;
 
 const DPBA_FLAG = 'rme.doctor_encounter_scope';
 
@@ -280,9 +284,9 @@ it('DPBA-06 keeps an unlinked doctor account\'s 403', function () {
         ->and($decision->message())->toContain('belum terhubung');
 });
 
-it('DPBA-07 holds a context-bound dual-role doctor of record to the working branch', function () {
+it('DPBA-07 holds a context-bound dual-role doctor of record to the working branch', function (bool $inAnchorBranch) {
     dpbaFlag(true);
-    // The book is anchored in ANOTHER RME branch than the one B works in today.
+    // The book is anchored in ANOTHER RME branch than the one B is online in.
     $other = Branch::factory()->create(['code' => 'BA02', 'is_rme_enabled' => true]);
     $anchor = dpbaCompleted(test()->dpbaDoctorB, '2026-11-16 02:00:00', ['branch_id' => $other->id]);
     $book = dpbaFinalBook($anchor, test()->dpbaUserB);
@@ -292,12 +296,63 @@ it('DPBA-07 holds a context-bound dual-role doctor of record to the working bran
     // A doctor alone reads the book's content across RME branches (the anchor is their own).
     expect(Gate::forUser($b)->allows('viewAnchorContent', $book))->toBeTrue();
 
-    // A Doctor who is also Perawat works in one branch (context-bound): never wider than it.
-    $b->assignRole('Perawat');
+    // A Doctor who is also Perawat works in ONE selected branch (context-bound):
+    // the anchor's own branch, or another one.
+    $workingBranch = $inAnchorBranch ? $other : test()->dpbaBranch;
+    rmeMakePerawatActive($b, $workingBranch);
     $b = $b->fresh();
 
-    expect(Gate::forUser($b)->allows('viewAnchorContent', $book))->toBeFalse()
+    expect(app(RmeWorkingBranchScope::class)->isContextBound($b))->toBeTrue()
+        ->and(app(RmeWorkingBranchScope::class)->activeBranchId($b))->toBe((int) $workingBranch->id)
+        ->and(Gate::forUser($b)->allows('viewAnchorContent', $book))->toBe($inAnchorBranch)
+        ->and(app(RmeAmendmentService::class)->maySeeSubject($b, $book))->toBe($inAnchorBranch);
+})->with([
+    'working in the anchor\'s branch: allowed' => true,
+    'working in another branch: refused' => false,
+]);
+
+it('DPBA-11 answers 404 for the book of a patient who is gone (never wider than `view`)', function () {
+    $f = dpbaFixture();
+    Carbon::setTestNow(Carbon::parse('2026-11-17 02:00:00', 'UTC'));
+    test()->dpbaPatient->delete(); // soft delete
+    $b = test()->dpbaUserB->fresh();
+    $book = MedicalRecord::query()->findOrFail($f['book']->id);
+
+    expect($book->patient)->toBeNull()
+        ->and(Gate::forUser($b)->inspect('viewAnchorContent', $book)->status())->toBe(404)
         ->and(app(RmeAmendmentService::class)->maySeeSubject($b, $book))->toBeFalse();
+});
+
+it('DPBA-12 refuses an account without the clinic-visit read permission', function () {
+    $f = dpbaFixture();
+    Carbon::setTestNow(Carbon::parse('2026-11-17 02:00:00', 'UTC'));
+    $read = ['view_clinic_visits', 'manage_clinic_visits'];
+    Role::findByName('Doctor', 'web')->revokePermissionTo($read);
+    test()->dpbaUserB->revokePermissionTo($read);
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    $b = test()->dpbaUserB->fresh();
+
+    expect($b->canAny($read))->toBeFalse()
+        ->and(Gate::forUser($b)->allows('viewAnchorContent', $f['book']))->toBeFalse();
+});
+
+it('DPBA-13 keeps the clinical-document scope of the book\'s own branch', function () {
+    dpbaFlag(true);
+    // The anchor is B's own visit in the RME branch; the book row itself carries a
+    // branch outside every clinical-document scope (not RME-enabled).
+    $outside = Branch::factory()->create(['code' => 'BA03', 'is_rme_enabled' => false]);
+    $anchor = dpbaCompleted(test()->dpbaDoctorB, '2026-11-16 02:00:00');
+    $book = dpbaFinalBook($anchor, test()->dpbaUserB);
+    $book->forceFill(['branch_id' => $outside->id])->save();
+    $book = $book->fresh();
+    Carbon::setTestNow(Carbon::parse('2026-11-17 02:00:00', 'UTC'));
+    $b = test()->dpbaUserB;
+
+    // Still the patient's book (the record on the canonical anchor), read on the anchor path.
+    expect(app(PatientRmWorkspaceResolver::class)->canonicalMedicalRecord((int) test()->dpbaPatient->id)?->id)->toBe($book->id)
+        ->and(app(RmeWorkingBranchScope::class)->allows($b, (int) $anchor->branch_id))->toBeTrue()
+        ->and(app(RmeWorkingBranchScope::class)->allowsClinicalDocument($b, (int) $outside->id))->toBeFalse()
+        ->and(Gate::forUser($b)->allows('viewAnchorContent', $book))->toBeFalse();
 });
 
 /*
