@@ -100,7 +100,7 @@ head_of() { git -C "$APP" rev-parse --verify HEAD 2>/dev/null; }
 MON_PID=""; SAMP_PID=""
 start_monitor() { setsid bash "$H/monitor.sh" "$EV/isolation-monitor.log" 10 & MON_PID=$!; }
 sampler_start() { SAMP_LOG="$EV/modes-$1.log"; : > "$SAMP_LOG"; setsid bash "$H/sampler.sh" "$SAMP_LOG" "$APP" & SAMP_PID=$!; sleep 0.5; }
-sampler_stop()  { [ -n "$SAMP_PID" ] && kill -TERM -- "-$SAMP_PID" 2>/dev/null; SAMP_PID=""; sleep 0.3; }
+sampler_stop()  { if [ -n "$SAMP_PID" ]; then kill -TERM "$SAMP_PID" 2>/dev/null; wait "$SAMP_PID" 2>/dev/null; fi; SAMP_PID=""; }
 stop_bg() { sampler_stop; [ -n "$MON_PID" ] && kill -TERM -- "-$MON_PID" 2>/dev/null; MON_PID=""; }
 
 layout_line() {
@@ -117,29 +117,35 @@ layout_ok() { # the production layout of Pack 62 §2.2
     && [ "$(own_of "$APP/.env")" = "root:${RG}" ] && [ "$(mode_of "$APP/.env")" = 640 ]
 }
 # eval_modes <sampler log> → prints a summary; fails on any observed config.php wider than 0640 or a directory
-# other than 2770 owned by the runtime, or when config.php was never observed.
+# other than 2770 owned by the runtime, or when config.php was never observed. Observations of a config.php that
+# existed BEFORE the run (up to the run's first DELETE of it) are reported separately as the inherited state;
+# everything from that DELETE on is what the run itself produced.
 eval_modes() {
   awk -v rt="${RT}:${RG}" '
     function filemode_ok(m) { return (m ~ /^[0246][04]0$/) }
+    function fields(  i) { d = "?"; f = "?"; for (i = 1; i <= NF; i++) { if ($i ~ /^D=/) d = substr($i, 3); if ($i ~ /^F=/) f = substr($i, 3) } }
+    NR == FNR { if ($1 == "I" && $4 == "config.php" && $3 ~ /DELETE/ && cut == "") cut = $2; next }
     {
-      d = ""; f = ""; name = "config.php";
-      for (i = 1; i <= NF; i++) { if ($i ~ /^D=/) d = substr($i, 3); if ($i ~ /^F=/) f = substr($i, 3) }
-      if ($1 == "I") name = $4;
-      n++;
+      fields(); name = ($1 == "I") ? $4 : "config.php"; n++;
+      pre = (cut != "" && $2 < cut);
       split(d, dd, ":");
-      if (d != "absent" && !(dd[1] == "2770" && dd[2] ":" dd[3] == rt)) { bad++; print "VIOLATION dir: " $0 }
-      if (name == "config.php" && f != "absent" && f != "") {
-        split(f, ff, ":"); seen++;
+      if (!(d == "absent" || (dd[1] == "2770" && dd[2] ":" dd[3] == rt))) { if (pre) { prebad++ } else { bad++; print "VIOLATION dir: " $0 } }
+      if (name == "config.php" && f != "absent") {
+        split(f, ff, ":");
+        if (pre) { pseen++; pmodes[ff[1]]++; if (!filemode_ok(ff[1]) || ff[2] ":" ff[3] != rt) prebad++; next }
+        seen++; modes[ff[1]]++;
         if (!filemode_ok(ff[1]) || ff[2] ":" ff[3] != rt) { bad++; print "VIOLATION config.php: " $0 }
-        modes[ff[1]]++
       }
     }
     END {
       printf "samples=%d config.php-observations=%d violations=%d modes-seen:", n, seen, bad + 0;
       for (m in modes) printf " %s(x%d)", m, modes[m];
+      printf " | inherited-before-the-run: %d observation(s)", pseen + 0;
+      for (m in pmodes) printf " %s(x%d)", m, pmodes[m];
+      if (prebad) printf " (%d wider than 0640/2770)", prebad;
       printf "\n";
       exit (bad > 0 || seen == 0) ? 1 : 0
-    }' "$1"
+    }' "$1" "$1"
 }
 
 # denial_battery <criterion> <account>... : the account cannot stat, read or include config.php, list the cache,
