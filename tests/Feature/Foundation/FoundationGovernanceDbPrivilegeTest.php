@@ -819,7 +819,7 @@ it('applies idempotently and its printed rollback restores the pre-state digest 
         ->and(fgdpDigest())->toBe($granted);
 })->skip($fgdpSkip, $fgdpSkipReason);
 
-it('matches once provisioned and granted, and notes the foreign-key actions an owner must decide (round 2, N5)', function () {
+it('matches once provisioned and granted, with every payment foreign key restricting (round 2, N5; OD-N5-1, OD-N5-3)', function () {
     fgdpUseCluster();
     fgdpMigrated();
     fgdpProvisionedAndGranted();
@@ -829,7 +829,8 @@ it('matches once provisioned and granted, and notes the foreign-key actions an o
     expect($code)->toBe(DatabasePrivilegeCheck::MATCH, $output)
         ->and($output)->toContain('DB PRIVILEGE CHECK: MATCH')
         ->and($output)->not->toContain('FAIL')
-        ->and($output)->toMatch('/NOTE  foreign key \\S+ on trx_rme_payments \\(not FULL_DML, no guard trigger\\)/');
+        ->and($output)->not->toContain('NOTE  foreign key')
+        ->and($output)->toContain('PASS  every foreign key of a table that is not FULL_DML and has no guard trigger is RESTRICT or NO ACTION on update and on delete (round 2, N5; OD-N5-3)');
 })->skip($fgdpSkip, $fgdpSkipReason);
 
 it('fails on each injected drift and matches again once it is undone', function (string $inject, string $undo, string $expected) {
@@ -964,6 +965,11 @@ it('fails on each injected drift and matches again once it is undone', function 
     'a text search configuration in public' => ['CREATE TEXT SEARCH CONFIGURATION public.fgdp_ts (COPY = pg_catalog.simple)', 'DROP TEXT SEARCH CONFIGURATION public.fgdp_ts', 'public holds text search configuration fgdp_ts'],
     'a statistics object in public' => ['CREATE STATISTICS public.fgdp_stx ON key, expiration FROM public.cache', 'DROP STATISTICS public.fgdp_stx', 'public holds statistics object fgdp_stx'],
     'an overload of a guard function name' => ['CREATE FUNCTION public.dms_append_only_guard(integer) RETURNS integer LANGUAGE sql AS $$ select 1 $$', 'DROP FUNCTION public.dms_append_only_guard(integer)', 'public holds function public.dms_append_only_guard(integer), which is not a pinned guard function'],
+    // Round 2, N5 (OD-N5-3): a foreign-key action that changes rows of a table that is
+    // not FULL_DML and has no guard trigger is DRIFT, on the payments and on any such table.
+    'a cascading key on the payments' => ['ALTER TABLE public.trx_rme_payments DROP CONSTRAINT trx_rme_payments_branch_id_foreign; ALTER TABLE public.trx_rme_payments ADD CONSTRAINT trx_rme_payments_branch_id_foreign FOREIGN KEY (branch_id) REFERENCES public.mst_branches (id) ON UPDATE CASCADE ON DELETE RESTRICT', 'ALTER TABLE public.trx_rme_payments DROP CONSTRAINT trx_rme_payments_branch_id_foreign; ALTER TABLE public.trx_rme_payments ADD CONSTRAINT trx_rme_payments_branch_id_foreign FOREIGN KEY (branch_id) REFERENCES public.mst_branches (id) ON UPDATE RESTRICT ON DELETE RESTRICT', 'foreign key trx_rme_payments_branch_id_foreign on trx_rme_payments (not FULL_DML, no guard trigger) has ON UPDATE c / ON DELETE r'],
+    'a SET NULL key on the payments' => ['ALTER TABLE public.trx_rme_payments DROP CONSTRAINT trx_rme_payments_payment_method_id_foreign; ALTER TABLE public.trx_rme_payments ADD CONSTRAINT trx_rme_payments_payment_method_id_foreign FOREIGN KEY (payment_method_id) REFERENCES public.mst_payment_methods (id) ON UPDATE RESTRICT ON DELETE SET NULL', 'ALTER TABLE public.trx_rme_payments DROP CONSTRAINT trx_rme_payments_payment_method_id_foreign; ALTER TABLE public.trx_rme_payments ADD CONSTRAINT trx_rme_payments_payment_method_id_foreign FOREIGN KEY (payment_method_id) REFERENCES public.mst_payment_methods (id) ON UPDATE RESTRICT ON DELETE RESTRICT', 'foreign key trx_rme_payments_payment_method_id_foreign on trx_rme_payments (not FULL_DML, no guard trigger) has ON UPDATE r / ON DELETE n'],
+    'a cascading key on another append-only table without a guard' => ['ALTER TABLE public.trx_rme_receipt_snapshots DROP CONSTRAINT trx_rme_receipt_snapshots_issued_by_foreign; ALTER TABLE public.trx_rme_receipt_snapshots ADD CONSTRAINT trx_rme_receipt_snapshots_issued_by_foreign FOREIGN KEY (issued_by) REFERENCES public.users (id) ON DELETE CASCADE', 'ALTER TABLE public.trx_rme_receipt_snapshots DROP CONSTRAINT trx_rme_receipt_snapshots_issued_by_foreign; ALTER TABLE public.trx_rme_receipt_snapshots ADD CONSTRAINT trx_rme_receipt_snapshots_issued_by_foreign FOREIGN KEY (issued_by) REFERENCES public.users (id) ON DELETE RESTRICT', 'foreign key trx_rme_receipt_snapshots_issued_by_foreign on trx_rme_receipt_snapshots (not FULL_DML, no guard trigger) has ON UPDATE a / ON DELETE c'],
     'a wide default privilege' => ['ALTER DEFAULT PRIVILEGES FOR ROLE ":owner" IN SCHEMA public GRANT ALL ON TABLES TO ":runtime"', 'ALTER DEFAULT PRIVILEGES FOR ROLE ":owner" IN SCHEMA public REVOKE ALL ON TABLES FROM ":runtime"; ALTER DEFAULT PRIVILEGES FOR ROLE ":owner" IN SCHEMA public GRANT SELECT ON TABLES TO ":runtime"', 'a default privilege gives the runtime INSERT on new objects of type r'],
 ])->skip($fgdpSkip, $fgdpSkipReason);
 
