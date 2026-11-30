@@ -320,9 +320,21 @@ added by their own PRs.
       (`readModeFor`-based legacy read, `outOfScope()`, `MedicalRecordPolicy`), so a JSON 404 out of scope is
       byte-identical to a 404 for an archive id that does not exist (both archive controllers' `resolve()` answer
       `abort(404, 'Not Found')`, the text `denyAsNotFound()` renders); the flag-OFF 403 keeps its message. `viewFile`
-      decides on whether `view` allowed (`Response::allowed()`), never on `=== true`. Known limit, a precondition for
-      ON: a native visit/sheet missing from route-model binding still answers JSON "No query results for model …",
-      unlike the scope's "Not Found" (doctors use the Blade pages, whose 404 bodies are identical).
+      decides on whether `view` allowed (`Response::allowed()`), never on `=== true`. The former known limit, a
+      precondition for ON — a native visit/sheet missing from route-model binding answered JSON "No query results
+      for model …", unlike the scope's "Not Found" — is **closed**: for an account the encounter scope applies to
+      (`encounterScopeAppliesTo()`), `bootstrap/app.php` maps a `ModelNotFoundException` and a
+      `NotFoundHttpException` through `DoctorPatientScopeService::notFoundFor()` to the neutral 404
+      (`neutralNotFound()`: the status text "Not Found", an HTTP 404's headers and the original exception kept as
+      the previous one, so request telemetry records the same class), so a missing visit, sheet or page and a bare
+      `abort(404)` (`RmeAmendmentActionRequest::authorize()`'s 404 before validation, which rendered an empty
+      message) answer byte for byte like a scope refusal. The flag OFF, the exempt roles, every other account and
+      a request without an account keep the framework's body; a failure while deciding renders the neutral 404,
+      never a 500. The Blade 404 pages were already identical. Measured on the visit page, the sheet version list and
+      the page image route, the response headers of the two 404s are identical too, except the per-request id;
+      other routes were not measured. Tests:
+      `tests/Feature/RME/DoctorPatientScopeNotFoundBodyTest.php` (token `DoctorPatientScope`, declared in
+      `critical_gate_mandatory_suites`).
     - **Precondition for ON (A4).** The window of item 2 counts a stale open visit (an old `registered`, `waiting`,
       `in_progress` or `cashier_pending` visit) as in service, and A2 extends that reach to every legacy archive of
       the patient; the A4 reconcile dry run must report such visits before the flag is turned ON — **done, A4**

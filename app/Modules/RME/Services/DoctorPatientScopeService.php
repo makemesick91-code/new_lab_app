@@ -12,8 +12,12 @@ use App\Services\Foundation\FeatureFlagService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\Access\Response;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Throwable;
 
 /**
  * Sprint 66.2 — Doctor RM visibility scope by assignment and visit history.
@@ -582,6 +586,42 @@ class DoctorPatientScopeService
         }
 
         return array_values($summary);
+    }
+
+    /**
+     * Rule 243 §2.10 (Existence; a precondition for ON) — a 404 as $viewer
+     * receives it. While the encounter scope applies to $viewer, every refusal
+     * out of scope is the message-less `Response::denyAsNotFound()`
+     * ({@see outOfScope()}), which renders the status text "Not Found". A record
+     * missing from route-model binding would otherwise answer "No query results
+     * for model …" and a bare `abort(404)` an empty message, so a JSON 404 for an
+     * id that does not exist could be told apart from one for an id that exists
+     * out of scope. For that account both answer the same neutral 404
+     * ({@see neutralNotFound()}), byte for byte. Unchanged for the flag OFF, the
+     * exempt roles, other accounts and a request without an account. Asked by the
+     * exception map in bootstrap/app.php, the only caller.
+     */
+    public function notFoundFor(ModelNotFoundException|NotFoundHttpException $e, ?User $viewer): Throwable
+    {
+        return $this->encounterScopeAppliesTo($viewer) ? self::neutralNotFound($e) : $e;
+    }
+
+    /**
+     * The 404 a scope refusal renders: the status text "Not Found", keeping an
+     * HTTP 404's headers and the original exception as the previous one (request
+     * telemetry records that class, as before).
+     */
+    public static function neutralNotFound(ModelNotFoundException|NotFoundHttpException $e): NotFoundHttpException
+    {
+        $text = SymfonyResponse::$statusTexts[SymfonyResponse::HTTP_NOT_FOUND];
+
+        if ($e instanceof ModelNotFoundException) {
+            return new NotFoundHttpException($text, $e);
+        }
+
+        return $e->getMessage() === $text
+            ? $e
+            : new NotFoundHttpException($text, $e->getPrevious() ?? $e, 0, $e->getHeaders());
     }
 
     /**

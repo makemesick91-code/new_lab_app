@@ -8,6 +8,7 @@ use App\Console\Commands\RefreshInventoryAnalyticsSummaryCommand;
 use App\Exceptions\ForbiddenProductionCommandException;
 use App\Http\Middleware\AttachRequestCorrelationContext;
 use App\Http\Middleware\EnsureAccountIsActive;
+use App\Models\User;
 use App\Modules\ClinicVisit\Middleware\EnsureVisitRoomAssigned;
 use App\Modules\DoctorAccess\Middleware\EnsureDoctorSessionLease;
 use App\Modules\DoctorDevice\Middleware\EnsureDoctorDeviceSession;
@@ -15,8 +16,10 @@ use App\Modules\FrontOfficeDevice\Middleware\EnsureFrontOfficeDeviceSession;
 use App\Modules\Observability\Middleware\RecordRequestTelemetry;
 use App\Modules\Observability\Services\RequestTelemetryRecorder;
 use App\Modules\Observability\Support\TelemetryCollector;
+use App\Modules\RME\Services\DoctorPatientScopeService;
 use App\Modules\RmeOnlineContext\Middleware\EnsureRmeOnlineContext;
 use App\Modules\RmeOnlineContext\Middleware\TouchOnlineContextLastSeen;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -24,6 +27,7 @@ use Spatie\Permission\Middleware\PermissionMiddleware;
 use Spatie\Permission\Middleware\RoleMiddleware;
 use Spatie\Permission\Middleware\RoleOrPermissionMiddleware;
 use Symfony\Component\ErrorHandler\Error\FatalError;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -214,6 +218,27 @@ return Application::configure(basePath: dirname(__DIR__))
             'patient_request_reference',
             'consenter_identity_number',
         ]);
+
+        // Rule 243 §2.10 (Existence; a precondition for turning
+        // `rme.doctor_encounter_scope` ON) — for an account the encounter scope
+        // applies to, a record missing from route-model binding ("No query
+        // results for model …") and a bare abort(404) render the scope's own 404
+        // text, "Not Found", so a JSON 404 for an id that does not exist cannot be
+        // told from one for an id that exists out of scope. The decision is
+        // DoctorPatientScopeService::notFoundFor(); every other account, the
+        // exempt roles and the flag OFF keep the framework's body. A failure while
+        // deciding never turns a 404 into a 500: it renders the neutral 404.
+        $encounterScopeNotFound = static function (ModelNotFoundException|NotFoundHttpException $e): Throwable {
+            try {
+                $viewer = auth()->user();
+
+                return app(DoctorPatientScopeService::class)->notFoundFor($e, $viewer instanceof User ? $viewer : null);
+            } catch (Throwable) {
+                return DoctorPatientScopeService::neutralNotFound($e);
+            }
+        };
+        $exceptions->map(ModelNotFoundException::class, $encounterScopeNotFound);
+        $exceptions->map(NotFoundHttpException::class, $encounterScopeNotFound);
 
         // FEATURE-DEV-CONSOLE-OBSERVABILITY-1 — every rendered exception passes
         // through this hook, including the ones never reported (404, 403,

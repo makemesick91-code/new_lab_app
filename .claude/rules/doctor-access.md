@@ -220,7 +220,8 @@ ceremonies and the login gate's proof mechanics belong to the sibling `.claude/r
   `viewHandwritingPage`, version pages, print), a sheet's versions and amendments ask `viewAnchorContent`
   (`RmeRecordVersionService::readAbility()`; the requester too; the book's decided on its anchor visit, so its
   own doctor keeps them after the service), the PTM banner describes only a readable
-  encounter. ON needs A4 and M3.3 released first. Source:
+  encounter; a missing record's JSON 404 reads like the scope's ("Not Found", `notFoundFor()`). ON needs A4 and
+  M3.3 released first. Source:
   `.cursor/rules/243-rme-doctor-encounter-scope-downloads-fields.mdc` §2.
 - **AIR-DAC-44** A4, flag ON only (OFF = today): `assignRoom` moves an `in_progress` visit only into the room its own
   doctor is online in, keeping the doctor (else refused; Super Admin bound in the service); a doctor change on a queued visit or a cancel ends the former
