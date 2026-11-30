@@ -1,5 +1,5 @@
 ---
-kb_status: current
+kb_status: unverified
 kb_verified_against: b560005c
 kb_updated: 2026-11-30
 ---
@@ -20,24 +20,27 @@ Back to [00-INDEX](../00-INDEX.md). Rule: `.cursor/rules/245-database-least-priv
 > This runbook authorises nothing by itself. It is the public, code-verified view of the provisioning. Where it and
 > the approved OD-R6-2 checklist differ, the checklist governs (the stricter text wins) and the difference is reported
 > as a defect of this runbook. **Today the procedure cannot be executed at all**: R6-B4 and R6-B3c are unmerged, the
-> R6-B4 follow-ups are not started, and the OD-R6-2 artefacts (generator, lint, catalog digest, host scripts) do not
-> exist in the repository (section 15).
+> R6-B4 follow-ups are not started, the standalone privilege verification (F-PB8-1) is a design pending owner approval
+> and implementation, and the OD-R6-2 artefacts (generator, lint, catalog digest, host scripts) do not exist in the
+> repository (section 15). Until F-PB8-1 exists, **every privilege verification outside a deploy is BLOCKED**.
 
 ## 1. Purpose, scope and authority
 
-**Purpose.** Prepare and verify, on production, the rule 245 four-role layout and the R6-B4 migration path:
+**Purpose.** Prepare and verify, on production, the rule 245 role layout and the R6-B4 migration path:
 
 - `<owner role>` (NOLOGIN) owns schema `public` and every application object;
 - `<migration login>` (LOGIN, local peer only) reaches `<owner role>` only through `SET ROLE`, never by inheritance;
 - `<runtime role>` (the application's database login) owns nothing and holds exactly its class grants;
-- `<read-only role>` (SELECT only) only if the approved change set lists it (rule 245 #4; backup identity change
-  deferred, A-18);
 - deploys migrate as the dedicated `<migration OS account>` through `pgsql_migrate`, behind the R6-B4 host switch.
 
 **Scope.** The migration OS account, PostgreSQL authentication for it, the role layout and its SQL, the host switch
 file, verification, rollback, interruption, the role lifecycle, administrative recovery and the abort conditions.
-**Out of scope:** BK-2 (manual-only, rule 232; never run, altered or gated here), any data change, credential
-rotation, and any change to the backup identity.
+
+**Out of scope:**
+- **The fourth role, `<read-only role>`** (rule 245 #4). This runbook gives no authentication, credential custody or
+  verification for it. If the approved change set creates it, the checklist must first add those rows.
+- BK-2 (manual-only, rule 232; never run, altered or gated here), any data change, credential rotation, and any
+  change of the backup identity (A-18).
 
 **Authority.** Owner decisions (CG-22) and the approved OD-R6-2 checklist decide what is done and when; the code at
 the SHAs below decides how the system behaves (verify a claim there before acting on it); this runbook only describes
@@ -53,9 +56,9 @@ both. A role, membership or ownership change is owner-approved provisioning, **n
 | `@0cfe0e35` | PR #716 tested head `0cfe0e358499368380f26ba3e7235b03998457ae` | R6-B3c: check 19, pinned PostgreSQL 16 baseline and per-minor delta (**not merged**) |
 
 PR #715 and PR #716 both edit `DatabasePrivilegeCheck.php`, `FoundationDbPrivilegeCheckCommand.php` and
-`FoundationGovernanceDbPrivilegeTest.php`. After their
-squash merges the line numbers move: re-verify every `@6cf14788` and `@0cfe0e35` citation against the merged SHA
-before any use, and move `kb_verified_against` with it.
+`FoundationGovernanceDbPrivilegeTest.php`. After their squash merges the line numbers move: re-verify every
+`@6cf14788` and `@0cfe0e35` citation against the merged SHA before any use. Until then this document's status is
+`unverified`.
 
 ## 2. Placeholders
 
@@ -66,7 +69,7 @@ This repository is public. No production host name, address, account, role, key,
 | `<runtime role>` | the application's database login (web, queue, timers); the `DB_USERNAME` login |
 | `<owner role>` | the NOLOGIN owner role of rule 245 |
 | `<migration login>` | the LOGIN role used only by migrations, peer-authenticated through a map (OD-R6-1) |
-| `<read-only role>` | the SELECT-only login of rule 245, only if the change set creates it |
+| `<read-only role>` | the SELECT-only login of rule 245 (out of scope, section 1) |
 | `<bootstrap superuser>` | the PostgreSQL bootstrap superuser role |
 | `<PostgreSQL OS account>` | the OS account the PostgreSQL server runs as (its name is fixed in code, `scripts/lib/r6-migrate.sh:50@6cf14788`) |
 | `<runtime OS account>`, `<runtime group>` | the application's OS identity (`deploy/runtime-identity.conf`) |
@@ -77,10 +80,14 @@ This repository is public. No production host name, address, account, role, key,
 | `<PostgreSQL socket dir>` | the **canonical** path of the server's Unix socket directory |
 | `<port>` | the server port |
 | `<map name>` | the `pg_ident` map name for the migration login |
+| `<window dir>` | the checklist's staging directory for the window: `root:root 0700`, on a trusted directory chain (section 3) |
+| `<pin dir>` | the checklist's root-only directory for the pinned pre-window dump, outside the application tree and every prune |
+| `<window tag>` | the `application_name` the forward and inverse sessions carry (section 3) |
 | `<A0 SHA>`, `<deploy-id>` | the release commit that carries every dependency, and its deploy |
 | `<environment file>` | the application's environment file (its literal name is never written in this repository) |
 
-The real values live only in the restricted evidence pack. Times are WITA (UTC+8).
+The real values live only in the restricted evidence pack. IAR-0 is the checklist's recorded production pre-state.
+Times are WITA (UTC+8).
 
 ## 3. Conventions
 
@@ -88,43 +95,76 @@ The real values live only in the restricted evidence pack. Times are WITA (UTC+8
 PROD-W (production, **inside the authorised window only**, owner-run, from staged and hash-checked artefacts); SYN-VM
 and R6-C1 (disposable, synthetic rehearsal hosts and clusters, OD-R6-2).
 
-**The held sessions.** Inside the window every production command runs from the **held root shell** (`id -u` = 0,
-`TMOUT` unset) in `<app dir>`, which has **never sourced the environment file**, while a second, independent
-superuser `psql` session is held open (OD-R6-2 row B3). Root is reached only through `<administrator account>` and
-its sudo password (rule 235); see section 13.
+**Nothing here is rehearsed.** Every command form in this runbook is a specification for the checklist's rehearsal on
+SYN-VM or R6-C1. A form is usable on production only after its rehearsal is recorded as PASS.
 
-**R1 — read-only SQL as the bootstrap superuser** (OD-R6-2 row B1 form). SQL travels on stdin, so no role name
-reaches a command line:
+**The held sessions.** Inside the window every production command runs from the **held root shell** (`id -u` = 0,
+`TMOUT` unset, `set +o history` so that role and account names stay out of root's shell history) in `<app dir>`. That
+shell has **never sourced the environment file**. A second, independent superuser `psql` session is held open beside
+it (OD-R6-2 row B3). Root is reached only through `<administrator account>` and its sudo password (rule 235); see
+section 13.
+
+**`<window dir>` trust.** `sha256sum -c` and the later read of a staged file are two separate opens, so `<window dir>`
+must be `root:root 0700` and every directory above it owned by root and not group- or other-writable, the same rule
+the switch file's directory follows (section 8).
+
+**pgsu — the superuser client, pinned to the application cluster.** Every `PG*` variable is cleared first, as
+`_dms_r6_root_psql` does (`scripts/lib/r6-migrate.sh:494,500@6cf14788`); the socket directory and port are explicit;
+the client is the pinned binary the preflight uses (`_dms_r6_pg_bindir`, `:53`), never one found through `PATH`.
+Arguments before `--` are exported into the cleared environment; SQL travels on stdin, so no role name reaches a
+command line:
 
 ```bash
-r1() { runuser -u <PostgreSQL OS account> -- env PGOPTIONS='-c default_transaction_read_only=on' \
-         /usr/lib/postgresql/16/bin/psql -X -At -v ON_ERROR_STOP=1 -d <application database> -f - ; }
+pgsu() {  # pgsu [NAME=value ...] -- <psql arguments>
+  ( for v in $(compgen -e); do case "$v" in PG*) unset "$v" ;; esac; done
+    while [ "$1" != "--" ]; do export "$1"; shift; done; shift
+    exec runuser -u <PostgreSQL OS account> -- /usr/lib/postgresql/16/bin/psql -X -v ON_ERROR_STOP=1 \
+      -h <PostgreSQL socket dir> -p <port> -d <application database> "$@" ) ; }
+r1() { pgsu PGOPTIONS='-c default_transaction_read_only=on' -- -At -f - ; }   # R1: read-only SQL (OD-R6-2 row B1 form)
+```
+
+**The R1 probe**, run first and after every PostgreSQL reload:
+
+```bash
 r1 <<'SQL'
-select current_user, rolsuper, current_setting('default_transaction_read_only') from pg_catalog.pg_roles where rolname = current_user;
+select current_user, rolsuper, current_setting('default_transaction_read_only'), current_setting('port')
+  from pg_catalog.pg_roles where rolname = current_user;
+select pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+  (select s.system_identifier from pg_catalog.pg_control_system() s)::text || '|' || pg_catalog.current_setting('data_directory'),
+  'UTF8')), 'hex');
 SQL
 ```
 
-Expected: `<bootstrap superuser>|t|on`. Re-run this probe after every PostgreSQL reload. The client is the pinned
-binary the preflight uses (`_dms_r6_pg_bindir`, `scripts/lib/r6-migrate.sh:53@6cf14788`), never one found through
-`PATH`.
+Expected: `<bootstrap superuser>|t|on|<port>`, then the cluster digest recorded at IAR-0 (it proves which cluster
+answered; no value is printed). Any difference is abort #11.
 
-**RT — application code as the runtime.** Production caches its configuration, and the deploy supplies the owner
-role's name to the check only inside its migrate step, before the cache is rebuilt
-(`scripts/deploy-vps.sh:463,580@6cf14788`; `scripts/lib/r6-migrate.sh:654-662,700-703@6cf14788`). A check run
-outside a deploy therefore needs the cache bypassed and the two names supplied through the environment (never on a
-command line):
+**V — privilege verification as the runtime outside a deploy: BLOCKED.**
 
-```bash
-( cd <app dir> && umask 027 \
-  && export APP_CONFIG_CACHE=/nonexistent/config.php DB_MIGRATE_OWNER_ROLE='<owner role>' DB_PRIVILEGE_RUNTIME_ROLE='<runtime role>' \
-  && exec runuser -u <runtime OS account> -- php artisan foundation:db-privilege-check )
-```
-
-Without the owner role name the check answers CANNOT VERIFY
-(`app/Support/Database/DatabasePrivilegeCheck.php:106-108@0cfe0e35`; roles from
-`config/runtime_privilege_classes.php:38-41@b560005c`). RT relies on Laravel reading `APP_CONFIG_CACHE` and on its
-immutable environment repository (process values win over the environment file). **RT is not yet rehearsed: rehearse
-it on SYN-VM before the window** (section 15).
+- **The defect (F-PB8-1).** The check and the grant dry run read both role names from configuration
+  (`config/runtime_privilege_classes.php:38-41@b560005c`). Production caches its configuration. The deploy removes the
+  cache before its migrate step, supplies both names only inside that step, and rebuilds the cache afterwards without
+  them (`scripts/deploy-vps.sh:463,485,580@6cf14788`; `scripts/lib/r6-migrate.sh:700-703@6cf14788`).
+- **Expected consequence** (not verified: the environment file was not read): outside a deploy the owner name is empty,
+  so the check answers CANNOT VERIFY (`app/Support/Database/DatabasePrivilegeCheck.php:106-108@0cfe0e35`) and the grant
+  dry run refuses (`app/Console/Commands/FoundationDbPrivilegeApplyCommand.php:60-66@b560005c`).
+- **Before the split the check cannot run on production at all.** The owner role does not exist yet, so the check
+  answers CANNOT VERIFY (`DatabasePrivilegeCheck.php:141-143@0cfe0e35`). The pre-split state is verified with the R1
+  probes of section 4.
+- **The required path** after R6-D is the F-PB8-1 standalone verification, design S1. It is **pending owner approval
+  and implementation** and is not in the repository. As designed, `scripts/r6-privilege-verify.sh`:
+  - runs as root, read-only, from `<app dir>`, and locks the R6-B4 constants as the deploy does;
+  - reads both names from the trusted switch file with the deploy's own reader. An absent, untrusted or malformed file,
+    switch 0, or a missing name exits 2;
+  - trust-checks the environment file but never reads its values;
+  - runs `foundation:db-privilege-check` as the runtime, with an emptied environment plus an allowlist and a fresh
+    private, uncached configuration path under `/run`. The live `bootstrap/cache` is never touched, and the path is
+    removed on every exit;
+  - exits 0 MATCH, 1 DRIFT, 2 CANNOT VERIFY; any other failure exits 2. Before R6-D it answers CANNOT VERIFY by design
+    (no switch file).
+- **Until F-PB8-1 is approved, implemented, merged, released and rehearsed, every step of this runbook that runs the
+  privilege check, the grant dry run or the runtime's `--identity` outside a deploy is BLOCKED.** It is not run, and its
+  row cannot pass (fail closed). No other invocation is a substitute; in particular, exporting the names by hand around
+  a cached configuration is not.
 
 **MG — a read-only hop as the migration account**, the same hop the preflight makes: root's environment is cleared
 before the uid switch and only an allowlist travels (`scripts/lib/r6-migrate.sh:318-336,525-546@6cf14788`):
@@ -139,22 +179,7 @@ select current_user = '<owner role>', session_user = '<migration login>', inet_s
 SQL
 ```
 
-After any MG hop, run the containment check of section 5 step M9: nothing of the account may outlive a step.
-
-**Order of execution.** Sections 5–8 are grouped by subject; the approved checklist fixes the order, which in its
-latest draft is:
-
-1. repository: R6-B4, its follow-ups, R6-B3c and every other release dependency merged (P1, P3);
-2. release `<A0 SHA>` through the normal deploy, switch absent (P2); then the read-only pre-state collection (IAR-0)
-   and the deploy freeze (P10);
-3. off production: R6-C1 built from IAR-0, F and T generated, linted and rehearsed; the host steps rehearsed on SYN-VM;
-4. the owner's OD-R6-5 decision, then the window preflight (Gate B: held sessions, staged artefacts, clients stopped,
-   backups verified);
-5. the window: F (section 7) → post-forward digest → the account, `pg_ident` and `pg_hba` (sections 5, 6) →
-   verification part 1 (section 9, steps 1–5) → the switch set to 1 and read back (section 8) → section 9, steps 6–7
-   → the application restarted → verification part 2 (section 9, step 8, smoke) → the owner's written GO or rollback
-   decision;
-6. after the window: the watch, and the freeze until the owner ends it; the first switch-1 deploy only after that.
+After any MG hop, run the containment check M9 (section 5): nothing of the account may outlive a step.
 
 **Never**, on production, in this procedure:
 
@@ -169,11 +194,36 @@ a password for the migration login, or a TCP route for it            -- never
 printing, copying or pasting any credential or environment-file value      -- never
 ```
 
+**Order of execution.** Sections 5–8 are grouped by subject. The approved checklist fixes the order; in its latest
+draft it is:
+
+1. **Repository:** R6-B4, its follow-ups (P3), R6-B3c and every other release dependency are merged (P1).
+2. **Release:** `<A0 SHA>` goes out through the normal deploy, switch absent (P2). Then the read-only pre-state
+   collection (IAR-0) and the deploy freeze (P10) start.
+3. **Rehearsal, off production:** R6-C1 is built from IAR-0. F and T are generated, linted and rehearsed. The host
+   steps are rehearsed on SYN-VM, and so is a full switch-1 deploy end to end.
+4. **Decision and preflight:** the owner's OD-R6-5 decision, then the window preflight (Gate B: held sessions, staged
+   artefacts, clients stopped, backups verified, no session `idle in transaction`).
+5. **The window**, in this order:
+   1. F (section 7), then the post-forward digest;
+   2. the account, `pg_ident` and `pg_hba` (sections 5 and 6);
+   3. only if the grants are not embedded in F, the staged `--apply`;
+   4. verification part 1 (section 9, steps 1–5);
+   5. the switch set to 1 and read back (section 8), then section 9, steps 6–7;
+   6. the application restarted, then verification part 2 (section 9, step 8, smoke);
+   7. the owner's written GO or rollback decision.
+6. **After the window:** the watch and section 9 step 9. The freeze lasts until the owner ends it. Production's first
+   switch-1 deploy comes only after that, and preferably carries no pending migration.
+
+Between F's commit and the `pg_hba` reload the old authentication rules apply to the new `<migration login>`; P9
+excludes the one way they could match it. The checklist may instead load the reject and `peer map=` lines before F: a
+rule for a role that does not exist yet is harmless.
+
 ## 4. Preconditions
 
 Each precondition is checked read-only and recorded in the restricted pack. **Any result other than the expected one
-stops the procedure** (section 14). Precondition checks on production run only under the owner's collection
-authorisation (OD-R6-2 row A24).
+is an abort** (section 14). Precondition checks on production run only under the owner's collection authorisation
+(OD-R6-2 row A24).
 
 ### P1 — The code is merged (WORKSTATION)
 
@@ -183,7 +233,8 @@ BASE=origin/feature/sprint-26-phase-26-8-stabilization-closure-go-watch-no-go-re
 for f in config/database.php app/Support/Database/MigrationConnection.php \
          app/Console/Commands/FoundationDbPrivilegeApplyCommand.php app/Console/Commands/FoundationDbPrivilegeCheckCommand.php \
          scripts/lib/r6-migrate.sh app/Support/Database/RuntimePrivilegeSurface.php \
-         tests/Fixtures/r6/pg16-runtime-baseline.txt tests/Fixtures/r6/pg16-runtime-baseline-deltas.txt; do
+         tests/Fixtures/r6/pg16-runtime-baseline.txt tests/Fixtures/r6/pg16-runtime-baseline-deltas.txt \
+         scripts/r6-privilege-verify.sh; do
   git cat-file -e "$BASE:$f" && echo "present $f" || echo "MISSING $f"
 done
 git show "$BASE:app/Console/Commands/FoundationDbPrivilegeCheckCommand.php" | grep -c -e '{--split-state ' -e '{--identity ' -e '{--print-baseline '
@@ -191,7 +242,7 @@ git show "$BASE:app/Console/Commands/FoundationDbPrivilegeCheckCommand.php" | gr
 
 Expected: every line `present`; the count is `3` (R6-B4 adds `--split-state` and `--identity`,
 `FoundationDbPrivilegeCheckCommand.php:17-18@6cf14788`; R6-B3c adds `--print-baseline`, `:26@0cfe0e35`; the merge of
-the two PRs must keep all three). Today: R6-B2b and R6-B3 present; R6-B4 and R6-B3c MISSING → **FAIL**.
+the two PRs must keep all three). Today: R6-B2b and R6-B3 present; R6-B4, R6-B3c and F-PB8-1 MISSING → **FAIL**.
 
 ### P2 — The code is released (PROD-RO)
 
@@ -203,24 +254,27 @@ the two PRs must keep all three). Today: R6-B2b and R6-B3 present; R6-B4 and R6-
    git -c safe.directory=<app dir> -C <app dir> rev-parse HEAD
    git -c safe.directory=<app dir> -C <app dir> cat-file -e HEAD:scripts/lib/r6-migrate.sh && echo r6-migrate-present
    git -c safe.directory=<app dir> -C <app dir> cat-file -e HEAD:app/Support/Database/RuntimePrivilegeSurface.php && echo surface-present
+   git -c safe.directory=<app dir> -C <app dir> cat-file -e HEAD:scripts/r6-privilege-verify.sh && echo verify-present
    ```
 
-   Expected: `<A0 SHA>`, `r6-migrate-present`, `surface-present`.
+   Expected: `<A0 SHA>`, `r6-migrate-present`, `surface-present`, `verify-present`.
 
 ### P3 — The R6-B4 follow-ups are merged and released before the switch is ever 1 (WORKSTATION + PROD-RO)
 
-The R6-B4 review left four items that must be fixed **before `DMS_R6_MIGRATOR=1` is ever written**:
+Every item below must be done **before `DMS_R6_MIGRATOR=1` is ever written**:
 
-| Item | Content |
-|---|---|
-| F1 (MEDIUM) | the account can still persist without a running process: other world-writable directories (the containment scan covers only `/tmp /var/tmp /dev/shm /run/lock`, `scripts/lib/r6-migrate.sh:56,394-401@6cf14788`), its home and the per-deploy cache directory before removal (`:678-684`), and the saved uid (`pgrep` matches effective and real uid only, `:341-348`). Preferred fix: run the step in a `systemd-run` sandbox (`RestrictSUIDSGID`, `KillMode=control-group`, `PrivateTmp`, `ProtectSystem=strict`, `ProtectHome`) |
-| F2 (LOW) | the `find` race under churn in the containment scan |
-| F3 (LOW) | `nsswitch.conf` lines with leading whitespace (`_dms_r6_local_accounts_only`, `:102-120`, matches `passwd:` only at column 1) |
-| F6 | the test gaps named by the review |
+| Item | Content | State (2026-11-30) |
+|---|---|---|
+| F1 (MEDIUM) | the account can still persist without a running process: other world-writable directories (the containment scan covers only `/tmp /var/tmp /dev/shm /run/lock`, `scripts/lib/r6-migrate.sh:56,394-401@6cf14788`), its home and the per-deploy cache directory before removal (`:678-684`), and the saved uid (`pgrep` matches effective and real uid only, `:341-348`). Preferred fix: a `systemd-run` sandbox (`RestrictSUIDSGID`, `KillMode=control-group`, `PrivateTmp`, `ProtectSystem=strict`, `ProtectHome`) | not started |
+| F2 (LOW) | the `find` race under churn in the containment scan | not started |
+| F3 (LOW) | `nsswitch.conf` lines with leading whitespace (`_dms_r6_local_accounts_only`, `:102-120`, matches `passwd:` only at column 1) | not started |
+| F6 | the test gaps named by the R6-B4 review | not started |
+| F-PB8-1 | the standalone, fail-closed privilege verification (design S1, section 3 V) | DESIGN, pending owner approval and implementation |
+| F-PB8-2 | the preflight asserts that the switch file's `DMS_PRIVILEGE_RUNTIME_ROLE` equals the `session_user` of the root-run runtime probe (`_dms_r6_root_psql`); today nothing checks that value before the migrate step uses it (section 8) | required, not implemented |
+| HF4 atomic write | the staged HF4 step writes a temporary file in `/etc/dms-r6`, fsyncs it and renames it over the switch file | required in the checklist's host script; not written |
 
 Verify: each fix commit is an ancestor of `<A0 SHA>` (`git merge-base --is-ancestor <fix commit> <A0 SHA>` exits 0) and
-its tests ran in CI on `<A0 SHA>` with zero skips (the PB-7 step prints `PB-7 ROLE SEPARATION: GO`). Today: **not
-started → FAIL**.
+its tests ran in CI on `<A0 SHA>` with zero skips (the PB-7 step prints `PB-7 ROLE SEPARATION: GO`). Today: **FAIL**.
 
 ### P4 — The PostgreSQL 16 minor is covered by the pinned baseline (PROD-RO)
 
@@ -232,16 +286,30 @@ SQL
 stat -c '%U:%G %a %F' /usr/lib/postgresql/16/bin/psql
 ```
 
-Expected: `160015` or `160016`; a client of the same minor, 16.15 or later; `root:root 755 regular file` (not a
-symlink; no group or other write anywhere up its directory chain, `scripts/lib/r6-migrate.sh:451-466@6cf14788`).
+Expected:
+- the server answers `160015` or `160016`;
+- the pinned client is of the **same minor as the server, and 16.15 or later** (the one client rule; abort #3);
+- the client is `root:root 755 regular file`, not a symlink, with no group or other write anywhere up its directory
+  chain (`scripts/lib/r6-migrate.sh:451-466@6cf14788`).
 
-Why: check 19 compares the runtime's surface with the base fixture (a fresh 16.15 initdb, `base|160015`) adjusted by
-the reviewed deltas through `reviewed-through|160016`
-(`tests/Fixtures/r6/pg16-runtime-baseline-deltas.txt:20-22@0cfe0e35`). A server outside that range prints a NOTE and
-is compared with the nearest known set, so any new catalog difference is DRIFT
-(`app/Support/Database/DatabasePrivilegeCheck.php:997-1005@0cfe0e35`); a server that is not PostgreSQL 16 is CANNOT
-VERIFY (`:158-161`). Note: the preflight itself does not check the client version (OD-R6-2 row A26 item 5 is open),
-so this manual check is the only one.
+**Why the minor matters.** Check 19 compares the runtime's surface with the base fixture, a fresh 16.15 initdb
+(`base|160015`), adjusted by the reviewed deltas through `reviewed-through|160016`
+(`tests/Fixtures/r6/pg16-runtime-baseline-deltas.txt:19-21@0cfe0e35`). A server outside that range prints a NOTE and is
+compared with the nearest known set, so any new catalog difference is DRIFT
+(`app/Support/Database/DatabasePrivilegeCheck.php:997-1005@0cfe0e35`). A server that is not PostgreSQL 16 is CANNOT
+VERIFY (`:158-161`).
+
+**The preflight does not check the client version** (OD-R6-2 row A26 item 5 is open), so this manual check is the
+only one.
+
+**The server's minor is not its catalog's minor.** The delta file itself notes that a cluster whose binaries are
+updated in place keeps the catalog its own initdb wrote. R6-C1, built from a dump, carries a fresh initdb catalog of
+its own. Before the split, check 19 cannot run on production (section 3 V), so production's built-in surface is first
+compared after F's commit. A difference there is a false DRIFT and forces rollback: the safe direction, but a lost
+window. Gate A therefore needs one of these (not yet defined; section 15):
+- a read-only comparison of production's `pg_catalog` and `information_schema` ACL surface with the baseline (a query
+  pack, or a reviewed surface-only mode that needs no owner role);
+- or the initdb minor, recorded from the cluster's creation evidence.
 
 ### P5 — `pg_stat_statements` 1.10, never moved (PROD-RO)
 
@@ -303,13 +371,19 @@ select count(*) filter (where pg_catalog.pg_get_userbyid(c.relowner) = '<runtime
 from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
 where n.nspname = 'public' and c.relkind in ('r', 'p');
 select count(*) from pg_catalog.pg_roles where rolname in ('<owner role>', '<migration login>');
+select count(*) from pg_catalog.pg_largeobject_metadata;
 SQL
 stat /etc/dms-r6/migrator.conf
 ```
 
-Expected: `runtime_owned` = `tables` > 0 (split state 0, `_dms_r6_split_sql`, `scripts/lib/r6-migrate.sh:419-435@6cf14788`);
-`0` roles; `stat` fails with `No such file or directory` (an absent switch reads as 0,
-`:196-198`). Any mix of owners is "unknown": every deploy is then refused (`:548-557`) — stop.
+Expected:
+- `runtime_owned` = `tables` > 0: split state 0 (`_dms_r6_split_sql`, `scripts/lib/r6-migrate.sh:419-435@6cf14788`).
+  Any mix of owners is "unknown", and every deploy is then refused (`:548-557`): stop.
+- `0` roles.
+- `0` large objects. Any large object needs an owner decision before Gate A: with `lo_compat_privileges=off`, a large
+  object transferred to `<owner role>` breaks the runtime's `pg_dump`, which both the scheduled backup and the
+  pre-deploy dump use.
+- `stat` fails with `No such file or directory`: an absent switch reads as 0 (`:196-198`).
 
 ### P9 — The R6-B4 host preconditions (PROD-RO)
 
@@ -317,12 +391,18 @@ Expected: `runtime_owned` = `tables` > 0 (split state 0, `_dms_r6_split_sql`, `s
 d=<app dir>; while :; do stat -c '%U:%G %a %n' "$d"; [ "$d" = / ] && break; d=$(dirname "$d"); done
 grep -nE '^[[:space:]]*(passwd|group|initgroups):' /etc/nsswitch.conf
 for a in <each account the isolation gate tests>; do env -i PATH=/usr/sbin:/usr/bin /usr/sbin/runuser -u "$a" -- true; echo "$a $?"; done
+getent passwd <migration login>
 ```
 
-Expected: every directory owned by root and not group- or other-writable (`_dms_r6_trusted_ancestry`,
-`scripts/lib/r6-migrate.sh:81-94@6cf14788`; the root-run probe checks `<app dir>`'s ancestry, `:493`); the name service
-lists only `files` and `systemd` for `passwd`, `group` and `initgroups` (`:102-120`; check the leading-whitespace form by eye, F3); every
-gate account answers `0` (the gate canary, `scripts/verify-runtime-isolation.sh:524-532@6cf14788`).
+Expected:
+- every directory is owned by root and not group- or other-writable (`_dms_r6_trusted_ancestry`,
+  `scripts/lib/r6-migrate.sh:81-94@6cf14788`; the root-run probe checks the ancestry of `<app dir>`, `:493`);
+- the name service lists only `files` and `systemd` for `passwd`, `group` and `initgroups` (`:102-120`). Check the
+  leading-whitespace form by eye (F3);
+- every gate account answers `0` (the gate canary, `scripts/verify-runtime-isolation.sh:524-532@6cf14788`);
+- `getent passwd <migration login>` prints nothing. Otherwise a local OS account named like the new login could
+  peer-authenticate as it under the old `pg_hba` rules between F and the reload. The one exception: once HF1 has run,
+  the migration OS account itself may carry that name.
 
 ### P10 — The deploy freeze holds (PROD-RO)
 
@@ -331,26 +411,51 @@ deploy freeze): no deploy, migration, provisioning or host change except the che
 `status` action names `<deploy-id>` as the latest deploy, `verify <deploy-id>` answers `DEPLOY RUNNER OK`, and
 `git -c safe.directory=<app dir> -C <app dir> rev-parse HEAD` is still `<A0 SHA>`.
 
-### P11 — Backups verified, never assumed from a schedule (PROD-RO)
+### P11 — Backups verified, never assumed (PROD-RO)
 
-1. The last scheduled database backup **completed**: proven from its own evidence (the service journal of that run and
-   the file it produced), not from the timer's next or last trigger time.
-2. The pre-window plain dump required by the approved checklist exists, is pinned outside every retention rule, and
-   verifies:
+1. **The last scheduled database backup completed.** Prove it from its own evidence (the service journal of that run
+   and the file it produced), not from a timer's trigger time.
+2. **The pre-window plain dump the checklist requires:**
+   - **Pinned and hashed by root.** It is made under the checklist and pinned root-only in `<pin dir>`. Root computes
+     its sha256 when it is made and records it in the restricted pack, as the deploy root-hashes its own dump
+     (`scripts/deploy-vps.sh:389-403@6cf14788`). Immediately before F, root re-checks it:
+     `sha256sum -c <pin dir>/<pre-window dump>.sha256` → `OK`.
+   - **Complete.** Its last line is `-- PostgreSQL database dump complete`
+     (`tail -n 1 <pin dir>/<pre-window dump>`). It is also proven by its use: R6-C1 is built from it.
+   - **Accepted by NSF-10, through a copy.** The verifier accepts only `.sql` paths under `storage/app/backups/deploy`
+     (`config/backup_governance.php:15-19@b560005c`), so it reads a copy:
+     - the copy lives in a dedicated subdirectory there, which the scheduled prune does not reach (it works at depth 1
+       only, `scripts/backup-vps.sh:61-78@b560005c`);
+     - it is written the way the deploy writes its own dump: root reads, the runtime writes (`deploy-vps.sh:397-403`).
+       Root never writes inside `storage/` (rule 233);
+     - its sha256 equals the pin's.
 
    ```bash
-   ( cd <app dir> && umask 027 && exec runuser -u <runtime OS account> -- php artisan foundation:backup-verify --path=<pre-window dump> )
+   ( cd <app dir> && umask 027 && exec runuser -u <runtime OS account> -- php artisan foundation:backup-verify \
+       --path=storage/app/backups/deploy/<window subdir>/<pre-window dump> )
    ```
 
-   Expected: decision `PASS`, exit 0 (`app/Console/Commands/FoundationBackupVerifyCommand.php:18,25-33@b560005c`).
-   Anything else is "a backup not verified" (section 14). No restore of that dump is claimed by this runbook.
+   Expected: `Decision: GO`, exit 0. Do not rely on the exit code alone:
+   - `WATCH` exits 0 too (`app/Console/Commands/FoundationBackupVerifyCommand.php:8-14,25-33@b560005c`;
+     `app/Services/Foundation/BackupVerificationService.php:111@b560005c`); WATCH and FAIL are both abort #4;
+   - NSF-10 checks only the location, the extension, a minimum size of 1,024 bytes, freshness and a 4 KiB header sniff,
+     so a truncated dump can still answer `GO`. The root digest and the completeness line are the proof.
+
+   No restore into production is claimed by this runbook.
 
 ### P12 — Governance rows (OWN)
 
-The OD-R6-5 decision is recorded, names the approved OD-R6-2 checklist by sha256 and fixes the window (WITA); every
-Gate A row is PASS; the administrator path is proven (`sudo -k; sudo -v` with the owner's password, typed by the owner
-and never recorded); the held sessions are open (section 3); the sudo-independent recovery question is decided
-(section 13). **None of these is inferred.**
+- **OD-R6-5:** the decision is recorded, names the approved OD-R6-2 checklist by sha256, and fixes the window (WITA).
+- **Gate A:** every row is PASS.
+- **Administrator path:** proven with `sudo -k; sudo -v` and the owner's password, typed by the owner and never
+  recorded.
+- **Held sessions:** open (section 3).
+- **Sudo-independent recovery:** the question is decided (section 13).
+- **BK-2 package-maker:** its database identity is recorded as NOT VERIFIED in the architecture document (section 7).
+  It is either verified read-only (by reading its unit and its script; BK-2 is not run, rule 232) or explicitly waived
+  by the owner, before the role change.
+
+**None of these is inferred.**
 
 ## 5. The migration OS account (OD-R6-1)
 
@@ -363,10 +468,10 @@ and never recorded); the held sessions are open (section 3); the sudo-independen
 | M3 | no login shell | `:143-147` | `getent passwd <migration OS account> \| cut -d: -f7` | `/usr/sbin/nologin` (or `/sbin/nologin`, `/bin/false`, `/usr/bin/false`) |
 | M4 | a locked password | operator check only | `passwd -S <migration OS account> \| awk '{print $2}'` | `L` |
 | M5 | no SSH key, and no home it owns (F1) | operator check only | `getent passwd <migration OS account> \| cut -d: -f6`; `test -e /nonexistent; echo $?`; for every `AuthorizedKeysFile` that `sshd -T` reports, no file for the account | `/nonexistent`; `1`; none |
-| M6 | a primary group of its own: no other account has it as primary group, it has no other member | `:161-166` | `getent group "$(id -g <migration OS account>)"` | the account's own group, no member list |
+| M6 | a primary group of its own: no other account has it as primary group, no second group name shares its gid, it has no other member | `:161-166` | with `g=$(id -g <migration OS account>)`: `getent passwd \| awk -F: -v g="$g" '$4 == g' \| wc -l`; `getent group \| awk -F: -v g="$g" '$3 == g' \| wc -l`; `getent group "$g" \| cut -d: -f4` | `1`; `1`; empty (or only the account itself) |
 | M7 | no supplementary group; never in `<runtime group>` (primary or supplementary, compared by number) | `:148-160` | `id -G <migration OS account>`; `id -g <migration OS account>` | the same single gid; not the runtime gid |
 | M8 | no sudoers entry | operator check only | `sudo -l -U <migration OS account>` (from the held root shell); `grep -rl -- '<migration OS account>' /etc/sudoers /etc/sudoers.d` | "… is not allowed to run sudo …"; no file |
-| M9 | nothing of it outlives a step: no process (effective or real uid), no cron, at or linger entry, no file of its uid or gid in a shared writable directory, no database session | `:365-412` (F1 widens the directory set) | `pgrep -u <uid>; pgrep -U <uid>` (exit 1 each); `ls /var/spool/cron/crontabs /var/spool/cron/atjobs /var/lib/systemd/linger`; `find / -xdev \( -uid <uid> -o -gid <gid> \) -print` per local file system; R1: `select count(*) from pg_catalog.pg_stat_activity where usename = '<migration login>';` | no process; no entry; no file; `0` |
+| M9 | nothing of it outlives a step: no process (effective or real uid), no cron, at or linger entry, no file of its uid or gid in a shared writable directory, no database session | `:365-412` (F1 widens the directory set) | `pgrep -u <uid>; pgrep -U <uid>` (exit 1 each); for each of `/var/spool/cron/crontabs /var/spool/cron/atjobs /var/lib/systemd/linger`: `find <dir> -mindepth 1 -maxdepth 1 -user <uid>` and `test -e <dir>/<migration OS account>; echo $?`; `find / -xdev \( -uid <uid> -o -gid <gid> \) -print` per local file system; R1: `select count(*) from pg_catalog.pg_stat_activity where usename = '<migration login>';` | no process; no output and `1` for each directory; no file; `0` |
 | M10 | it cannot read the environment file, `bootstrap/cache/config.php` or any private path, cannot write `bootstrap/cache` or `storage`, and can read `artisan` and `vendor/autoload.php` | `:565-587` | `env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin runuser -u <migration OS account> -- test -r <app dir>/<path>; echo $?` (and `test -w`) | `1` for every forbidden read or write; `0` for the two code files |
 | M11 | the host lists local accounts only | `:102-120` (F3 open) | P9 | `files`/`systemd` only |
 
@@ -382,9 +487,11 @@ R6-B4 tests model the account as `…::/nonexistent:/usr/sbin/nologin`):
 useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin <migration OS account>
 ```
 
-`--system` allocates no subordinate id range and leaves the password locked. The exact form, and every file it
-changes, are fixed by the approved change set (OD-R6-2 row A8) and rehearsed on SYN-VM. Then run M1–M11. No password
-is set, no key is installed, no sudoers file is written, no group membership is added, ever.
+Before it runs, the name (and, if the change set fixes them, the uid and gid) must be absent from all four account
+databases (the HF1 row of section 11). `--system` allocates no subordinate id range and leaves the password locked.
+The exact form, and every file it changes, are fixed by the approved change set (OD-R6-2 row A8) and rehearsed on
+SYN-VM. Then run M1–M11. No password is set, no key is installed, no sudoers file is written, no group membership is
+added, ever.
 
 ## 6. PostgreSQL authentication
 
@@ -408,36 +515,58 @@ database privileges already deny other databases); whether it is used is fixed b
 
 ### Steps (PROD-W, window steps HF2–HF3)
 
-1. Install the staged `pg_ident` and `pg_hba` files (sha256 checked first; content copies of the originals kept).
-2. **Validate the files on disk before any reload** (these views read the files, not the loaded rules):
+1. **Before installing:** the live `pg_hba` and `pg_ident` files, and every file they include, still equal their IAR-0
+   record (`sha256sum -c <window dir>/hba-ident-pre.sha256` → `OK` for each; the paths come from `show hba_file`,
+   `show ident_file` and `pg_hba_file_rules.file_name`). Then install the staged files (sha256 checked first) and keep
+   content copies of the originals.
+2. **Validate the files on disk before any reload.** These views read the files, not the loaded rules; `rule_number`
+   orders the rules across included files (PostgreSQL 16):
 
    ```bash
    r1 <<'SQL'
    select count(*) from pg_catalog.pg_hba_file_rules where error is not null;
    select count(*) from pg_catalog.pg_ident_file_mappings where error is not null;
    select map_name, sys_name, pg_username from pg_catalog.pg_ident_file_mappings where map_name = '<map name>';
-   select line_number, type, database, user_name, address, auth_method, options
-     from pg_catalog.pg_hba_file_rules where '<migration login>' = any(user_name) order by line_number;
+   select rule_number, type, database, user_name, address, auth_method, options
+     from pg_catalog.pg_hba_file_rules where '<migration login>' = any(user_name) order by rule_number;
    select count(*) from pg_catalog.pg_hba_file_rules r
-    where r.line_number < (select min(line_number) from pg_catalog.pg_hba_file_rules where '<migration login>' = any(user_name))
-      and ('all' = any(r.user_name) or exists (select 1 from pg_catalog.unnest(r.user_name) u where u like '+%'));
+    where r.rule_number < (select min(rule_number) from pg_catalog.pg_hba_file_rules where '<migration login>' = any(user_name))
+      and ('all' = any(r.user_name)
+           or exists (select 1 from pg_catalog.unnest(r.user_name) u where u like '+%' or u like '/%' or u like '@%'));
    SQL
    ```
 
-   Expected: `0`; `0`; exactly one row `<map name>|<migration OS account>|<migration login>`; the four lines above
-   with `peer` + `{map=<map name>}` first and three `reject`; `0` (no earlier `all` or group line can capture the
-   login). The superuser's line is the first line and equals its copy.
-3. **Abort before reloading** on any non-zero error count or any other difference: restore the copies, re-validate.
-   Never reload PostgreSQL while either view shows an error.
-4. Reload: `runuser -u <PostgreSQL OS account> -- /usr/lib/postgresql/16/bin/psql -X -At -d <application database> -c 'select pg_catalog.pg_reload_conf()'` → `t`. Re-run the R1 probe (section 3).
-5. Authentication tests (after section 7 has created the roles):
-   - positive: MG (section 3) → `t|t|t|t`;
-   - negative, wrong OS account: the MG hop with `runuser -u <runtime OS account>` instead → `FATAL:  Peer authentication failed for user "<migration login>"`, exit 2;
-   - negative, TCP: the MG hop with `PGHOST=127.0.0.1` → `FATAL:  pg_hba.conf rejects connection … user "<migration login>" …`, exit 2;
-   - negative, bare login: the MG hop with `PGOPTIONS='-c default_transaction_read_only=on'` and
+   Expected:
+   - `0` and `0`: no error in either file;
+   - exactly one map row: `<map name>|<migration OS account>|<migration login>`;
+   - the four rules above, with `peer` and `{map=<map name>}` first and three `reject` after it;
+   - `0`: no earlier `all`, group, regular-expression or file entry can capture the login.
+
+   The superuser's rule is the first rule and equals its copy.
+3. **Any non-zero error count or other difference is abort #7: stop** (section 14). Do not reload; nothing is changed
+   further. F has already committed at this point (section 3 order), so the only permitted mutation is the
+   checklist's exact inverse, whose host inverse restores these files from their copies. Anything else, including
+   restoring the copies and continuing the forward, is an owner decision.
+4. **Before the reload, prove that nothing else is pending.** A reload also applies every pending `postgresql.conf`
+   or `ALTER SYSTEM` change, so:
+   - the server configuration files, and every file they include, equal the IAR-0 manifest;
+   - `r1 <<<'select count(*) from pg_catalog.pg_file_settings where error is not null;'` → `0`;
+   - the rows of
+     `select name, sourcefile, sourceline, applied from pg_catalog.pg_file_settings where not applied order by name, seqno;`
+     equal the IAR-0 record. A row can show `applied = f` only because a later entry of the same name overrides it;
+     any other row is a stop.
+
+   Then reload: `pgsu -- -At -c 'select pg_catalog.pg_reload_conf()'` → `t`. Re-run the R1 probe (section 3).
+5. **Authentication tests** (the roles exist since F):
+   - **positive:** MG (section 3) → `t|t|t|t`;
+   - **wrong OS account:** the MG hop with `runuser -u <runtime OS account>` instead →
+     `FATAL:  Peer authentication failed for user "<migration login>"`, exit 2;
+   - **TCP:** the MG hop with `PGHOST=127.0.0.1` →
+     `FATAL:  pg_hba.conf rejects connection … user "<migration login>" …`, exit 2;
+   - **bare login:** the MG hop with `PGOPTIONS='-c default_transaction_read_only=on'` and
      `select has_schema_privilege('public', 'CREATE');` → `f` (`MigrationConnection.php:260-262@b560005c`).
 
-   Then M9. Any unexpected answer stops the procedure.
+   Then M9. Any unexpected answer is a stop.
 
 ## 7. The role layout and its SQL
 
@@ -448,78 +577,90 @@ database privileges already deny other databases); whether it is used is fixed b
 | `<owner role>` | NOLOGIN; no SUPERUSER, CREATEDB, CREATEROLE, REPLICATION, BYPASSRLS; owns schema `public` and every application object in it | `MigrationConnection.php:206-262,277-308@b560005c` (owner cannot log in, no elevated attribute; nothing in `public` owned by another role after a migration); apply refuses while a table or sequence is foreign-owned (`FoundationDbPrivilegeApplyCommand.php:193-195,225-232@b560005c`) |
 | `<migration login>` | LOGIN, no password, no elevated attribute; member of `<owner role>` WITH INHERIT FALSE, SET TRUE, ADMIN FALSE; cannot create in `public` itself | `MigrationConnection.php:206-262@b560005c` |
 | `<runtime role>` | LOGIN; no elevated attribute; never a member of `<owner role>`; member of exactly `pg_read_all_stats` and `pg_read_all_settings` WITH INHERIT TRUE; owns nothing in any database; USAGE on `public`, no CREATE anywhere, no TEMPORARY; exactly its class grants | checks 1–5, 14, 19 (`DatabasePrivilegeCheck.php:24-62,77@0cfe0e35`; expected set `RuntimePrivilegeSurface.php:307-362@0cfe0e35`) |
-| `<read-only role>` | only if the change set lists it: LOGIN, SELECT only | the owner's R6-A query pack ([database-least-privilege-r6](../architecture/database-least-privilege-r6.md), section 9) |
 | application database | owned by `<bootstrap superuser>` (N-9); no CREATE or TEMPORARY for PUBLIC; CONNECT for the runtime and the migration login | checks 5 and 6 (`DatabasePrivilegeCheck.php:491-526@0cfe0e35`) |
 | every other database | PUBLIC CONNECT and TEMPORARY revoked (template0 keeps its default; it accepts no connection) | check 5 (`:508-519`), check 19 permitted set (`RuntimePrivilegeSurface.php:401-403@0cfe0e35`) |
 | guard functions | owned by `<owner role>`, not SECURITY DEFINER, plpgsql, `proconfig` exactly `search_path=pg_catalog, pg_temp`, body sha256 as pinned; every guard trigger present and firing | check 7/11 (`DatabasePrivilegeCheck.php:94,528-597@0cfe0e35`; pins `config/runtime_privilege_classes.php:52-90@b560005c`) |
 | default privileges | after the forward, `pg_default_acl` has **zero rows** (OD-R6-2); the checks accept zero rows or the bounded floor | check 15 (`DatabasePrivilegeCheck.php:82,952-968@0cfe0e35`), permitted set (`RuntimePrivilegeSurface.php:413-417@0cfe0e35`) |
 | runtime class grants | exactly the registry's class per table and column; sequences USAGE, SELECT | check 4; `foundation:db-privilege-apply` |
 
-PB-7 is the synthetic model of this layout on a fresh cluster (`scripts/ci/r6-role-test-cluster.sh:119-139,172-194@b560005c`).
-It is **not** the production SQL: production starts from objects the runtime owns and needs an ownership transfer;
-the CI model creates the objects as the owner from the start.
+PB-7 is the synthetic model of this layout on a fresh cluster
+(`scripts/ci/r6-role-test-cluster.sh:119-139,172-194@b560005c`). It is **not** the production SQL:
+- production starts from objects the runtime owns and needs an ownership transfer; the CI model creates the objects as
+  the owner from the start;
+- PB-7 never exercises the zero-row default-privilege state. R6-C1 must.
 
 ### How the SQL is produced (never typed by hand)
 
-1. The forward **F** and its exact inverse **T** are written by the OD-R6-2 generator **G** from the recorded
-   production pre-state (IAR-0) and the approved change set (A8), off the production host, once.
-2. F and T are linted by **L**, an allowlist of statement forms (one object per statement, schema-qualified names;
-   `CREATE ROLE` without `PASSWORD`; `REASSIGN OWNED`, `DROP OWNED`, `ALTER SYSTEM`, `DISABLE TRIGGER`, any setting
-   of `session_replication_role`, `COPY` and DML always rejected).
+1. The forward **F** and its exact inverse **T** are written by the OD-R6-2 generator **G** from IAR-0 and the
+   approved change set (A8), off the production host, once.
+2. F and T are linted by **L**, an allowlist of statement forms:
+   - one object per statement, and schema-qualified names;
+   - `CREATE ROLE` without `PASSWORD`;
+   - always rejected: `REASSIGN OWNED`, `DROP OWNED`, `ALTER SYSTEM`, `DISABLE TRIGGER`, any setting of
+     `session_replication_role`, `COPY` and DML.
 3. They are rehearsed on R6-C1 (a disposable cluster whose pre-state digest equals IAR-0's), reviewed, and their
    sha256 recorded. The staged files are the rehearsed files, byte for byte.
 4. If F embeds the runtime grants, it embeds **only** the grant and revoke lines of
-   `foundation:db-privilege-apply --print-sql` at `<A0 SHA>`: never its header, `BEGIN`, the two `SET LOCAL` lines,
-   its `DO $guard$` block or `COMMIT` (`app/Support/Database/RuntimeGrantPlan.php:201-217@b560005c`; that block
-   raises unless the session is `<owner role>`).
+   `foundation:db-privilege-apply --print-sql` at `<A0 SHA>`. It never embeds that output's header, `BEGIN`, the two
+   `SET LOCAL` lines, its `DO $guard$` block or `COMMIT` (`app/Support/Database/RuntimeGrantPlan.php:201-217@b560005c`;
+   that block raises unless the session is `<owner role>`).
 
 ### What F contains (the change set decides the exact list)
 
-- `CREATE ROLE` for `<owner role>` (NOLOGIN) and `<migration login>` (LOGIN), each with explicit `NOSUPERUSER
-  NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS` and no password; `<read-only role>` only if listed.
-- Memberships: `<migration login>` in `<owner role>` WITH INHERIT FALSE, SET TRUE, ADMIN FALSE; `<runtime role>` in
+- **Session settings first:** F's first three statements are `SET LOCAL lock_timeout`, `SET LOCAL statement_timeout`
+  (the checklist's values) and `SET LOCAL search_path = pg_catalog, pg_temp`. The embedded grant lines drop
+  `--print-sql`'s own timeouts, so without these F could wait indefinitely behind a session's lock.
+- **Roles:** `CREATE ROLE` for `<owner role>` (NOLOGIN) and `<migration login>` (LOGIN), each with explicit `NOSUPERUSER
+  NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS` and no password.
+- **Memberships:** `<migration login>` in `<owner role>` WITH INHERIT FALSE, SET TRUE, ADMIN FALSE; `<runtime role>` in
   `pg_read_all_stats` and in `pg_read_all_settings`, each WITH INHERIT TRUE.
-- Ownership transfer, object by object (`ALTER <kind> <qualified name> OWNER TO <owner role>`), schema `public`
+- **Ownership transfer**, object by object (`ALTER <kind> <qualified name> OWNER TO <owner role>`), schema `public`
   included; the application database's owner set to `<bootstrap superuser>`. `pg_stat_statements`' members are not
   touched (P5).
-- `REVOKE CREATE ON SCHEMA public FROM PUBLIC`; `GRANT USAGE ON SCHEMA public TO <runtime role>`.
-- Database privileges: `REVOKE CREATE, TEMPORARY ON DATABASE <application database> FROM PUBLIC`; CONNECT for
-  `<runtime role>` and `<migration login>`; `REVOKE CONNECT, TEMPORARY … FROM PUBLIC` on **every** other database
-  that accepts connections (P6).
-- `ALTER FUNCTION <guard> SET search_path = pg_catalog, pg_temp` for every guard function, exactly that value.
-- Default privileges: every IAR-0 row removed (zero rows after F).
-- The runtime class grants (embedded lines, or the apply below).
-- **Not** in F: a revocation of any PostgreSQL built-in PUBLIC grant, of a guard function's PUBLIC EXECUTE or of a
-  row type's PUBLIC USAGE; any role or database setting beyond IAR-0; any extension change; any trigger state change.
-  Each of these would make check 19 DRIFT (section 9).
+- **Schema `public`:** `REVOKE CREATE ON SCHEMA public FROM PUBLIC`; `GRANT USAGE ON SCHEMA public TO <runtime role>`.
+- **Database privileges:** `REVOKE CREATE, TEMPORARY ON DATABASE <application database> FROM PUBLIC`; CONNECT for
+  `<runtime role>` and `<migration login>`; `REVOKE CONNECT, TEMPORARY … FROM PUBLIC` on **every** other database that
+  accepts connections (P6).
+- **Guard functions:** `ALTER FUNCTION <guard> SET search_path = pg_catalog, pg_temp` for every one, exactly that
+  value.
+- **Default privileges:** every IAR-0 row removed (zero rows after F).
+- **The runtime class grants:** either the embedded lines, or a staged `--apply` after HF3 (section 3 order).
+- **Not in F:** a revocation of any PostgreSQL built-in PUBLIC grant, of a guard function's PUBLIC EXECUTE or of a row
+  type's PUBLIC USAGE; any role or database setting beyond IAR-0; any extension change; any trigger state change. Each
+  of these would make check 19 DRIFT (section 9).
 
-F runs as **one transaction** with a precondition assertion (the catalog digest equals IAR-0) and a postcondition
-assertion (it equals the rehearsed post-state), through the held root shell:
+**Running F.** F runs as **one transaction**, with two assertions: before it, the catalog digest equals IAR-0; after
+it, the digest equals the rehearsed post-state. It is run through the held root shell, tagged so that W0 can find its
+backend (section 11). Gate B has already proven that no backup run and no other client session is active, and that no
+session is `idle in transaction`.
 
 ```bash
 sha256sum -c <window dir>/<F>.sha256
-runuser -u <PostgreSQL OS account> -- /usr/lib/postgresql/16/bin/psql -X -v ON_ERROR_STOP=1 --single-transaction \
-  -d <application database> -f - < <window dir>/<F>
+pgsu PGAPPNAME='<window tag>' -- --single-transaction -f - < <window dir>/<F>
 ```
 
 Any error rolls the whole transaction back (section 11).
 
 ### The runtime grants and the privilege check
 
-- `foundation:db-privilege-apply --apply` executes only on `pgsql_migrate` as `<owner role>`, in one transaction that
-  re-checks the grants and rolls back on any difference
+- **The apply.** `foundation:db-privilege-apply --apply` executes only on `pgsql_migrate` as `<owner role>`, in one
+  transaction that re-checks the grants and rolls back on any difference
   (`app/Console/Commands/FoundationDbPrivilegeApplyCommand.php:56-57,169-223@b560005c`). In the window its effect comes
-  from the vehicle the approved checklist stages (the embedded lines in F, or a staged run); afterwards every
-  switch-1 deploy runs it as the migration account (`scripts/lib/r6-migrate.sh:680-683@6cf14788`). It is idempotent:
-  a second apply changes nothing (`scripts/ci/r6-role-test-cluster.sh:199-201@b560005c`).
-- Dry run, read-only, through RT with `foundation:db-privilege-apply` in place of the check:
-  expected `DRY RUN: nothing is executed.`, `objects_to_change: 0`, `objects_not_owned_by_the_owner_role: 0`,
-  `apply_would_refuse: false` (`FoundationDbPrivilegeApplyCommand.php:133-163@b560005c`).
-- `foundation:db-privilege-check` through RT: exit 0, last line `DB PRIVILEGE CHECK: MATCH`, every check a `PASS`
-  line, including check 19's `PASS  the runtime's privilege surface equals the expected set exactly: the pinned
-  PostgreSQL 16 baseline, the registry and the layout (R6-B3c)` (`DatabasePrivilegeCheck.php:990@0cfe0e35`). Exit 1
-  (DRIFT) or 2 (CANNOT VERIFY) stops the procedure. A `NOTE` about the server's minor stops it too; the foreign-key
-  `NOTE` (`:1019`) is acceptable only if the owner's N5 decision says so.
+  from the vehicle the approved checklist stages: the embedded lines in F, or a staged `--apply` after HF3. Afterwards
+  every switch-1 deploy runs it as the migration account (`scripts/lib/r6-migrate.sh:680-683@6cf14788`). A staged
+  `--apply` can be repeated: a second apply changes nothing (`scripts/ci/r6-role-test-cluster.sh:199-201@b560005c`).
+  F cannot be repeated (it creates roles).
+- **The grant dry run is BLOCKED** outside a deploy (section 3 V). It would answer `objects_to_change: 0`,
+  `objects_not_owned_by_the_owner_role: 0` and `apply_would_refuse: false`
+  (`FoundationDbPrivilegeApplyCommand.php:133-163@b560005c`). A MATCH through V proves the same facts: check 4 requires
+  every class exactly, and check 3 requires that the runtime owns nothing.
+- **The privilege check is BLOCKED** until V exists. Through V, the expected result is:
+  - exit 0, last line `DB PRIVILEGE CHECK: MATCH`, and every check a `PASS` line;
+  - among them, check 19's `PASS  the runtime's privilege surface equals the expected set exactly: the pinned PostgreSQL
+    16 baseline, the registry and the layout (R6-B3c)` (`DatabasePrivilegeCheck.php:990@0cfe0e35`).
+
+  Exit 1 (DRIFT), exit 2 (CANNOT VERIFY) or a `NOTE` about the server's minor is a stop. The foreign-key `NOTE` (`:1019`)
+  is acceptable only if the owner's N5 decision says so.
 
 ## 8. The host switch file
 
@@ -528,13 +669,27 @@ Any error rolls the whole transaction back (section 11).
 | Path | `/etc/dms-r6/migrator.conf`, fixed in code (`:44`), never taken from the environment or the environment file; the constants are made read-only after sourcing (`:70-74`; `scripts/deploy-vps.sh:260`, `scripts/rollback-vps.sh:294`) |
 | Absent | reads as switch 0: today's behaviour (`:196-198`) |
 | Type | a regular file, not a symlink; opened once and the open file is checked (`:199-211`) |
-| Owner and mode | owner uid 0 (`_dms_r6_trusted_uid`, `:48`); mode with no group write, no group execute and nothing for others, i.e. **0640 at most** (`:213-217`). Use `root:root 0600` |
-| Directories above | every directory up to `/` owned by root and not group- or other-writable, unless sticky (`:218-222`, `:81-94`). Use `/etc/dms-r6` as `root:root 0700` |
+| Owner and mode | owner uid 0 (`_dms_r6_trusted_uid`, `:48`); the code accepts any mode without group write, group execute or any bit for others (`mode & 037` = 0, `:213-217`), and does not check the group. **This runbook requires exactly `root:root 0600`** |
+| Directories above | every directory up to `/` owned by root and not group- or other-writable, unless sticky (`:218-222`, `:81-94`). This runbook requires `/etc/dms-r6` as `root:root 0700` |
 | Format | read, never sourced: blank lines and `#` comments; otherwise `KEY=value` (`:226-243`) |
 | Keys | only `DMS_R6_MIGRATOR DMS_R6_MIGRATION_OS_USER DMS_MIGRATE_SOCKET_DIR DMS_MIGRATE_PORT DMS_MIGRATE_DATABASE DMS_MIGRATE_USERNAME DMS_MIGRATE_OWNER_ROLE DMS_PRIVILEGE_RUNTIME_ROLE` (`:60`); each at most once (`:234-237`) |
-| Values | non-empty, only `[A-Za-z0-9_./-]` (`:239-241`); `DMS_R6_MIGRATOR` is `0` or `1` (`:245-249`); with `1` every key is required (`:251-256`), the socket directory absolute and the port numeric (`:257-258`) |
-| Socket directory | its own canonical path (`readlink -f` equals it; `:273-277`). On a Debian-family host that is `/run/postgresql`: `/var/run/postgresql` is refused because `/var/run` is a symlink. The socket must be owned by `<PostgreSQL OS account>` (`:283-292`) in a directory owned by root or that account, never other-writable (`:293-306`) |
-| Any refusal | NOT GO before the deploy's first mutation (`scripts/deploy-vps.sh:252-266@6cf14788`), and the rollback guard refuses every target (`r6-migrate.sh:723`) |
+| Values | non-empty, only `[A-Za-z0-9_./-]` (`:239-241`); `DMS_R6_MIGRATOR` is `0` or `1` (`:245-249`); with `1` every key is required (`:251-256`), the socket directory absolute and the port numeric (`:257-258`). **The reader checks shape, not content:** a well-formed wrong value, or a file cut short inside its last value, is accepted |
+| Socket | its directory is given by its own canonical path (`readlink -f` equals it, `:273-277`); on a Debian-family host that is `/run/postgresql`, and `/var/run/postgresql` is refused because `/var/run` is a symlink. The socket is owned by `<PostgreSQL OS account>` (`:283-292`). The directory is owned by root or that account and is not other-writable; it may be group-writable only when its group's gid is in neither `id -G <migration OS account>` nor `id -G <runtime OS account>` (`:298-305`; the packaged Debian directory is group-writable and setgid, and passes when neither account is in its group). Its ancestors are owned by root or that account and are not group- or other-writable unless sticky (`:294-297`) |
+| A refusal | NOT GO before the deploy's first mutation (`scripts/deploy-vps.sh:252-266@6cf14788`); the preflight changes nothing except that it kills a lingering process of the migration account before refusing (`r6-migrate.sh:369-385`). An untrusted file also makes the rollback guard refuse every target (`:723`) |
+
+**One value is checked by nothing before it is used.** The preflight proves the socket, port, database, login and owner
+role through the migration connection (`:525-546`). It never checks `DMS_PRIVILEGE_RUNTIME_ROLE`, which the migrate
+step uses in the apply's allowlist (`:659`) and in the final check (`:701`). Suppose the value is a well-formed wrong
+one, naming another plain login:
+- it passes the apply's own guard (`FoundationDbPrivilegeApplyCommand.php:175-182@b560005c`);
+- the apply then grants and commits that role's class grants;
+- only after that does the final check answer CANNOT VERIFY, and the deploy end NOT GO.
+
+Three things close this gap:
+- the read-back below proves the content, not only the shape;
+- **F-PB8-2** (P3) must be implemented before the first switch-1 deploy;
+- V (once it exists) proves the value: it feeds the check from the file, and the check refuses unless the session's
+  login equals the configured runtime role (`DatabasePrivilegeCheck.php:135-137@0cfe0e35`).
 
 Content with switch 1 (placeholders only here):
 
@@ -561,48 +716,72 @@ again in the migrate step `:634-637`):
 | 1 | 1 | migrates as the migration account through `pgsql_migrate`, applies the grants, checks MATCH |
 | any | unknown (a mix, or unreadable) | refused |
 
-Consequences: **set the switch to 1 only after R6-D is verified** (OD-R6-2: after the post-forward digest and the SQL
-and host verification of W2 part 1, at step HF4, before the application restarts). Between F's commit and HF4 every
-deploy is refused, which is safe while frozen. After the inverse, the switch returns to its recorded pre-state
-(absent), or every deploy is refused.
+**When to set the switch to 1:** only after R6-D is verified. In OD-R6-2 terms that is step HF4, after the post-forward
+digest and the SQL and host verification of W2 part 1, and before the application restarts.
 
-Read-back after HF4 (PROD-W, read-only):
+Consequences:
+- between F's commit and HF4 every deploy is refused, which is safe while frozen;
+- after the inverse, the switch returns to its recorded pre-state (absent), or every deploy is refused.
+
+The staged HF4 step writes the file atomically: a temporary file in `/etc/dms-r6`, fsync, rename (P3).
+
+**Read-back after HF4** (PROD-W, read-only; counts only, no value printed):
 
 ```bash
 stat -c '%U:%G %a %F %n' /etc/dms-r6 /etc/dms-r6/migrator.conf
+( cd /etc/dms-r6 && sha256sum -c <window dir>/migrator.conf.sha256 )
 grep -vE '^(#|$)' /etc/dms-r6/migrator.conf | cut -d= -f1 | sort | uniq -c
-grep -cvE '^(#.*)?$|^(DMS_R6_MIGRATOR|DMS_R6_MIGRATION_OS_USER|DMS_MIGRATE_SOCKET_DIR|DMS_MIGRATE_PORT|DMS_MIGRATE_DATABASE|DMS_MIGRATE_USERNAME|DMS_MIGRATE_OWNER_ROLE|DMS_PRIVILEGE_RUNTIME_ROLE)=[A-Za-z0-9_./-]+$' /etc/dms-r6/migrator.conf
+grep -cx 'DMS_R6_MIGRATOR=1' /etc/dms-r6/migrator.conf
+grep -cxFf <window dir>/migrator.conf.expected-lines /etc/dms-r6/migrator.conf
 readlink -f <PostgreSQL socket dir>
 ```
 
-Expected: `root:root 700 directory`, `root:root 600 regular file`; eight keys with count `1`; `0`; the configured
-socket directory, unchanged.
+Expected:
+- `root:root 700 directory` and `root:root 600 regular file`;
+- `migrator.conf: OK`: the installed file equals the rehearsed staged file, whose digest is recorded;
+- eight keys, each with count `1`;
+- `1`;
+- `8`: every `KEY=value` line equals the restricted pack's expected line;
+- the configured socket directory, unchanged.
 
 ## 9. Verification after provisioning
 
-Run in this order; record every output in the restricted pack. Any unexpected result is an abort (section 14) and,
-inside the window, means rollback (W3: any W1 or W2 FAIL means rollback, without diagnosing first).
+Run in this order; record every output in the restricted pack. Any unexpected result is an abort (section 14). Inside
+the window, the owner's W3 rule applies: any W1 or W2 FAIL means rollback, without diagnosing first. **Steps 3, 4 and
+the runtime side of step 6 are BLOCKED until F-PB8-1 exists** (section 3 V), so W2 cannot pass today.
 
-1. **Post-forward digest** (W1): F's postcondition passed and the catalog digest from a new session equals the
+1. **Post-forward digest** (W1): F's postcondition passed, and the catalog digest from a new session equals the
    rehearsed post-state.
-2. **Split state** through RT with `foundation:db-privilege-check --split-state` → `split=1`, exit 0
-   (`FoundationDbPrivilegeCheckCommand.php:31-37@6cf14788`).
-3. **Grant dry run** (section 7) → `objects_to_change: 0`.
-4. **Privilege check** through RT → `DB PRIVILEGE CHECK: MATCH` with check 19 PASS (section 7).
-5. **Authentication** (section 6 step 5) → all four answers as expected; then M9.
-6. **The preflight, verified dry** (after the switch is set to 1, before any deploy). The repository has no standalone preflight entry
-   point; its checks are re-proven one by one, read-only:
+2. **Split state**, read-only through R1 with the P8 query: `runtime_owned` = `0` and `tables` > 0 (split state 1);
+   `<owner role>` and `<migration login>` exist.
+3. **Grant dry run: BLOCKED** (section 7).
+4. **Privilege check through V: BLOCKED.** Expected once available: `DB PRIVILEGE CHECK: MATCH` with check 19 PASS
+   (section 7).
+5. **Authentication** (section 6 step 5): all four answers as expected; then M9.
+6. **The preflight, verified dry** (after the switch is set to 1, before any deploy). The repository has no standalone
+   preflight entry point, so its checks are re-proven one by one, read-only:
 
    | Preflight function (`scripts/lib/r6-migrate.sh@6cf14788`) | Read-only proof | Expected |
    |---|---|---|
-   | `dms_r6_switch_read` (`:175-180`) | the read-back of section 8 and M1–M8, M11 | as stated |
-   | `_dms_r6_socket_check` (`:271-307`) | `readlink -f`; `stat -c '%U %a %F' <PostgreSQL socket dir>/.s.PGSQL.<port>`; the ancestry loop of P9 on the socket directory | canonical; owned by `<PostgreSQL OS account>`, a socket; no foreign-writable directory |
+   | `dms_r6_switch_read` (`:175-180`) | the section 8 read-back, M1–M8 and M11 | as stated |
+   | the runtime-role value (not checked by the preflight today; F-PB8-2) | V fed from the file (**BLOCKED**) | MATCH |
+   | `_dms_r6_socket_check` (`:271-307`) | `readlink -f <PostgreSQL socket dir>`; `stat -c '%U %G %a %F' <PostgreSQL socket dir> <PostgreSQL socket dir>/.s.PGSQL.<port>`; `id -G <migration OS account>`; `id -G <runtime OS account>`; the P9 ancestry loop started at the socket directory's parent | as the section 8 socket row states |
    | `_dms_r6_no_migrator_process` (`:365-412`) | M9 | nothing |
    | `_dms_r6_migrator_isolated` (`:565-587`) | M10 | as stated |
-   | `_dms_r6_migration_connection_check` (`:525-546`) | MG with `select s.system_identifier::text, pg_catalog.current_database()::text, extract(epoch from pg_catalog.pg_postmaster_start_time())::bigint::text from pg_catalog.pg_control_system() s;` piped to `sha256sum`, and the same query through R1 piped to `sha256sum` | equal digests (no value printed); the positive MG test `t|t|t|t` |
-   | `_dms_r6_state_agrees` (`:548-557`) | step 2 and the switch read-back | `split=1` and `DMS_R6_MIGRATOR=1` |
+   | `_dms_r6_migration_connection_check` (`:525-546`), compared as the migrate step compares it (`:667-673`) | **runtime side** (**BLOCKED** outside a deploy): the runtime's `foundation:db-privilege-check --identity` line. **Migration side:** MG with the query below. Compare the two in the shell (`[ "$r" = "$m" ] && echo same-instance`) without printing either | `same-instance`, and the positive MG test `t\|t\|t\|t` |
+   | `_dms_r6_state_agrees` (`:548-557`) | step 2 and the switch read-back | split state 1 and `DMS_R6_MIGRATOR=1` |
 
-   Then M9 again. The authoritative run of `dms_r6_preflight` is the first deploy after the freeze ends, which refuses
+   The migration side computes the same digest as `DatabasePrivilegeCheck::identity()`
+   (`app/Support/Database/DatabasePrivilegeCheck.php:215-225@6cf14788`):
+
+   ```sql
+   select 'identity=' || pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+     'r6-b4-identity|' || (select s.system_identifier from pg_catalog.pg_control_system() s)::text
+     || '|' || extract(epoch from pg_catalog.pg_postmaster_start_time())::bigint::text
+     || '|' || pg_catalog.current_database()::text, 'UTF8')), 'hex');
+   ```
+
+   Then M9 again. The authoritative run of `dms_r6_preflight` is the first deploy after the freeze ends. It refuses
    before its first mutation if any of these fails (`scripts/deploy-vps.sh:252-266@6cf14788`).
 7. **Isolation gate** (read-only):
 
@@ -612,18 +791,28 @@ inside the window, means rollback (W3: any W1 or W2 FAIL means rollback, without
      --additional-forbidden-users <migration OS account> --require-host
    ```
 
-   Expected: exit 0, no `FAIL`, no `SKIP` for complete account enumeration, and in particular: `no other account has
-   '<runtime group>' as its primary group` and `no other group name shares the gid of '<runtime group>'`
-   (`scripts/verify-runtime-isolation.sh:217-238@6cf14788`); `<path> carries no extended ACL` for every private path
-   (`:479-493`; the release removes extended ACLs inside the declared private trees only,
-   `scripts/lib/runtime-privsep.sh:374-375@6cf14788`); for `<migration OS account>`: the canary passes and it cannot
-   read the environment file, cannot read or traverse any private path and cannot read `bootstrap/cache/config.php`
-   (`:524-566`). The deploy and the rollback add the account to the forbidden list only while the switch is 1
+   Expected: exit 0, no `FAIL`, and no `SKIP` for complete account enumeration. In particular:
+   - `no other account has '<runtime group>' as its primary group` and `no other group name shares the gid of
+     '<runtime group>'` (`scripts/verify-runtime-isolation.sh:217-238@6cf14788`);
+   - `<path> carries no extended ACL` for every private path (`:479-493`). The release removes extended ACLs inside the
+     declared private trees only (`scripts/lib/runtime-privsep.sh:374-375@6cf14788`);
+   - for `<migration OS account>`: the canary passes, and the account cannot read the environment file, cannot read or
+     traverse any private path, and cannot read `bootstrap/cache/config.php` (`:524-566`).
+
+   The deploy and the rollback add the account to the forbidden list only while the switch is 1
    (`scripts/deploy-vps.sh:628`, `scripts/rollback-vps.sh:510-517@6cf14788`).
 8. **The owner's read-only R6-A pack** ([database-least-privilege-r6](../architecture/database-least-privilege-r6.md),
-   section 9) as the runtime: every runtime attribute false except login (inherit as recorded), no membership in
-   `<owner role>`, zero objects owned by the runtime, zero UPDATE/DELETE/TRUNCATE on append-only tables, every guard
-   trigger `tgenabled = 'O'`. Then smoke (W2 part 2).
+   section 9), run as the architecture document prescribes. Expected:
+   - every runtime attribute false except login (inherit as recorded);
+   - no membership in `<owner role>`;
+   - zero objects owned by the runtime;
+   - zero UPDATE, DELETE or TRUNCATE on append-only tables;
+   - every guard trigger `tgenabled = 'O'`.
+
+   Then smoke (W2 part 2).
+9. **After the window** (the watch): the next scheduled backup completed, proven as P11 item 1 states, and the deploy's
+   pre-deploy dump (`scripts/deploy-vps.sh:389-403@6cf14788`) succeeds at the first deploy after the freeze. Both run
+   with the runtime's credentials, after the ownership transfer.
 
 ### False-DRIFT behaviours (safe direction)
 
@@ -635,6 +824,7 @@ approved forward; if one appears, **stop** (section 14).
 |---|---|---|
 | a hardening `REVOKE` of a PostgreSQL built-in PUBLIC grant (a `pg_catalog` function, a language, a system view) | `surface: missing <baseline line>` | the pinned baseline line is required; removing it is a reviewed baseline change, not a provisioning step |
 | `REVOKE` of a guard function's PUBLIC EXECUTE or of a table row type's PUBLIC USAGE | `surface: missing function\|public.<guard>()\|EXECUTE\|PUBLIC\|NO` or `type\|public.<table>\|USAGE\|PUBLIC\|NO` | the expected set requires these PostgreSQL defaults (`RuntimePrivilegeSurface.php:350-361@0cfe0e35`); a trigger function cannot be called directly |
+| the runtime's CONNECT on the application database, or its USAGE on `public`, held only through PUBLIC | `surface: missing database\|CURRENT_DATABASE\|CONNECT\|RUNTIME\|NO` or `surface: missing schema\|public\|USAGE\|RUNTIME\|NO` | the expected set requires both as direct grants (`RuntimePrivilegeSurface.php:367-368@0cfe0e35`) |
 | `pg_stat_statements` at a version other than 1.10 | extra or missing extension-member lines | the baseline pins 1.10 (P5) |
 | monitoring memberships other than exactly the two, WITH INHERIT TRUE | `surface: missing membership\|pg_read_all_stats\|INHERIT\|RUNTIME\|NO` (or an extra membership); check 2 also flags a SET-only membership | D-Q1 allows exactly these two, inherited; SET is optional |
 | a default-privilege row that narrows a built-in default and lists the entries it keeps (for example PUBLIC EXECUTE on new functions), or any default privilege beyond the floor | `surface: extra default privilege\|…` and check 15 | the forward leaves zero rows |
@@ -642,7 +832,7 @@ approved forward; if one appears, **stop** (section 14).
 | a redundant direct grant to the runtime that duplicates a PUBLIC default (for example USAGE on `pg_catalog`) | `surface: extra …\|RUNTIME\|…` | the surface is exact; a duplicate is an extra item |
 | PUBLIC CONNECT or TEMPORARY left on `postgres`, `template1` or another database, or PUBLIC TEMPORARY on the application database | `surface: extra database\|…\|PUBLIC\|NO` and check 5 | the forward revokes them on every other database |
 | a runtime grant or ownership in another database | `surface: extra object in another database\|OTHER_DATABASE …` | P6 |
-| a server minor outside `160015`–`160016` | a `NOTE` about the minor, then DRIFT on any catalog difference | P4; a new minor needs a reviewed delta PR |
+| a server minor outside `160015`–`160016`, or a catalog written by an older initdb | a `NOTE` about the minor, or DRIFT on any built-in difference | P4; a new minor needs a reviewed delta PR |
 
 The reverse is also accepted by design: the runtime can always make the check report DRIFT (for example by creating a
 large object it then owns). That stops a deploy, the safe direction; it never yields a false MATCH
@@ -652,122 +842,188 @@ large object it then owns). That stops a deploy, the safe direction; it never yi
 
 1. **A code rollback never undoes roles.** `scripts/rollback-vps.sh` rolls code back only (CG-15); the layout, the
    memberships and the switch stay.
-2. **While split, a code rollback below R6-B4 is refused.** The guard reads the switch first (an untrusted file
-   refuses every target), allows a target that carries `scripts/lib/r6-migrate.sh`, refuses when the switch is 1, and
-   otherwise probes the split state read-only without application code; it refuses before the backup and the checkout
-   (`scripts/lib/r6-migrate.sh:720-738@6cf14788`, called at `scripts/rollback-vps.sh:287-298@6cf14788`). Such a target
-   would migrate as the runtime, which can no longer create anything. Note: the guard runs after the rollback's
-   privilege-separation preflight and trust check (`rollback-vps.sh:260,264@6cf14788`), not before every mutation
-   (OD-R6-2 row A12 item 1 is open).
-3. **The privilege inverse is OD-R6-2's exact inverse, never improvised.** T reverses every difference inside the
-   digest scope (T1: owners, ACL entries with their grantors, default privileges, memberships, function settings,
-   role and database settings, database grants) and then drops exactly the roles R6-D created, each behind a guard
-   (T2), in **one transaction**, with precondition "digest = post-state" and postcondition "digest = IAR-0". It runs
-   through the held root shell exactly like F. The host inverse restores the switch file to its recorded pre-state
-   (absent), then `pg_hba`/`pg_ident` from their copies (validated, reloaded, R1 probe re-run), then removes
-   `<migration OS account>` only after proving it owns no file and runs no process. Order on a rollback: client stop
-   re-established, switch restored, T, the authentication files, the account, the manifest compared, then the
-   post-inverse state (digest = IAR-0; the restore tooling classifies the cluster as pre-split; smoke).
-4. **Not an inverse:** `foundation:db-privilege-apply --print-sql --rollback` prints only the runtime grants' inverse,
-   without the grantor, and only prints (`FoundationDbPrivilegeApplyCommand.php:23-24,52-53@b560005c`;
-   `RuntimeGrantPlan.php:30-33@b560005c`). `REASSIGN OWNED` moves ownership only and also reassigns databases the role
-   owns: it is an emergency fallback under the owner's NEITHER procedure, with its residual difference recorded, and
-   never the rollback. The architecture document's REASSIGN-based outline
-   ([database-least-privilege-r6](../architecture/database-least-privilege-r6.md), section 8) is superseded for
-   execution by the OD-R6-2 exact inverse.
+2. **While split, a code rollback below R6-B4 is refused.** The guard (`scripts/lib/r6-migrate.sh:720-738@6cf14788`,
+   called at `scripts/rollback-vps.sh:287-298@6cf14788`):
+   - reads the switch first; an untrusted file refuses every target;
+   - allows a target that carries `scripts/lib/r6-migrate.sh`;
+   - refuses when the switch is 1;
+   - otherwise probes the split state read-only, without application code;
+   - refuses before the backup and the checkout.
+
+   Such a target would migrate as the runtime, which can no longer create anything. Note: the guard runs after the
+   rollback's privilege-separation preflight and trust check (`rollback-vps.sh:260,264@6cf14788`), not before every
+   mutation (OD-R6-2 row A12 item 1 is open).
+3. **The privilege inverse is OD-R6-2's exact inverse, never improvised.** It is one transaction, run through `pgsu`
+   with `PGAPPNAME='<window tag>'` exactly like F:
+   - **T1** reverses every difference inside the digest scope: owners, ACL entries with their grantors, default
+     privileges, memberships, function settings, role and database settings, database grants;
+   - **T2** then drops exactly the roles R6-D created, each behind a guard;
+   - its precondition is "digest = post-state", its postcondition "digest = IAR-0".
+
+   **The host inverse**, in the checklist's order around T:
+   - the switch file returns to its recorded pre-state (absent);
+   - `pg_hba` and `pg_ident` are restored from their copies, validated, reloaded, and the R1 probe re-run;
+   - `<migration OS account>` is removed, only after proving that it owns no file and runs no process.
+
+   **Order on a rollback:**
+   1. the client stop is re-established;
+   2. the switch is restored;
+   3. T;
+   4. the authentication files;
+   5. the account;
+   6. the manifest is compared;
+   7. the post-inverse state is proven (digest = IAR-0; the restore tooling classifies the cluster as pre-split;
+      smoke);
+   8. the client restore.
+4. **Not an inverse:**
+   - `foundation:db-privilege-apply --print-sql --rollback` only prints, and covers only the runtime grants' inverse,
+     without the grantor (`FoundationDbPrivilegeApplyCommand.php:23-24,52-53@b560005c`;
+     `RuntimeGrantPlan.php:30-33@b560005c`).
+   - `REASSIGN OWNED` moves ownership only, and also reassigns the databases the role owns. It is an emergency fallback
+     under the owner's NEITHER procedure, with its residual difference recorded, and never the rollback.
+   - The architecture document's REASSIGN-based outline
+     ([database-least-privilege-r6](../architecture/database-least-privilege-r6.md), section 8) is superseded for
+     execution by the OD-R6-2 exact inverse.
 5. **Validity.** T is valid only while production's digest equals the post-state. After the first change inside the
    digest scope (for example the first switch-1 deploy that migrates), only a forward fix or the owner's fallback
    remains; a post-window inverse needs the checklist's mini Gate B first.
 
 ## 11. Interrupted execution
 
-"Detect" commands are read-only. A reboot at any point goes to the checklist's after-reboot procedure first
-(re-establish the client stop, the locks and the held sessions), then to the state classification (W0).
+"Detect" commands are read-only. A reboot at any point goes to the checklist's after-reboot procedure first, then to
+W0. That procedure re-establishes the client stop, the locks and the held sessions; it runs only under the approved
+checklist.
 
-| Step | Atomic? | What an interruption can leave | Detect | The only permitted continuations |
-|---|---|---|---|---|
-| Gate B (held sessions, staging, client stop) | no | some clients stopped, staged files present | the host manifest against its pre-state; unit states | restore every client that was stopped, then the Gate B abort disposition; never the forward |
-| HF1 account | no (several account files) | no account; a conforming account; a partial or non-conforming one | `getent passwd <migration OS account>`, `getent group …`, M1–M11 | absent: re-run HF1; conforming: continue; anything else: stop, owner decision; removal only as the host inverse states |
-| HF2 `pg_ident`, HF3 `pg_hba` before reload | no | old or new file on disk, not loaded; a malformed file | sha256 against the staged file and the copy; the error counts of section 6 | install the staged file again, or restore the copy; **never reload with an error** |
-| HF3 reload | yes (server side) | new rules active, or the old ones kept if the files were invalid | R1 probe; section 6 step 5 | proceed only if both tests pass; otherwise restore the copies, re-validate, reload, R1 probe |
-| F (forward SQL) | **yes**, one transaction | PRE (rolled back) or POST (committed); a connection lost at commit leaves it unknown until classified | W0: the digest from a new session, plus both split definitions (owner-role existence and `--split-state`) | PRE: retry only as W0 allows, with the cause recorded, before the latest forward start, else close the window; POST: continue at W1/W2 or decide rollback; NEITHER: stop every change, owner decision (checklist NEITHER procedure) |
-| runtime grants (in F, or `--apply`) | **yes**, one transaction with an in-transaction re-check (`FoundationDbPrivilegeApplyCommand.php:184-213@b560005c`) | all or nothing | the dry run (`objects_to_change`) | re-run the staged vehicle; it is idempotent |
-| HF4 switch file | no (a file write) | absent, old, new or truncated file; a malformed or incomplete file is refused by every reader (fail closed) | section 8 read-back | GO path: write the staged file again; rollback path: restore the recorded pre-state |
-| application restart and smoke (W2 part 2) | no | the application serving on the split database | smoke, RT check | any FAIL means rollback (W3) |
-| T (inverse SQL) | **yes**, one transaction | POST (rolled back) or PRE | as F | as F; NEITHER: owner decision |
-| host inverse | no | some host entries restored | the manifest against its pre-state | finish the remaining host-inverse steps from the content copies |
-| the first switch-1 deploy (after the freeze) | no (runner steps; each migration in its own transaction; the apply one transaction) | some migrations applied; the deploy NOT GO before smoke if the apply or the check failed (`scripts/lib/r6-migrate.sh:676-707@6cf14788`) | the operator's `verify <deploy-id>`; RT check; `migrate:status` through RT | the deploy runbooks' recovery ([vps-deploy-evidence-timeout-recovery-runbook](vps-deploy-evidence-timeout-recovery-runbook.md), [vps-deploy-rollback-runbook](vps-deploy-rollback-runbook.md)); never a hand-run migrate; never switch 0 to get past a refusal (refused while split) |
+Column "Without a new owner decision" applies the definition of stop (section 14):
+- before F has committed, nothing further;
+- after F has committed, only the exact inverse.
+
+Column "Options the owner may order" lists what the owner can choose; the operator never picks one alone.
+
+**W0 (state classification) begins with the orphan check.** A client lost while F or T runs, or while COMMIT is in
+flight, can leave the backend running, holding locks, and possibly still committing. Before the digest is read, all of
+these must answer `0`:
+
+```bash
+r1 <<'SQL'
+select count(*) from pg_catalog.pg_stat_activity where application_name = '<window tag>';
+select count(*) from pg_catalog.pg_locks where not granted;
+select count(*) from pg_catalog.pg_prepared_xacts;
+SQL
+```
+
+A non-zero answer means wait and re-read. Ending a backend is a mutation and an owner decision. Only after three
+zeros is the digest read from a new session (PRE = IAR-0, POST = post-state, or NEITHER), with both split
+definitions: whether the owner role exists, and the split state of P8.
+
+| Step | Atomic? | What an interruption can leave | Detect | Without a new owner decision | Options the owner may order |
+|---|---|---|---|---|---|
+| Gate B (held sessions, staging, client stop) | no | some clients stopped, staged files present | the host manifest against its pre-state; unit states | nothing (F has not run) | the checklist's client restore and Gate B abort disposition |
+| F (forward SQL) | **yes**, one transaction | PRE (rolled back) or POST (committed); an orphaned backend may still hold locks or commit | W0 | PRE: nothing. POST: the exact inverse (the W3 rule) | PRE: retry F (it is **not** idempotent, so only from PRE, after a new W0, before the latest forward start) or close the window. POST: continue at W1/W2. NEITHER: the owner's NEITHER procedure |
+| runtime grants embedded in F | as F | as F | as F | as F | as F |
+| runtime grants by a staged `--apply` | **yes**, one transaction with an in-transaction re-check (`FoundationDbPrivilegeApplyCommand.php:184-213@b560005c`) | all or nothing | V (**BLOCKED**), or the digest | the exact inverse | re-run it (a second apply changes nothing) |
+| HF1 account | no (`useradd --user-group` creates the group first) | **absent**: no passwd, group, shadow or gshadow entry for the name (nor, if fixed, for the uid or gid); **conforming**: M1–M11 pass; **partial**: any other combination, for example a group without its user | for `db` in `passwd group shadow gshadow`: `getent "$db" <migration OS account> \| cut -d: -f1` (names only); `getent passwd <uid>`, `getent group <gid>` if fixed; M1–M11 | the exact inverse (its host inverse removes only what exists, after proof) | absent: re-run HF1. Conforming: continue. Partial: a repair the owner orders, or the inverse |
+| HF2 `pg_ident`, HF3 `pg_hba` before reload | no | old or new file on disk, not loaded; a malformed file | sha256 against the staged file and the copy; the error counts of section 6 | the exact inverse (restores the copies) | reinstall the staged file and re-validate |
+| HF3 reload | yes (server side) | new rules active, or the previous rules kept if the files were invalid | R1 probe; section 6 step 5 | the exact inverse | continue if both tests pass |
+| HF4 switch file | no (unless written atomically, P3) | absent, old, new or truncated file. **A file cut short inside its last value, or one with a well-formed wrong value, is accepted by the reader.** Only a malformed line, a missing key or an untrusted file is refused | the section 8 read-back (sha256 against the staged file, and the value counts) | the exact inverse (restores the pre-state) | write the staged file again, atomically |
+| application restart and smoke (W2 part 2) | no | the application serving on the split database | smoke; V (**BLOCKED**) | the exact inverse (the W3 rule: any W2 FAIL means rollback) | — |
+| client restore after a GO (W6) | no | some clients restored | the manifest against the post-state | nothing | finish the remaining client-restore steps |
+| T (inverse SQL) | **yes**, one transaction | POST (rolled back) or PRE; an orphaned backend may still hold locks or commit | W0 | finish the exact inverse: retry T only from POST, after a new W0 | NEITHER: the owner's NEITHER procedure |
+| host inverse: switch and authentication files | no | some entries restored | the manifest against the pre-state | finish the exact inverse from the content copies | — |
+| host inverse: account removal | no | the account partly removed (the HF1 partial states) | as HF1; the file scan of M9 | finish the removal as the inverse specifies, after proof | — |
+| the first switch-1 deploy (after the freeze) | no (runner steps; each migration in its own transaction; the apply in one transaction) | some migrations applied; the deploy NOT GO before smoke if the apply or the check failed (`scripts/lib/r6-migrate.sh:676-707@6cf14788`) | the operator's `verify <deploy-id>`; V (**BLOCKED** until it exists) | nothing (the deploy runbooks' recovery is itself owner-ordered) | the deploy runbooks' recovery ([vps-deploy-evidence-timeout-recovery-runbook](vps-deploy-evidence-timeout-recovery-runbook.md), [vps-deploy-rollback-runbook](vps-deploy-rollback-runbook.md)); never a hand-run migrate; never switch 0 to get past a refusal (refused while split) |
 
 ## 12. Role lifecycle
 
 1. **Creation:** only by the approved forward F, inside the authorised window: `CREATE ROLE` with every elevated
    attribute explicitly off and no password.
-2. **Grant changes:** only through reviewed releases. A new table declares its class in its migration
-   (`#[RuntimePrivilegeClass]`), historical tables are classified in `config/runtime_privilege_classes.php`; every
-   switch-1 deploy applies the classes with `foundation:db-privilege-apply --apply` as the migration account and stops
-   unless `foundation:db-privilege-check` is MATCH (`scripts/lib/r6-migrate.sh:680-707@6cf14788`). A guard trigger or
-   guard function change updates its pin in the same PR. Never a hand-typed grant.
-3. **Membership rules:** `<migration login>` in `<owner role>` only, INHERIT FALSE, SET TRUE, ADMIN FALSE;
-   `<runtime role>` only in `pg_read_all_stats` and `pg_read_all_settings`, INHERIT TRUE; `<runtime role>` is never a
-   member of `<owner role>`; no other membership, no grant option, no ADMIN OPTION (check 14).
-4. **Never, for any application role:** SUPERUSER, CREATEDB, CREATEROLE, BYPASSRLS or REPLICATION (rule 245 #5); a
-   login for `<owner role>`; a password or a TCP route for `<migration login>`; SECURITY DEFINER without the rule 245
-   conditions.
+2. **Grant changes:** only through reviewed releases:
+   - a new table declares its class in its migration (`#[RuntimePrivilegeClass]`); historical tables are classified in
+     `config/runtime_privilege_classes.php`;
+   - every switch-1 deploy applies the classes with `foundation:db-privilege-apply --apply` as the migration account,
+     and stops unless `foundation:db-privilege-check` is MATCH (`scripts/lib/r6-migrate.sh:680-707@6cf14788`);
+   - a change of a guard trigger or guard function updates its pin in the same PR;
+   - never a hand-typed grant.
+3. **Membership rules:**
+   - `<migration login>` is a member of `<owner role>` only, with INHERIT FALSE, SET TRUE, ADMIN FALSE;
+   - `<runtime role>` is a member only of `pg_read_all_stats` and `pg_read_all_settings`, with INHERIT TRUE;
+   - `<runtime role>` is never a member of `<owner role>`;
+   - no other membership, no grant option, no ADMIN OPTION (check 14).
+4. **Never, for any application role:**
+   - SUPERUSER, CREATEDB, CREATEROLE, BYPASSRLS or REPLICATION (rule 245 #5);
+   - a login for `<owner role>`;
+   - a password or a TCP route for `<migration login>`;
+   - SECURITY DEFINER without the rule 245 conditions.
 5. **Decommissioning:** a role R6-D created is dropped only by the exact inverse T2, behind its guard (no ownership,
-   no ACL reference, no membership left). Outside the inverse, a role is made NOLOGIN and kept until an explicit owner
-   decision; `DROP OWNED` is never used.
+   no ACL reference, no membership left). Outside the inverse, a role may be made NOLOGIN, but only by a reviewed,
+   staged, hash-checked statement under a recorded owner decision, run through `pgsu` from a new administrator session;
+   it is then kept until an explicit owner decision. `DROP OWNED` is never used.
 6. **Credentials:** `<migration login>` has none (peer only). The runtime's database credential stays where it is,
-   in the environment file; no command in this runbook prints, copies or records it, and every refusal of the R6 code
+   in the environment file. No command in this runbook prints, copies or records it, and every refusal of the R6 code
    withholds configured values. **No credential rotation is authorised now**: a rotation is a separate owner decision.
 
 ## 13. Administrative recovery
 
 | Breakage | Effect | What the operator does |
 |---|---|---|
-| the migration login (peer refused, map error, role missing) | the preflight refuses the deploy before its first mutation; the running release is untouched | no deploy; diagnose read-only (section 6 views, MG tests, R1 probe); repair only by a recorded, reviewed host change or the exact inverse; never a password, never a TCP rule |
-| the switch file (untrusted, malformed, wrong value) | every deploy and every rollback refused (`r6-migrate.sh:723@6cf14788`) | restore it from its recorded copy through the held root shell, then the section 8 read-back |
+| the migration login (peer refused, map error, role missing) | the preflight refuses the deploy before its first mutation; the running release is untouched | no deploy; diagnose read-only (the section 6 views, the MG tests, the R1 probe). Repair only by a recorded, reviewed host change under an owner decision, or by the exact inverse; never a password, never a TCP rule |
+| the switch file, untrusted or malformed (a missing key, an unknown or duplicated line) | every deploy and every rollback is refused (`r6-migrate.sh:723@6cf14788`) | inside the window: as part of the exact inverse, or by rewriting the staged file under an owner decision. After the window: a reviewed, staged, hash-checked step under a recorded owner decision, from a new administrator session. Then the section 8 read-back |
+| the switch file with a well-formed wrong value, or cut short inside its last value | **not refused**: the reader checks shape only. A wrong `DMS_PRIVILEGE_RUNTIME_ROLE` would make the next switch-1 deploy grant another role and commit before its final check fails (section 8) | found only by the section 8 read-back (sha256 against the staged file, and the value counts) or by F-PB8-2 once implemented. Repair as the row above |
 | peer authentication (uid changed, map lost after a package update) | as the migration login | as the migration login; the account's uid is part of the recorded manifest |
-| the privilege check (DRIFT, CANNOT VERIFY) after the window | a switch-1 deploy stops after its migrate step, before smoke (`r6-migrate.sh:698-707@6cf14788`) | no further deploy; record the `--json` output in the restricted pack; remediate through a reviewed release or the exact inverse while it is valid; never a hand grant |
+| the privilege check (DRIFT, CANNOT VERIFY) after the window | a switch-1 deploy stops after its migrate step, before smoke (`r6-migrate.sh:698-707@6cf14788`) | no further deploy; record the output of the check through V (**BLOCKED** until it exists) in the restricted pack; remediate through a reviewed release, or by the exact inverse while it is valid; never a hand grant |
 | the held root shell lost in the window | host steps impossible | database state only through the held superuser session (the checklist's path 2, with its staged copy); the host inverse waits for a root route |
-| both held sessions, or SSH, lost | no route | the provider console reaches the same OS login; root again only through `<administrator account>` and its sudo password; then the after-reboot procedure and W0 |
+| both held sessions, or SSH, lost | no route | the provider console reaches the same OS login. Root is reached again only through `<administrator account>` and its sudo password; then the after-reboot procedure and W0 |
 | sudo or the administrator password broken | **no privileged route at all** | none on the host. Root's password is locked and root has no SSH login (rule 235); the console reaches the same login |
 
-**Plainly: a sudo-independent recovery route is NOT established.** No provider answer is recorded, no such route has
-been demonstrated, and the risk acceptance that would stand in for it is an **open owner decision** (RA-A9, not
-approved). Until one of them is resolved, database superuser access, the exact inverse and any host fix depend on sudo
-and, failing that, on provider assistance of unknown availability. That is why the root shell and the superuser
-session are held open, on independent transports, for the whole window, and closed only after both are re-proven from
-new logins at the end of the window.
+**Plainly: a sudo-independent recovery route is NOT established.**
+- No provider answer is recorded.
+- No such route has been demonstrated.
+- The risk acceptance that would stand in for it is an **open owner decision** (RA-A9, not approved).
+
+Until one of them is resolved, database superuser access, the exact inverse and any host fix depend on sudo and,
+failing that, on provider assistance of unknown availability. That is why the root shell and the superuser session are
+held open, on independent transports, for the whole window. They are closed only after both are re-proven from new
+logins at the end of the window.
 
 ## 14. Operator abort conditions
 
 **Stop immediately** on any of these:
 
-1. any `DRIFT` or `CANNOT VERIFY` from `foundation:db-privilege-check`, or any check line other than `PASS` (a
-   `NOTE` only as section 7 allows);
+1. any `DRIFT` or `CANNOT VERIFY` from the privilege check, or any check line other than `PASS` (a `NOTE` only as
+   section 7 allows);
 2. any refusal of the R6-B4 preflight, the migrate step or the rollback guard (a line ending `NOT GO`);
-3. `server_version_num` other than `160015` or `160016`, a `NOTE` about the server's minor, or a client older than
-   16.15;
-4. a backup or the pre-window dump not verified from its own evidence;
+3. `server_version_num` other than `160015` or `160016`, a `NOTE` about the server's minor, or a pinned client that is
+   older than 16.15 or of another minor than the server;
+4. a backup or the pre-window dump not verified as P11 requires (`WATCH` and `FAIL` included);
 5. an unknown client connection: any session in `pg_stat_activity` that the window's allowlist does not name, a
-   prepared transaction, or a transaction older than the checklist's bound;
+   session `idle in transaction`, a prepared transaction, or a transaction older than the checklist's bound;
 6. a changed SSH host key (stop and escalate; never accept or re-fetch it, CG-14);
-7. an error count above zero in `pg_hba_file_rules` or `pg_ident_file_mappings`;
-8. any sha256 mismatch of a staged artefact, or any lint failure;
-9. a digest that equals neither the pre-state nor the post-state (NEITHER);
+7. an error count above zero in `pg_hba_file_rules`, `pg_ident_file_mappings` or `pg_file_settings`;
+8. any sha256 mismatch of a staged or installed artefact, or any lint failure;
+9. a digest that equals neither the pre-state nor the post-state (NEITHER), or a non-zero answer of the W0 orphan
+   check that does not clear;
 10. a precondition of section 4 not PASS, or any changed pre-state value;
-11. `PRODUCTION_TARGET` not `VERIFIED`, or any doubt about the target host;
+11. `PRODUCTION_TARGET` not `VERIFIED`, an R1 probe whose port or cluster digest differs from IAR-0, or any doubt
+    about the target host;
 12. a process, cron, at or linger entry, file or database session of `<migration OS account>` that a step did not
     expect;
 13. a held session lost, or the administrator password not proven;
-14. a time bound of the window passed: the latest forward start before F began (F is then not started), or the latest
-    rollback start without a written decision (the owner decides; nothing else changes).
+14. a time bound of the window passed: the latest forward start before F began, or the latest rollback start without a
+    written decision;
+15. a step that is BLOCKED (section 3 V) and is required for the row being run.
 
-**What "stop" means:** no further mutation of any kind. Record the time (WITA), the step and the output in the
-restricted pack. Do not diagnose by changing anything. If the forward has committed, the only permitted change is the
-exact inverse under the approved checklist (inside the window, any W1 or W2 FAIL means rollback); a NEITHER state goes
-to the owner. Never retry a refused command with different options, never edit the switch, the check, the baseline
-or the registry to obtain MATCH, and never infer the owner's decision.
+**What "stop" means, everywhere in this runbook: no further mutation.**
+- Record the time (WITA), the step and the output in the restricted pack. Do not diagnose by changing anything.
+- **Exactly one mutation stays permitted without a new owner decision:** once F has committed, the approved
+  checklist's exact inverse (T with its host inverse, in the checklist's order, ending with the client restore).
+  Inside the window, the owner's W3 rule ("any W1 or W2 FAIL means rollback") is that decision, made in advance.
+- **Before F has committed, no mutation is permitted at all.**
+- **Everything else after a stop is an owner decision, recorded before it happens.** That includes restoring a copy,
+  re-running or retrying a step (F included), reloading, restoring clients after a Gate B abort, ending a backend,
+  continuing the forward sequence, and the owner's NEITHER procedure. Section 11 lists the options the owner may
+  choose from.
+- Never retry a refused command with different options. Never edit the switch, the check, the baseline or the
+  registry to obtain MATCH. Never infer the owner's decision.
 
 ## 15. Gaps before this runbook can be executed
 
@@ -776,10 +1032,16 @@ or the registry to obtain MATCH, and never infer the owner's decision.
 | R6-B4 (PR #715) merged and released | not merged |
 | R6-B3c (PR #716) merged and released, after #715 (they conflict in two files) | not merged |
 | R6-B4 follow-ups F1, F2, F3, F6 | not started |
+| F-PB8-1: the standalone privilege verification (design S1); until it exists every privilege verification outside a deploy is BLOCKED, and the grant dry run and the runtime's `--identity` need the same trust path | DESIGN, pending owner approval and implementation |
+| F-PB8-2: the preflight asserts `DMS_PRIVILEGE_RUNTIME_ROLE` against the runtime's `session_user` | required, not implemented |
+| the atomic HF4 write | required in the checklist's host script; not written |
 | OD-R6-2: an approved version; the generator G, the lint L, the catalog digest, the host scripts and the staged artefacts | not approved; none of these exists in the repository |
-| RT (section 3) rehearsed on SYN-VM, or the owner role name supplied to the runtime's configuration by a reviewed change | not done; outside a deploy the check is CANNOT VERIFY with the cached configuration |
+| a Gate A comparison of production's built-in catalog surface with the baseline, or the cluster's recorded initdb minor (P4) | not defined |
 | a read-only preflight entry point (section 9 step 6 re-proves the checks by hand) | none |
 | the preflight's client-version check (OD-R6-2 A26 item 5) and the rollback guard before every mutation (A12 item 1) | open |
+| a full switch-1 deploy rehearsed end to end on SYN-VM | not done |
+| `<read-only role>`: authentication, credential custody and verification, if the change set creates it | out of scope here; not specified |
+| the BK-2 package-maker's database identity (P12) | NOT VERIFIED; owner decision |
 | sudo-independent recovery (A9-S) or the RA-A9 decision | open |
 
 ## 16. Related documents
