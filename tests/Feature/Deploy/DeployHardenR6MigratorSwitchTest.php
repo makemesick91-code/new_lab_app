@@ -22,17 +22,31 @@
 
 use App\Support\Database\DatabasePrivilegeCheck;
 use App\Support\Deploy\DeploymentRollbackScanner;
+use Illuminate\Filesystem\Filesystem;
 
 const R6M_LIB = 'scripts/lib/r6-migrate.sh';
 
+/** Every temporary directory a test makes is registered; afterEach removes them (CG-20; review N-4). */
 function r6mTmp(): string
 {
     $dir = sys_get_temp_dir().'/r6m-'.bin2hex(random_bytes(5));
     mkdir($dir, 0700, true);
     chmod($dir, 0700);
+    $GLOBALS['r6mTmpDirs'][] = $dir;
 
     return $dir;
 }
+
+afterEach(function () {
+    foreach ($GLOBALS['r6mTmpDirs'] ?? [] as $dir) {
+        if (is_dir($dir) && ! is_link($dir)) {
+            // A test may leave a directory without owner permissions; restore them first.
+            exec('chmod -R u+rwx '.escapeshellarg($dir).' 2>/dev/null');
+            (new Filesystem)->deleteDirectory($dir);
+        }
+    }
+    $GLOBALS['r6mTmpDirs'] = [];
+});
 
 function r6mUid(): string
 {
@@ -1438,8 +1452,24 @@ it('proves the runtime role in the preflight without application code, in SQL, b
     'a non-boolean answer' => ['7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', '', 'r6m_app_login', 'cannot be determined', true],
     'no answer' => ['', '', 'r6m_app_login', 'cannot be determined', true],
     'the environment file sets DB_URL (L-2)' => ['true', "DB_URL=pgsql://r6m_other:r6m-url-secret@127.0.0.1/r6m_app_db\n", 'r6m_app_login', 'the environment file sets DB_URL', false],
+    'DB_URL with spaces around =, which the shell does not assign but phpdotenv does (N-1)' => ['true', "DB_URL = pgsql://r6m_other:r6m-url-secret@127.0.0.1/r6m_app_db\n", 'r6m_app_login', 'the environment file sets DB_URL', false],
+    'an exported, indented DB_URL with spaces (N-1)' => ['true', "  export DB_URL  =\tpgsql://r6m_other:r6m-url-secret@127.0.0.1/r6m_app_db\n", 'r6m_app_login', 'the environment file sets DB_URL', false],
+    'an empty DB_URL passes (N-1)' => ['true', "DB_URL=\n", 'r6m_app_login', null, true],
+    'an empty DB_URL with spaces passes (N-1)' => ['true', "DB_URL =  \n", 'r6m_app_login', null, true],
+    'environment-file keys named like the probe\'s locals change nothing (N-5)' => ['true', "mode=off\npsql_bin=/bin/true\nsql=\"select 'true'\"\nfd=0\n", 'r6m_app_login', null, true],
+    'an environment-file key that would overwrite the probe\'s read-only copies refuses (N-5, fail closed)' => ['true', "_r6_mode=off\n", 'r6m_app_login', 'cannot be determined', false],
     'a switch role that is not a plain role name' => ['true', '', 'R6M.App-Login', 'is not a plain role name', false],
 ]);
+
+it('refuses an answer of true when the probe itself failed (review N-3)', function (int $exit) {
+    $dir = r6mTmp();
+    $log = $dir.'/calls.log';
+    $path = r6mPsql($dir, '1', $exit);
+    [$code, $out] = r6mRun(r6mStubs($log)."\n".r6mSwitchOn()."\ndms_r6_preflight rt rtgroup '' '".R6M_PRIVATE."'", ['DMS_R6_PG_BINDIR' => $path], $dir);
+
+    expect($code)->toBe(1, $out)->and($out)->toContain('the runtime\'s database login cannot be determined')
+        ->and($out)->toContain('refused before the first mutation')->and($out)->not->toContain('the database state agrees');
+})->with(['exit 1' => [1], 'exit 2' => [2], 'exit 3 (no connection)' => [3]]);
 
 it('computes the same session digest in the shell as the application prints (F-PB8-2)', function () {
     [$code, $out] = r6mRun('_dms_r6_session_identity_expected r6m_app_login');

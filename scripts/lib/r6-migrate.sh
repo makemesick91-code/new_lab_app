@@ -487,17 +487,24 @@ _dms_r6_psql() {
 # when the environment file sets a non-empty DB_URL: the application's
 # connection then takes its login from DB_URL (config/database.php), not from
 # the DB_USERNAME this probe uses, so the probe could prove the wrong login.
-# The value is tested for emptiness only, never printed.
+# The value is tested for emptiness only, never printed. A line the shell
+# would not assign but phpdotenv would (`DB_URL = …`, spaces around `=`) is
+# refused on the file's text too (review N-1); an empty `DB_URL=` passes.
 _dms_r6_root_psql() {
   local sql="$1" mode="${2:-}" psql_bin
   psql_bin="$(_dms_r6_psql)" || return 3
   dms_privsep_assert_trusted_file "$(_dms_r6_trusted_uid)" .env >/dev/null || return 3
   (
     set +u
+    # The environment file is sourced into THIS shell, so a key of it could
+    # overwrite a variable of the function. What is used after sourcing lives
+    # in read-only _r6_* copies a key cannot change (review N-5).
+    readonly _r6_sql="$sql" _r6_mode="$mode" _r6_psql_bin="$psql_bin"
     # Opened once; the open file is checked and read (review round 3, R3-5), and
     # no directory above it can be written by another account.
     exec {fd}<./.env || exit 3
-    meta="$(stat -L -c '%u %a %F' -- "/proc/${BASHPID}/fd/${fd}" 2>/dev/null)" || exit 3
+    readonly _r6_fd="$fd"
+    meta="$(stat -L -c '%u %a %F' -- "/proc/${BASHPID}/fd/${_r6_fd}" 2>/dev/null)" || exit 3
     read -r f_uid f_mode _ <<<"$meta"
     case "$meta" in *" regular file") ;; *) _dms_r6_err "the environment file is not a regular file — NOT GO"; exit 3 ;; esac
     if [ "$f_uid" != "$(_dms_r6_trusted_uid)" ] || [ $(( 8#${f_mode} & 8#022 )) -ne 0 ]; then
@@ -505,19 +512,23 @@ _dms_r6_root_psql() {
       exit 3
     fi
     _dms_r6_trusted_ancestry "0 $(_dms_r6_trusted_uid)" "$PWD" || { _dms_r6_err "the application directory can be written by another account — NOT GO"; exit 3; }
+    if [ "$_r6_mode" = strict ] \
+       && grep -qE '^[[:space:]]*(export[[:space:]]+)?DB_URL[[:space:]]*=[[:space:]]*[^[:space:]]' "/proc/${BASHPID}/fd/${_r6_fd}"; then
+      exit 4
+    fi
     for v in $(compgen -e); do case "$v" in PG*) unset "$v" ;; esac; done
     set -a
     # shellcheck disable=SC1090
-    . "/proc/${BASHPID}/fd/${fd}"
+    . "/proc/${BASHPID}/fd/${_r6_fd}"
     set +a
-    exec {fd}<&-
-    if [ "$mode" = strict ] && [ -n "${DB_URL:-}" ]; then
+    exec {_r6_fd}<&-
+    if [ "$_r6_mode" = strict ] && [ -n "${DB_URL:-}" ]; then
       exit 4
     fi
     for v in $(compgen -e); do case "$v" in PG*) unset "$v" ;; esac; done
     export PGHOST="${DB_HOST:-127.0.0.1}" PGPORT="${DB_PORT:-5432}" PGUSER="${DB_USERNAME:-}" PGDATABASE="${DB_DATABASE:-}" \
       PGPASSWORD="${DB_PASSWORD:-}" PGCONNECT_TIMEOUT=10 PGOPTIONS='-c default_transaction_read_only=on -c search_path=pg_catalog'
-    "$psql_bin" -X -A -t -q -v ON_ERROR_STOP=1 -f - <<<"$sql" 2>/dev/null
+    "$_r6_psql_bin" -X -A -t -q -v ON_ERROR_STOP=1 -f - <<<"$_r6_sql" 2>/dev/null
   )
 }
 
