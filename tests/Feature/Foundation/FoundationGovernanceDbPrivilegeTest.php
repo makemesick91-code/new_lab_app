@@ -28,6 +28,7 @@ use App\Support\Database\RuntimePrivilegeSurface;
 use Illuminate\Database\Connectors\PostgresConnector;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\PostgresConnection;
+use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 
@@ -1865,5 +1866,131 @@ it('never prints a role name: not in the surface lines, the JSON or the capped t
         foreach ($unusual as $role) {
             $super->exec("DROP SCHEMA \"{$role}\"; DROP ROLE \"{$role}\"");
         }
+    }
+})->skip($fgdpSkip, $fgdpSkipReason);
+
+// ── F-PB8-2 (OD-R6-2 v11 §4.2 item 16; R6-B4 follow-up): the switch file's runtime role must be the
+// application's ACTUAL database login acting as itself before any grant ──────────────────────────────
+
+it('prints the session-identity digest of the login acting as itself, a different one under SET ROLE or a role default, and no value (F-PB8-2)', function () {
+    fgdpUseCluster();
+    $runtime = (string) fgdpEnv('RUNTIME');
+
+    [$codeR, $outR] = fgdpRun('foundation:db-privilege-check', ['--database' => 'fgdp_runtime', '--session-identity' => true]);
+    expect($codeR)->toBe(0, $outR)
+        ->and(trim($outR))->toBe('session_identity='.DatabasePrivilegeCheck::sessionIdentityDigest($runtime, $runtime))
+        ->and($outR)->not->toContain($runtime);
+
+    // The migration connection logs in as the migration login and acts as the owner role (SET ROLE at connection start).
+    [$codeM, $outM] = fgdpRun('foundation:db-privilege-check', ['--database' => 'pgsql_migrate', '--session-identity' => true]);
+    expect($codeM)->toBe(0, $outM)
+        ->and(trim($outM))->toBe('session_identity='.DatabasePrivilegeCheck::sessionIdentityDigest((string) fgdpEnv('MIGRATOR'), (string) fgdpEnv('OWNER')))
+        ->and(trim($outM))->not->toBe('session_identity='.DatabasePrivilegeCheck::sessionIdentityDigest((string) fgdpEnv('OWNER'), (string) fgdpEnv('OWNER')));
+
+    // A per-role `role` default: the runtime login silently acts as another role.
+    $super = fgdpSuper();
+    $other = 'fgdp_actas_'.bin2hex(random_bytes(3));
+    $super->exec("CREATE ROLE {$other} NOLOGIN");
+    try {
+        $super->exec(fgdpSql("GRANT {$other} TO \":runtime\" WITH INHERIT FALSE, SET TRUE; ALTER ROLE \":runtime\" SET role = '{$other}'"));
+        DB::purge('fgdp_runtime');
+        [$codeA, $outA] = fgdpRun('foundation:db-privilege-check', ['--database' => 'fgdp_runtime', '--session-identity' => true]);
+        expect($codeA)->toBe(0, $outA)
+            ->and(trim($outA))->toBe('session_identity='.DatabasePrivilegeCheck::sessionIdentityDigest($runtime, $other))
+            ->and(trim($outA))->not->toBe(trim($outR));
+    } finally {
+        DB::purge('fgdp_runtime');
+        $super->exec(fgdpSql("ALTER ROLE \":runtime\" RESET role; REVOKE {$other} FROM \":runtime\"; DROP ROLE {$other}"));
+    }
+})->skip($fgdpSkip, $fgdpSkipReason);
+
+it('answers session_identity=unknown with exit 2 when it cannot tell (F-PB8-2)', function () {
+    config(['database.connections.fgdp_nowhere' => ['driver' => 'pgsql', 'host' => '/nonexistent-r6-socket', 'port' => '1', 'database' => 'x', 'username' => 'x', 'password' => '']]);
+    [$code, $output] = fgdpRun('foundation:db-privilege-check', ['--database' => 'fgdp_nowhere', '--session-identity' => true]);
+
+    expect($code)->toBe(DatabasePrivilegeCheck::CANNOT_VERIFY)->and(trim($output))->toBe('session_identity=unknown');
+});
+
+/**
+ * The deploy's real migrate step (scripts/lib/r6-migrate.sh dms_r6_migrate, switch 1) against the role-test
+ * cluster: the runtime is this OS user, running the real `php artisan` as the runtime login; the migration
+ * account's hop runs the real `php artisan` directly with only its allowlist (peer authentication maps this OS
+ * user to the migration login; runuser needs root). Only the OS-account checks are stood in for.
+ *
+ * @return array{0: int, 1: string}
+ */
+function fgdpDeployMigrateStep(string $switchRuntimeRole): array
+{
+    $cache = sys_get_temp_dir().'/fgdp-r6-'.bin2hex(random_bytes(4));
+    mkdir($cache, 0700);
+    $q = fn (?string $v) => escapeshellarg((string) $v);
+    $script = implode("\n", [
+        'set -euo pipefail',
+        '. '.$q(base_path('scripts/lib/runtime-privsep.sh')),
+        '. '.$q(base_path('scripts/lib/r6-migrate.sh')),
+        '_dms_r6_cache_root() { printf "%s\n" '.$q($cache).'; }',
+        'dms_r6_switch_read() { DMS_R6_MIGRATOR=1; DMS_R6_MIGRATION_OS_USER="$(id -un)"; DMS_MIGRATE_SOCKET_DIR='.$q(fgdpEnv('SOCKET_DIR')).'; DMS_MIGRATE_PORT='.$q(fgdpEnv('PORT')).';',
+        '  DMS_MIGRATE_DATABASE='.$q(fgdpEnv('DATABASE')).'; DMS_MIGRATE_USERNAME='.$q(fgdpEnv('MIGRATOR')).'; DMS_MIGRATE_OWNER_ROLE='.$q(fgdpEnv('OWNER')).'; DMS_PRIVILEGE_RUNTIME_ROLE='.$q($switchRuntimeRole).'; }',
+        '_dms_r6_socket_check() { return 0; }',
+        '_dms_r6_migrator_isolated() { return 0; }',
+        '_dms_r6_no_migrator_process() { return 0; }',
+        'chown() { :; }',
+        '_dms_r6_as_migrator() { shift; ( cd '.$q(base_path()).' && exec env -i "${_DMS_R6_ALLOW[@]}" "$@" ) </dev/null 2>&1 | cat; return "${PIPESTATUS[0]}"; }',
+        'rc=0; dms_r6_migrate "$(id -un)" "$(id -gn)" "" "" php artisan migrate --force || rc=$?; echo "EXIT=$rc"',
+    ]);
+    // The runtime's own environment: its login, through the default connection, uncached.
+    $env = [
+        'PATH' => (string) getenv('PATH'), 'HOME' => (string) getenv('HOME'), 'APP_ENV' => 'testing', 'APP_KEY' => 'base64:'.base64_encode(random_bytes(32)),
+        'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'QUEUE_CONNECTION' => 'sync', 'LOG_CHANNEL' => 'stderr',
+        'DB_CONNECTION' => 'pgsql', 'DB_HOST' => (string) fgdpEnv('SOCKET_DIR'), 'DB_PORT' => (string) fgdpEnv('PORT'), 'DB_DATABASE' => (string) fgdpEnv('DATABASE'),
+        'DB_USERNAME' => (string) fgdpEnv('RUNTIME'), 'DB_PASSWORD' => (string) fgdpEnv('RUNTIME_PASSWORD'),
+        'APP_CONFIG_CACHE' => $cache.'/rt-config.php', 'APP_SERVICES_CACHE' => $cache.'/rt-services.php', 'APP_PACKAGES_CACHE' => $cache.'/rt-packages.php',
+        'APP_ROUTES_CACHE' => $cache.'/rt-routes.php', 'APP_EVENTS_CACHE' => $cache.'/rt-events.php',
+    ];
+    try {
+        $proc = proc_open(['bash', '-c', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, base_path(), $env);
+        $out = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($proc);
+    } finally {
+        (new Filesystem)->deleteDirectory($cache);
+    }
+    preg_match('/EXIT=(\d+)/', (string) $out, $m);
+
+    return [isset($m[1]) ? (int) $m[1] : -1, (string) $out];
+}
+
+it('stops the real switch-1 migrate step before migrating and before any grant when the switch file names a wrong but plain runtime role: zero grants (F-PB8-2)', function () {
+    fgdpUseCluster();
+    fgdpMigrated();
+    fgdpUngranted();
+    $super = fgdpSuper();
+    // A wrong but plain, existing, login-capable role that is not a superuser and cannot reach the owner:
+    // exactly what foundation:db-privilege-apply's own guard would accept as a grantee.
+    $wrong = 'fgdp_wrong_'.bin2hex(random_bytes(3));
+    $super->exec("CREATE ROLE {$wrong} LOGIN");
+    try {
+        $before = fgdpDigest();
+        [$code, $out] = fgdpDeployMigrateStep($wrong);
+
+        expect($code)->toBe(1, $out)
+            ->and($out)->toContain('the switch file\'s runtime role (DMS_PRIVILEGE_RUNTIME_ROLE) is not the application\'s actual database login acting as itself')
+            ->and($out)->toContain('refused before migrating and before any grant')
+            ->and($out)->not->toContain('== R6-B4 migrate')->and($out)->not->toContain('== R6-B4 runtime grants')
+            ->and($out)->not->toContain($wrong)->and($out)->not->toContain((string) fgdpEnv('RUNTIME_PASSWORD'))
+            // Zero grants and zero migrations: the catalog digest (ownership, every ACL, memberships) is unchanged,
+            // and the wrong role holds nothing on any public table.
+            ->and(fgdpDigest())->toBe($before)
+            ->and((int) $super->query("select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace, aclexplode(c.relacl) a where n.nspname = 'public' and a.grantee = '{$wrong}'::regrole")->fetchColumn())->toBe(0);
+
+        // Control: with the switch file naming the actual login, the same step passes the identity gate and grants.
+        [$code, $out] = fgdpDeployMigrateStep((string) fgdpEnv('RUNTIME'));
+        expect($out)->toContain('== R6-B4 migrate')->and($out)->toContain('== R6-B4 runtime grants')
+            ->and($out)->not->toContain('is not the application\'s actual database login')
+            ->and(fgdpDigest())->not->toBe($before);
+    } finally {
+        $super->exec("DROP ROLE IF EXISTS {$wrong}");
+        fgdpUngranted();
     }
 })->skip($fgdpSkip, $fgdpSkipReason);

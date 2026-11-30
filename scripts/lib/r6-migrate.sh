@@ -32,9 +32,13 @@
 #       5. as the RUNTIME user: no migration may be pending, and
 #          `php artisan foundation:db-privilege-check` must be MATCH (exit 0).
 #
-# dms_r6_preflight runs the switch, account, socket, migration-connection and
-# database-state checks before the deploy's first mutation, without
-# application code (OD-R6-2 v5 A4).
+# dms_r6_preflight runs the switch, account, socket, runtime-role (F-PB8-2),
+# migration-connection and database-state checks before the deploy's first
+# mutation, without application code (OD-R6-2 v5 A4). Under switch 1 nothing
+# is migrated or granted until the switch file's runtime role is proven to be
+# the runtime's actual database login acting as itself (F-PB8-2; OD-R6-2 v11
+# §4.2 item 16), once there and again, with the release's code, in the
+# migrate step.
 #
 # Every refusal names the problem and never a configured value.
 
@@ -545,6 +549,71 @@ _dms_r6_migration_connection_check() {
   return 0
 }
 
+# ── F-PB8-2 (OD-R6-2 v11 §4.2 item 16): the switch file's runtime role must be
+# the runtime's ACTUAL database login ───────────────────────────────────────
+# The switch-file reader checks shape, not content; nothing else compares
+# DMS_PRIVILEGE_RUNTIME_ROLE with the login the application really uses, and
+# foundation:db-privilege-apply --apply refuses only a grantee that is missing,
+# cannot log in, is a superuser or reaches the owner role. A wrong but plain
+# value would receive the runtime grants, which commit before the final check
+# answers NOT GO (pack 67d, MEDIUM #1). So no grant is ever applied on a
+# syntactically valid name alone: the name must equal session_user AND
+# current_user (no SET ROLE, no per-role `role` default) of the runtime's
+# connection, proven twice before anything is migrated or granted —
+#   1. in the preflight, without application code, through the root-run,
+#      read-only runtime probe (_dms_r6_root_psql), before the first mutation;
+#   2. in the migrate step, with the new release's code, as the runtime user
+#      (foundation:db-privilege-check --session-identity; only a digest
+#      crosses back, never a value).
+# A mismatch or an unanswered probe refuses; a refusal is never waived.
+
+# _dms_r6_session_identity_expected <role>: the digest
+# App\Support\Database\DatabasePrivilegeCheck::sessionIdentityDigest prints for a
+# login that is <role> and acts as <role>.
+_dms_r6_session_identity_expected() {
+  local role="${1:?role}" out
+  out="$(printf 'r6-session-identity|%s|%s' "$role" "$role" | sha256sum)" || return 1
+  out="${out%% *}"
+  [[ "$out" =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "$out"
+}
+
+# _dms_r6_runtime_role_check: the preflight half (1). Read-only, root, the pinned
+# psql, the runtime's own login from the trusted environment file; no value is
+# printed.
+_dms_r6_runtime_role_check() {
+  local root_id r_sid r_cur r_sess
+  root_id="$(_dms_r6_root_psql "$(_dms_r6_identity_sql)")" || root_id=""
+  IFS='|' read -r r_sid _ _ r_cur r_sess <<<"$root_id"
+  if [ -z "$r_sid" ] || [ -z "$r_cur" ] || [ -z "$r_sess" ]; then
+    _dms_r6_err "the runtime's database login cannot be determined — refused before the first mutation — NOT GO"
+    return 1
+  fi
+  if [ "$r_sess" != "$DMS_PRIVILEGE_RUNTIME_ROLE" ] || [ "$r_cur" != "$r_sess" ]; then
+    _dms_r6_err "the switch file's runtime role (DMS_PRIVILEGE_RUNTIME_ROLE) is not the runtime's actual database login acting as itself (session_user and current_user) — refused before the first mutation, nothing is granted — NOT GO"
+    return 1
+  fi
+  return 0
+}
+
+# _dms_r6_session_identity_agrees <probe line> <when>: the migrate-step half (2)
+# and the standalone verification. 0 = the login is the switch file's runtime
+# role acting as itself; 1 = it is not, or the probe gave no usable answer.
+_dms_r6_session_identity_agrees() {
+  local line="${1:-}" when="${2:?when}" expected
+  expected="$(_dms_r6_session_identity_expected "$DMS_PRIVILEGE_RUNTIME_ROLE")" \
+    || { _dms_r6_err "the expected runtime identity cannot be computed — ${when} — NOT GO"; return 1; }
+  if ! [[ "$line" =~ ^session_identity=[0-9a-f]{64}$ ]]; then
+    _dms_r6_err "the application's database login cannot be determined — ${when} — NOT GO"
+    return 1
+  fi
+  if [ "$line" != "session_identity=${expected}" ]; then
+    _dms_r6_err "the switch file's runtime role (DMS_PRIVILEGE_RUNTIME_ROLE) is not the application's actual database login acting as itself (session_user and current_user) — ${when} — NOT GO"
+    return 1
+  fi
+  return 0
+}
+
 # _dms_r6_state_agrees <split probe answer>: the switch must agree with the database.
 _dms_r6_state_agrees() {
   case "${DMS_R6_MIGRATOR}:$1" in
@@ -602,6 +671,8 @@ dms_r6_preflight() {
     _dms_r6_socket_check "$DMS_MIGRATE_SOCKET_DIR" "$DMS_MIGRATE_PORT" "$DMS_R6_MIGRATION_OS_USER" "$runtime_user" || return 1
     _dms_r6_no_migrator_process "$DMS_R6_MIGRATION_OS_USER" || return 1
     _dms_r6_migrator_isolated "$DMS_R6_MIGRATION_OS_USER" "$private" || return 1
+    # F-PB8-2: the switch file's runtime role is the runtime's actual login.
+    _dms_r6_runtime_role_check || return 1
     _dms_r6_migration_connection_check "$DMS_R6_MIGRATION_OS_USER" || return 1
     _dms_r6_no_migrator_process "$DMS_R6_MIGRATION_OS_USER" || return 1
   fi
@@ -643,7 +714,7 @@ dms_r6_migrate() {
   fi
 
   echo "R6 migrator switch: 1 (migrations as the dedicated migration OS account through pgsql_migrate)"
-  local mig="$DMS_R6_MIGRATION_OS_USER" cache status=0 id_m id_r
+  local mig="$DMS_R6_MIGRATION_OS_USER" cache status=0 id_m id_r sess
   _dms_r6_socket_check "$DMS_MIGRATE_SOCKET_DIR" "$DMS_MIGRATE_PORT" "$mig" "$runtime_user" || return 1
   _dms_r6_migrator_isolated "$mig" "$private" || return 1
   _dms_r6_no_migrator_process "$mig" || return 1
@@ -669,6 +740,13 @@ dms_r6_migrate() {
   if ! [[ "$id_m" =~ ^identity=[0-9a-f]{64}$ ]] || [ "$id_m" != "$id_r" ]; then
     rm -rf -- "$cache"
     _dms_r6_err "the migration connection does not reach the runtime's database — refused before migrating — NOT GO"
+    return 1
+  fi
+  # F-PB8-2: the switch file's runtime role must be the application's actual
+  # database login acting as itself, before anything is migrated or granted.
+  sess="$(dms_privsep_as_runtime "$runtime_user" php artisan foundation:db-privilege-check --session-identity | tail -n 1)" || sess=""
+  if ! _dms_r6_session_identity_agrees "$sess" "refused before migrating and before any grant"; then
+    rm -rf -- "$cache"
     return 1
   fi
   _dms_r6_no_migrator_process "$mig" || { rm -rf -- "$cache"; return 1; }

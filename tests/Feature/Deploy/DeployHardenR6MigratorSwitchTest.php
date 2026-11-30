@@ -20,6 +20,7 @@
 | variants (CG-19); declared in config/ci_runner.php critical_gate_mandatory_suites.
 */
 
+use App\Support\Database\DatabasePrivilegeCheck;
 use App\Support\Deploy\DeploymentRollbackScanner;
 
 const R6M_LIB = 'scripts/lib/r6-migrate.sh';
@@ -481,7 +482,7 @@ const R6M_PRIVATE = 'storage/app/private';
 function r6mStubs(string $log, array $o = []): string
 {
     $id = 'identity='.str_repeat('a', 64);
-    $o += ['split' => 'auto', 'idMig' => $id, 'idRt' => $id, 'migrate' => 0, 'apply' => 0, 'pending' => 0, 'check' => 0,
+    $o += ['split' => 'auto', 'idMig' => $id, 'idRt' => $id, 'sessRt' => r6mSession('r6m_app_login'), 'migrate' => 0, 'apply' => 0, 'pending' => 0, 'check' => 0,
         'readEnv' => 1, 'readPrivate' => 1, 'readCode' => 0, 'socket' => 0, 'proc' => 0,
         'migIdent' => '7712|r6m_app_db|1700000000|r6m_owner|r6m_migrator'];
     $l = escapeshellarg($log);
@@ -492,6 +493,7 @@ function r6mStubs(string $log, array $o = []): string
         '  case "$*" in',
         '    *--split-state*) if [ '.$split.' = auto ]; then echo "split=${DMS_R6_MIGRATOR:-0}"; else echo split='.$split.'; fi; return 0 ;;',
         '    *--identity*) echo '.escapeshellarg((string) $o['idRt']).'; return 0 ;;',
+        '    *--session-identity*) echo '.escapeshellarg((string) $o['sessRt']).'; return 0 ;;',
         '    *migrate:status*) return '.$o['pending'].' ;;',
         '    *db-privilege-check*) printf "ENV owner=%s runtime=%s\n" "${DB_MIGRATE_OWNER_ROLE:-}" "${DB_PRIVILEGE_RUNTIME_ROLE:-}" >> '.$l.'; return '.$o['check'].' ;;',
         '  esac; return 0; }',
@@ -512,10 +514,16 @@ function r6mStubs(string $log, array $o = []): string
     ]);
 }
 
+/** The line `foundation:db-privilege-check --session-identity` prints for a login acting as a role (F-PB8-2). */
+function r6mSession(string $login, ?string $acting = null): string
+{
+    return 'session_identity='.hash('sha256', 'r6-session-identity|'.$login.'|'.($acting ?? $login));
+}
+
 function r6mSwitchOn(string $switch = '1'): string
 {
     return 'dms_r6_switch_read() { DMS_R6_MIGRATOR='.$switch.'; DMS_R6_MIGRATION_OS_USER=r6m-mig; DMS_MIGRATE_SOCKET_DIR=/run/r6m-socket; DMS_MIGRATE_PORT=5432;
-  DMS_MIGRATE_DATABASE=r6m_db; DMS_MIGRATE_USERNAME=r6m_migrator; DMS_MIGRATE_OWNER_ROLE=r6m_owner; DMS_PRIVILEGE_RUNTIME_ROLE=r6m_runtime; }';
+  DMS_MIGRATE_DATABASE=r6m_db; DMS_MIGRATE_USERNAME=r6m_migrator; DMS_MIGRATE_OWNER_ROLE=r6m_owner; DMS_PRIVILEGE_RUNTIME_ROLE=r6m_app_login; }';
 }
 
 function r6mCalls(string $log): array
@@ -557,6 +565,7 @@ it('proves the database identity, migrates as the migration account with only th
         ->and(array_slice($commands, 11))->toBe([
             'MIG r6m-mig: php artisan foundation:db-privilege-check --identity --database=pgsql_migrate',
             'AS rt: php artisan foundation:db-privilege-check --identity',
+            'AS rt: php artisan foundation:db-privilege-check --session-identity',
             'NOPROC',
             'MIG r6m-mig: php artisan migrate --database=pgsql_migrate --force',
             'NOPROC',
@@ -564,7 +573,7 @@ it('proves the database identity, migrates as the migration account with only th
             'NOPROC',
             'AS rt: php artisan migrate:status --pending=1',
             'AS rt: php artisan foundation:db-privilege-check',
-            'ENV owner=r6m_owner runtime=r6m_runtime',
+            'ENV owner=r6m_owner runtime=r6m_app_login',
         ]);
 
     // The migration process sees exactly the allowlist: no secret, every cache path redirected, the array store.
@@ -598,8 +607,8 @@ it('stops the deploy before smoke on every failure of the migrate step, and leav
     'the migration fails' => [['migrate' => 1], 'failed (exit 1)', 'NOPROC'],
     'the grants fail' => [['apply' => 1], 'failed (exit 1)', 'NOPROC'],
     'a migration still pending for the runtime' => [['pending' => 1], 'still has pending migrations', 'AS rt: php artisan migrate:status --pending=1'],
-    'drift (exit 1)' => [['check' => 1], 'does not match the role separation', 'ENV owner=r6m_owner runtime=r6m_runtime'],
-    'cannot verify (exit 2)' => [['check' => 2], 'does not match the role separation', 'ENV owner=r6m_owner runtime=r6m_runtime'],
+    'drift (exit 1)' => [['check' => 1], 'does not match the role separation', 'ENV owner=r6m_owner runtime=r6m_app_login'],
+    'cannot verify (exit 2)' => [['check' => 2], 'does not match the role separation', 'ENV owner=r6m_owner runtime=r6m_app_login'],
 ]);
 
 it('refuses before migrating when the switch disagrees with the database (OD-R6-2 v5 A4)', function (string $switch, string $split, string $reason) {
@@ -1356,3 +1365,64 @@ it('passes a clean cache tree and refuses a symlinked one in the preflight (F-1,
     'deploy' => ['scripts/deploy-vps.sh', 1],
     'rollback' => ['scripts/rollback-vps.sh', 2],
 ]);
+
+// ── F-PB8-2 (OD-R6-2 v11 §4.2 item 16): the switch file's runtime role must be the runtime's ACTUAL login ──
+
+it('refuses in the migrate step, before migrating and before any grant, when the switch file\'s runtime role is not the application\'s login acting as itself (F-PB8-2)', function (string $session, string $reason) {
+    $dir = r6mTmp();
+    $log = $dir.'/calls.log';
+    [$code, $out] = r6mRun(r6mStubs($log, ['sessRt' => $session])."\n".r6mSwitchOn()."\ndms_r6_migrate rt rtgroup '' '".R6M_PRIVATE."' php artisan migrate --force", ['DMS_R6_CACHE_ROOT' => $dir]);
+    $commands = r6mCommands($log);
+
+    expect($code)->toBe(1, $out)->and($out)->toContain($reason)
+        ->and($out)->toContain('refused before migrating and before any grant')->and($out)->toContain('NOT GO')
+        // No value crosses into the log or the output.
+        ->and($out)->not->toContain('r6m_')
+        ->and(end($commands))->toBe('AS rt: php artisan foundation:db-privilege-check --session-identity')
+        // Nothing migrated, nothing granted, no cache directory left.
+        ->and(array_filter($commands, fn (string $c) => str_contains($c, 'migrate --database=pgsql_migrate') || str_contains($c, 'db-privilege-apply')))->toBe([])
+        ->and(glob($dir.'/dms-r6-migrate.*'))->toBe([]);
+})->with([
+    'another login (a wrong but plain role name in the switch file)' => [r6mSession('r6m_other_login'), 'is not the application\'s actual database login acting as itself'],
+    'the right login acting under SET ROLE (a per-role `role` default)' => [r6mSession('r6m_app_login', 'r6m_owner'), 'is not the application\'s actual database login acting as itself'],
+    'the switch role, reached only through SET ROLE from another login' => [r6mSession('r6m_other_login', 'r6m_app_login'), 'is not the application\'s actual database login acting as itself'],
+    'no answer' => ['session_identity=unknown', 'cannot be determined'],
+    'an error line instead of an answer' => ['SQLSTATE[08006] connection to server failed', 'cannot be determined'],
+    'nothing at all' => ['', 'cannot be determined'],
+]);
+
+it('proves the runtime role in the preflight without application code, before the migration connection is checked (F-PB8-2)', function (string $identity, ?string $reason) {
+    $dir = r6mTmp();
+    $log = $dir.'/calls.log';
+    $path = r6mPsql($dir, '1', 0, null, $identity);
+    [$code, $out] = r6mRun(r6mStubs($log)."\n".r6mSwitchOn()."\ndms_r6_preflight rt rtgroup '' '".R6M_PRIVATE."'", ['DMS_R6_PG_BINDIR' => $path], $dir);
+    $commands = r6mCommands($log);
+    $migPsql = array_filter($commands, fn (string $c) => str_starts_with($c, 'MIG r6m-mig: '.$path.'/psql'));
+
+    // The probe is the root-run, read-only runtime probe: the environment file's login, read only.
+    expect((string) file_get_contents($dir.'/psql-env.log'))->toContain('PGUSER=r6m_app_login')->toContain('default_transaction_read_only=on')
+        // No application code ran.
+        ->and(array_filter($commands, fn (string $c) => str_starts_with($c, 'AS ')))->toBe([]);
+    if ($reason === null) {
+        expect($code)->toBe(0, $out)->and($migPsql)->not->toBe([]);
+    } else {
+        expect($code)->toBe(1, $out)->and($out)->toContain($reason)->and($out)->toContain('refused before the first mutation')
+            ->and($out)->not->toContain('r6m_')
+            // Refused before the migration connection check and the split probe.
+            ->and($migPsql)->toBe([])->and($out)->not->toContain('the database state agrees');
+    }
+})->with([
+    'the switch role is the login, acting as itself' => ['7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', null],
+    'another login' => ['7712|r6m_app_db|1700000000|r6m_other_login|r6m_other_login', 'is not the runtime\'s actual database login acting as itself'],
+    'the login acting under a role default' => ['7712|r6m_app_db|1700000000|r6m_owner|r6m_app_login', 'is not the runtime\'s actual database login acting as itself'],
+    'the switch role reached through SET ROLE from another login' => ['7712|r6m_app_db|1700000000|r6m_app_login|r6m_other_login', 'is not the runtime\'s actual database login acting as itself'],
+    'no answer' => ['psql: error: connection failed', 'cannot be determined'],
+]);
+
+it('computes the same session digest in the shell as the application prints (F-PB8-2)', function () {
+    [$code, $out] = r6mRun('_dms_r6_session_identity_expected r6m_app_login');
+
+    expect($code)->toBe(0, $out)
+        ->and('session_identity='.trim($out))->toBe(r6mSession('r6m_app_login'))
+        ->and(trim($out))->toBe(DatabasePrivilegeCheck::sessionIdentityDigest('r6m_app_login', 'r6m_app_login'));
+});
