@@ -1292,6 +1292,13 @@ ALTER DEFAULT PRIVILEGES FOR ROLE ${OWNER_ROLE} IN SCHEMA public GRANT SELECT ON
 REVOKE CREATE, TEMPORARY ON DATABASE ${DB_NAME} FROM PUBLIC;
 GRANT CONNECT ON DATABASE ${DB_NAME} TO ${MIG_ROLE}, ${DB_USER};
 SQL
+    # As PB-7's fresh-database acceptance: the database belongs to the cluster superuser (check N-9), and PUBLIC
+    # cannot connect to the maintenance databases.
+    PSU -d postgres <<SQL
+ALTER DATABASE ${DB_NAME} OWNER TO postgres;
+REVOKE CONNECT, TEMPORARY ON DATABASE postgres FROM PUBLIC;
+REVOKE CONNECT, TEMPORARY ON DATABASE template1 FROM PUBLIC;
+SQL
     for fn in $(PSU -d "$DB_NAME" -At -c "select distinct p.oid::regprocedure from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace join pg_proc p on p.oid = t.tgfoid where n.nspname = 'public' and not t.tgisinternal"); do
       PSU -d "$DB_NAME" -c "ALTER FUNCTION ${fn} SET search_path = pg_catalog, pg_temp"
     done
