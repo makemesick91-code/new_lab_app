@@ -1904,6 +1904,24 @@ it('prints the session-identity digest of the login acting as itself, a differen
     }
 })->skip($fgdpSkip, $fgdpSkipReason);
 
+it('reports only whether the effective configuration gives the database connection a URL, never the value (D-16)', function (?string $connection, ?string $url, string $line, int $exit) {
+    // Only URL values change; the default connection stays what the test run uses (SQLite, or PostgreSQL in PB-7).
+    config(['database.connections.pgsql.url' => null, 'database.connections.'.config('database.default').'.url' => null]);
+    if ($connection !== null) {
+        config(['database.connections.'.($connection === 'default' ? config('database.default') : $connection).'.url' => $url]);
+    }
+    [$code, $output] = fgdpRun('foundation:db-privilege-check', ['--url-state' => true]);
+
+    expect($code)->toBe($exit)->and(trim($output))->toBe($line)
+        ->and($output)->not->toContain('fgdp-url-secret');
+})->with([
+    'no URL (an ordinary release)' => [null, null, 'url_state=empty', DatabasePrivilegeCheck::MATCH],
+    'an empty URL' => ['pgsql', '', 'url_state=empty', DatabasePrivilegeCheck::MATCH],
+    'a pgsql URL' => ['pgsql', 'pgsql://u:fgdp-url-secret@h/d', 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+    'the default connection\'s URL' => ['default', 'pgsql://u:fgdp-url-secret@h/d', 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+    'a separate read replica URL is not this connection\'s' => ['pgsql_read', 'pgsql://u:fgdp-url-secret@h/d', 'url_state=empty', DatabasePrivilegeCheck::MATCH],
+]);
+
 it('answers session_identity=unknown with exit 2 when it cannot tell (F-PB8-2)', function () {
     config(['database.connections.fgdp_nowhere' => ['driver' => 'pgsql', 'host' => '/nonexistent-r6-socket', 'port' => '1', 'database' => 'x', 'username' => 'x', 'password' => '']]);
     [$code, $output] = fgdpRun('foundation:db-privilege-check', ['--database' => 'fgdp_nowhere', '--session-identity' => true]);

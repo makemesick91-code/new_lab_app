@@ -25,6 +25,7 @@ class FoundationDbPrivilegeCheckCommand extends Command
         {--split-state : Only report, read-only, whether the role split is in place (split=1/0); exit 2 when it cannot tell}
         {--identity : Only print, read-only, a digest of the cluster system identifier and the database name; exit 2 when it cannot tell}
         {--session-identity : Only print, read-only, a digest of the session login and its effective role (F-PB8-2); exit 2 when it cannot tell}
+        {--url-state : Only print whether the effective configuration gives the database connection a URL (D-16; never the value); exit 1 when it does, 2 when it cannot tell}
         {--json : Print the result as JSON}
         {--print-baseline : Print the PostgreSQL 16 privilege baseline of a fresh database instead of checking (R6-B3c)}';
 
@@ -68,6 +69,14 @@ class FoundationDbPrivilegeCheckCommand extends Command
             $this->line('DB PRIVILEGE BASELINE: CANNOT GENERATE');
 
             return DatabasePrivilegeCheck::CANNOT_VERIFY;
+        }
+
+        // D-16: the deploy refuses a database URL in the effective configuration (no value is printed).
+        if ($this->option('url-state')) {
+            $set = DatabasePrivilegeCheck::effectiveUrlSet();
+            $this->line('url_state='.($set === null ? 'unknown' : ($set ? 'set' : 'empty')));
+
+            return $set === null ? DatabasePrivilegeCheck::CANNOT_VERIFY : ($set ? DatabasePrivilegeCheck::DRIFT : DatabasePrivilegeCheck::MATCH);
         }
 
         // F-PB8-2: the deploy and the standalone verification prove the switch file's

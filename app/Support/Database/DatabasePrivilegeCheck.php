@@ -278,6 +278,33 @@ final class DatabasePrivilegeCheck
         }
     }
 
+    /**
+     * D-16 (owner-approved): whether the EFFECTIVE configuration gives the pgsql
+     * connection, or the default connection, a database URL (config/database.php
+     * lets DB_URL override host, login and database). Read from the configuration
+     * as resolved now — cached or not; no connection is made. null when it cannot
+     * tell. Never returns the value.
+     */
+    public static function effectiveUrlSet(): ?bool
+    {
+        try {
+            $urls = [config('database.connections.pgsql.url')];
+            $default = config('database.default');
+            if (is_string($default) && $default !== '') {
+                $urls[] = config('database.connections.'.$default.'.url');
+            }
+            foreach ($urls as $url) {
+                if ($url !== null && $url !== '' && $url !== false) {
+                    return true;
+                }
+            }
+
+            return false;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
     /** The digest sessionIdentity() prints, for a login and its effective role. */
     public static function sessionIdentityDigest(string $sessionUser, string $currentUser): string
     {

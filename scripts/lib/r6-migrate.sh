@@ -78,7 +78,8 @@ dms_r6_lock_constants() {
   readonly -f _dms_r6_switch_file _dms_r6_cache_root _dms_r6_trusted_uid _dms_r6_server_account \
     _dms_r6_nsswitch_file _dms_r6_pg_bindir _dms_r6_spool_dirs _dms_r6_writable_dirs _dms_r6_keys \
     _dms_r6_shared_accounts _dms_r6_split_sql _dms_r6_identity_sql _dms_r6_session_sql \
-    _dms_r6_runtime_role_sql _dms_r6_session_identity_expected _dms_r6_session_identity_agrees
+    _dms_r6_runtime_role_sql _dms_r6_session_identity_expected _dms_r6_session_identity_agrees \
+    _dms_r6_cached_db_url_php _dms_r6_cached_db_url_state _dms_r6_db_url_guard _dms_r6_effective_url_check
 }
 
 # _dms_r6_trusted_ancestry <allowed owner uids (space list)> <directory>
@@ -483,6 +484,9 @@ _dms_r6_psql() {
 # every other PG* variable — inherited or set by the environment file — is
 # cleared first.
 #
+# With "url-check" (D-16) it does only that: the trusted read and the two
+# DB_URL checks, exit 0 (clear), 4 (DB_URL set) or 3 (cannot read), no query.
+#
 # With "strict" as its second argument (F-PB8-2, review L-2) it refuses, exit 4,
 # when the environment file sets a non-empty DB_URL: the application's
 # connection then takes its login from DB_URL (config/database.php), not from
@@ -491,8 +495,11 @@ _dms_r6_psql() {
 # would not assign but phpdotenv would (`DB_URL = …`, spaces around `=`) is
 # refused on the file's text too (review N-1); an empty `DB_URL=` passes.
 _dms_r6_root_psql() {
-  local sql="$1" mode="${2:-}" psql_bin
-  psql_bin="$(_dms_r6_psql)" || return 3
+  local sql="$1" mode="${2:-}" psql_bin=""
+  # The url-check mode runs no query, so it needs no client.
+  if [ "$mode" != url-check ]; then
+    psql_bin="$(_dms_r6_psql)" || return 3
+  fi
   dms_privsep_assert_trusted_file "$(_dms_r6_trusted_uid)" .env >/dev/null || return 3
   (
     set +u
@@ -512,7 +519,7 @@ _dms_r6_root_psql() {
       exit 3
     fi
     _dms_r6_trusted_ancestry "0 $(_dms_r6_trusted_uid)" "$PWD" || { _dms_r6_err "the application directory can be written by another account — NOT GO"; exit 3; }
-    if [ "$_r6_mode" = strict ] \
+    if { [ "$_r6_mode" = strict ] || [ "$_r6_mode" = url-check ]; } \
        && grep -qE '^[[:space:]]*(export[[:space:]]+)?DB_URL[[:space:]]*=[[:space:]]*[^[:space:]]' "/proc/${BASHPID}/fd/${_r6_fd}"; then
       exit 4
     fi
@@ -522,9 +529,11 @@ _dms_r6_root_psql() {
     . "/proc/${BASHPID}/fd/${_r6_fd}"
     set +a
     exec {_r6_fd}<&-
-    if [ "$_r6_mode" = strict ] && [ -n "${DB_URL:-}" ]; then
+    if { [ "$_r6_mode" = strict ] || [ "$_r6_mode" = url-check ]; } && [ -n "${DB_URL:-}" ]; then
       exit 4
     fi
+    # D-16: the url-check mode is only the trusted read and the two DB_URL checks; no query.
+    [ "$_r6_mode" = url-check ] && exit 0
     for v in $(compgen -e); do case "$v" in PG*) unset "$v" ;; esac; done
     export PGHOST="${DB_HOST:-127.0.0.1}" PGPORT="${DB_PORT:-5432}" PGUSER="${DB_USERNAME:-}" PGDATABASE="${DB_DATABASE:-}" \
       PGPASSWORD="${DB_PASSWORD:-}" PGCONNECT_TIMEOUT=10 PGOPTIONS='-c default_transaction_read_only=on -c search_path=pg_catalog'
@@ -535,9 +544,12 @@ _dms_r6_root_psql() {
 # _dms_r6_split_probe_sql: prints split=0, split=1 or split=unknown (root, read-only, no application code).
 _dms_r6_split_probe_sql() {
   local out rc=0
-  out="$(_dms_r6_root_psql "$(_dms_r6_split_sql)")" || rc=$?
+  # D-16: strict, so a DB_URL that would give the application another login
+  # than the DB_USERNAME this probe uses refuses (exit 4) instead of probing.
+  out="$(_dms_r6_root_psql "$(_dms_r6_split_sql)" strict)" || rc=$?
   case "$rc:$out" in
     0:0|0:1) printf 'split=%s\n' "$out" ;;
+    4:*) _dms_r6_err "the environment sets DB_URL, so the split-state probe cannot prove the application's login (D-16)"; printf 'split=unknown\n' ;;
     *) _dms_r6_err "the split-state probe without application code gave no usable answer (exit ${rc})"; printf 'split=unknown\n' ;;
   esac
 }
@@ -702,6 +714,91 @@ _dms_r6_migrator_isolated() {
   return 0
 }
 
+# ── D-16 (owner-approved, 2026-11-30): no database URL in the routine deploy ─
+# config/database.php lets DB_URL override the pgsql connection's host, login
+# and database. Every root-run probe here (the split state, the runtime role)
+# connects with DB_HOST/DB_USERNAME/DB_DATABASE, so with a DB_URL they could
+# probe another login than the application uses. The deploy therefore refuses
+# any non-empty database URL, fail closed and without printing a value:
+#   before the first mutation (dms_r6_preflight, every switch value):
+#     1. the deploy's own process environment;
+#     2. the trusted environment file: the variable the shell assigns and the
+#        line text phpdotenv would read (spaced, exported, quoted), through
+#        _dms_r6_root_psql's url-check mode, the switch-1 check reused;
+#     3. the live compiled configuration (bootstrap/cache/config.php), read as
+#        the runtime with inline PHP, no application code;
+#   in the migrate step (dms_r6_migrate, every switch value, the compiled
+#   configuration already removed): the root shell's environment after the
+#   environment file is sourced, and the application's EFFECTIVE configuration
+#   as the deploy's own config step resolves it (foundation:db-privilege-check
+#   --url-state, as the runtime). Production's environment file declares none
+#   (the owner's read-only count); a release without DB_URL passes unchanged.
+
+# _dms_r6_cached_db_url_php: inline PHP (not application code) that reads the
+# live compiled configuration AS THE RUNTIME (it is the runtime's file; root
+# never executes it) and prints one line: cached_url=absent, empty, set or
+# unknown. The pgsql connection's url and the default connection's url count.
+_dms_r6_cached_db_url_php() {
+  cat <<'PHP'
+$f = 'bootstrap/cache/config.php';
+if (! file_exists($f)) { echo "cached_url=absent\n"; exit(0); }
+try { $c = (static function (string $f) { return require $f; })($f); } catch (\Throwable $e) { echo "cached_url=unknown\n"; exit(0); }
+if (! is_array($c) || ! isset($c['database']['connections']) || ! is_array($c['database']['connections'])) { echo "cached_url=unknown\n"; exit(0); }
+$urls = [$c['database']['connections']['pgsql']['url'] ?? null];
+$d = $c['database']['default'] ?? null;
+if (is_string($d) && $d !== '') { $urls[] = $c['database']['connections'][$d]['url'] ?? null; }
+foreach ($urls as $u) { if ($u !== null && $u !== '' && $u !== false) { echo "cached_url=set\n"; exit(0); } }
+echo "cached_url=empty\n";
+PHP
+}
+
+# _dms_r6_cached_db_url_state <runtime user>: the line above, or cached_url=unknown.
+_dms_r6_cached_db_url_state() {
+  local out
+  out="$(dms_privsep_as_runtime "$1" php -r "$(_dms_r6_cached_db_url_php)" | tail -n 1)" || out=""
+  case "$out" in
+    cached_url=absent|cached_url=empty|cached_url=set) printf '%s\n' "$out" ;;
+    *) printf 'cached_url=unknown\n' ;;
+  esac
+}
+
+# _dms_r6_db_url_guard <runtime user>: the preflight half (before the first mutation).
+_dms_r6_db_url_guard() {
+  local runtime_user="${1:?runtime user}" rc=0
+  if [ -n "${DB_URL:-}" ]; then
+    _dms_r6_err "the deploy's own environment sets DB_URL (D-16) — refused before the first mutation — NOT GO"
+    return 1
+  fi
+  _dms_r6_root_psql '' url-check || rc=$?
+  case "$rc" in
+    0) ;;
+    4) _dms_r6_err "the environment file sets DB_URL, which the application's connection would use instead of the login every probe checks (D-16) — refused before the first mutation — NOT GO"; return 1 ;;
+    *) _dms_r6_err "the environment file cannot be checked for DB_URL (D-16) — refused before the first mutation — NOT GO"; return 1 ;;
+  esac
+  case "$(_dms_r6_cached_db_url_state "$runtime_user")" in
+    cached_url=absent|cached_url=empty) return 0 ;;
+    cached_url=set) _dms_r6_err "the live compiled configuration carries a database URL (D-16) — refused before the first mutation — NOT GO" ;;
+    *) _dms_r6_err "the live compiled configuration cannot be checked for a database URL (D-16) — refused before the first mutation — NOT GO" ;;
+  esac
+  return 1
+}
+
+# _dms_r6_effective_url_check <runtime user>: the migrate-step half.
+_dms_r6_effective_url_check() {
+  local runtime_user="${1:?runtime user}" out
+  if [ -n "${DB_URL:-}" ]; then
+    _dms_r6_err "the deploy's environment sets DB_URL after the environment file is read (D-16) — refused before migrating — NOT GO"
+    return 1
+  fi
+  out="$(dms_privsep_as_runtime "$runtime_user" php artisan foundation:db-privilege-check --url-state | tail -n 1)" || out=""
+  case "$out" in
+    url_state=empty) return 0 ;;
+    url_state=set) _dms_r6_err "the application's effective configuration carries a database URL (D-16) — refused before migrating — NOT GO" ;;
+    *) _dms_r6_err "the application's effective database URL cannot be determined (D-16) — refused before migrating — NOT GO" ;;
+  esac
+  return 1
+}
+
 # dms_r6_preflight <runtime user> <runtime group> <other forbidden accounts> [<private paths>]
 #
 # Before the deploy's first mutation (the secret file, the backup, the
@@ -714,6 +811,8 @@ dms_r6_preflight() {
   local runtime_user="${1:?runtime user}" runtime_group="${2:?runtime group}" forbidden="${3:-}" private="${4:-}"
   echo "== R6-B4 preflight (migrator switch, before the first mutation) =="
   dms_r6_switch_read "$(_dms_r6_trusted_uid)" "$runtime_user" "$runtime_group" "$forbidden" || return 1
+  # D-16: no database URL, whatever the switch (before anything is probed).
+  _dms_r6_db_url_guard "$runtime_user" || return 1
   if [ "$DMS_R6_MIGRATOR" = 1 ]; then
     _dms_r6_socket_check "$DMS_MIGRATE_SOCKET_DIR" "$DMS_MIGRATE_PORT" "$DMS_R6_MIGRATION_OS_USER" "$runtime_user" || return 1
     _dms_r6_no_migrator_process "$DMS_R6_MIGRATION_OS_USER" || return 1
@@ -750,6 +849,9 @@ dms_r6_migrate() {
   shift 4 || true
   [ "$#" -gt 0 ] || { _dms_r6_err "usage: dms_r6_migrate <runtime user> <runtime group> <forbidden accounts> <private paths> <runtime migrate...>"; return 2; }
   dms_r6_switch_read "$(_dms_r6_trusted_uid)" "$runtime_user" "$runtime_group" "$forbidden" || return 1
+
+  # D-16: the effective configuration, as the deploy's config step resolves it, has no database URL.
+  _dms_r6_effective_url_check "$runtime_user" || return 1
 
   # v4 A4: the switch must agree with the database. Read-only, as the runtime, with the new release's code.
   _dms_r6_state_agrees "$(_dms_r6_split_probe "$runtime_user")" || return 1
