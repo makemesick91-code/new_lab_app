@@ -31,19 +31,19 @@ table inet f1b_guard {
     type ipv4_addr
     elements = { ${elements} }
   }
-  chain out {
+  chain c_out {
     type filter hook output priority -200; policy accept;
     ip daddr @blocked counter drop comment "runner -> production/legacy"
   }
-  chain fwd {
+  chain c_fwd {
     type filter hook forward priority -200; policy accept;
     ip daddr @blocked counter drop comment "forwarded -> production/legacy"
   }
-  chain pre {
+  chain c_pre {
     type filter hook prerouting priority -200; policy accept;
     ip daddr @blocked counter drop comment "any interface -> production/legacy"
   }
-  chain control {
+  chain c_control {
     type filter hook output priority -210; policy accept;
     ip daddr 192.0.2.10 counter drop comment "positive control: RFC 5737 documentation address"
   }
@@ -56,8 +56,8 @@ EOF
     if timeout 5 bash -c 'exec 3<>/dev/tcp/192.0.2.10/443' 2>/dev/null; then
       echo "HOST GUARD: FAIL — the control connection was NOT dropped"; exit 1
     fi
-    echo "== after the positive control (expected: the 'control' chain counted the dropped SYN(s))"
-    nft list chain inet f1b_guard control
+    echo "== after the positive control (expected: the c_control chain counted the dropped SYN(s))"
+    nft list chain inet f1b_guard c_control
     ;;
   report)
     echo "== host guard counters $(date -u +%FT%TZ)"
