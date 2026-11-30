@@ -110,8 +110,20 @@ own_of()  { stat -c '%U:%G' -- "$1" 2>/dev/null || echo absent; }
 head_of() { git -C "$APP" rev-parse --verify HEAD 2>/dev/null; }
 MON_PID=""; SAMP_PID=""
 start_monitor() { setsid bash "$H/monitor.sh" "$EV/isolation-monitor.log" 10 & MON_PID=$!; }
-sampler_start() { SAMP_LOG="$EV/modes-$1.log"; : > "$SAMP_LOG"; setsid bash "$H/sampler.sh" "$SAMP_LOG" "$APP" & SAMP_PID=$!; sleep 0.5; }
-sampler_stop()  { if [ -n "$SAMP_PID" ]; then kill -TERM "$SAMP_PID" 2>/dev/null; wait "$SAMP_PID" 2>/dev/null; fi; SAMP_PID=""; }
+SAMP_STOP=/run/f1b-sampler.stop
+sampler_start() { SAMP_LOG="$EV/modes-$1.log"; : > "$SAMP_LOG"; rm -f "$SAMP_STOP"; setsid bash "$H/sampler.sh" "$SAMP_LOG" "$APP" "$SAMP_STOP" & SAMP_PID=$!; sleep 0.5; }
+sampler_stop()  { # the stop file; at most 5 s for a clean stop, then the sampler's whole process group is killed
+  local i
+  if [ -n "$SAMP_PID" ]; then
+    : > "$SAMP_STOP"
+    for i in $(seq 1 100); do kill -0 "$SAMP_PID" 2>/dev/null || break; sleep 0.05; done
+    if kill -0 "$SAMP_PID" 2>/dev/null; then
+      kill -KILL -- "-$SAMP_PID" 2>/dev/null; echo "NOTE  sampler ${SAMP_LOG##*/} did not stop on its stop file; its process group was killed" | tee -a "$EV/results.txt"
+    fi
+    wait "$SAMP_PID" 2>/dev/null
+  fi
+  rm -f "$SAMP_STOP"; SAMP_PID=""
+}
 stop_bg() { sampler_stop; [ -n "$MON_PID" ] && kill -TERM -- "-$MON_PID" 2>/dev/null; MON_PID=""; }
 
 layout_line() {
