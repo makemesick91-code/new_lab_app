@@ -996,6 +996,13 @@ return [
         // scope's own 404 ("Not Found") byte for byte; flag OFF, the exempt roles
         // and the HTML page unchanged; never a 500. Same `DoctorPatientScope` token.
         'tests/Feature/RME/DoctorPatientScopeNotFoundBodyTest.php',
+        // Rule 243 §2.10 "Existence", status-code signal (a) — the online-context
+        // gate answers before route-model binding: a session without a context gets
+        // the same 403 (JSON) / 302 (HTML) for a missing and an existing id on every
+        // context-gated route that binds a record, flag ON and OFF; exempt roles and
+        // a live context unchanged; the four session gates one block before binding.
+        // Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeContextGateExistenceTest.php',
         // Rule 243 §2.10 "Existence", status-code signal (b) — on the ten routes
         // whose FormRequest validated before the policy, a scoped Doctor's invalid
         // body gets the scope's 404 for an out-of-scope record, like a missing id
