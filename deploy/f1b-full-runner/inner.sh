@@ -1053,11 +1053,14 @@ if [ "$RUNNER_PATH" = 0 ]; then
   [ "$SB_RC" = 77 ] && grep -q 'DENIED' "$SB_LOG" && crit GATES pass "submit-approval bundle A (valid synthetic signature, binds the pinned host key): DENIED — $(grep -m1 'DENIED —' "$SB_LOG" | sed 's/.*DENIED — //' | cut -c1-170)" \
     || crit GATES fail "bundle A was not denied without the pinned host key (exit ${SB_RC})"
 else
-  [ "$SB_RC" = 0 ] && crit GATES pass "submit-approval bundle A (the owner flow, binds the pinned key, good signature): accepted and stored ($(grep -m1 -iE 'stored|accepted' "$SB_LOG" | cut -c1-140))" \
+  [ "$SB_RC" = 0 ] && grep -q '^store=' "$SB_LOG" && crit GATES pass "submit-approval bundle A (the owner flow, binds the pinned key, good signature): stored ($(grep -m1 '^Nothing was deployed' "$SB_LOG" | cut -c1-40))" \
     || crit GATES fail "the valid owner-flow bundle A was not stored (exit ${SB_RC})"
+  # The deploy pre-state (below) first, so this check passes every step before the required-CI query.
+  setup git -C "$APP" checkout -q -B "$F1B_BASE" "$R0"
   runner check-approval-c3 check-approval --release-id "$C3_RELEASE" --approved-sha "$R1"
-  [ "$RN_RC" = 77 ] && grep -q 'DEPLOYMENT=DENIED' "$RN_LOG" && crit GATES pass "contract 3 with a valid stored approval but no reachable GitHub API: DENIED (fails closed) — $(grep -m1 'DENIED —' "$RN_LOG" | sed 's/.*DENIED — //' | cut -c1-170)" \
-    || crit GATES fail "contract 3 did not fail closed without the GitHub API (exit ${RN_RC})"
+  [ "$RN_RC" = 77 ] && grep -q 'DENIED — required CI:' "$RN_LOG" && grep -q 'the GitHub API could not be reached' "$RN_LOG" \
+    && crit GATES pass "contract 3 with a valid stored approval: every host check passes, then the required-CI query cannot reach GitHub and the check is DENIED (fails closed) — $(grep -m1 'DENIED —' "$RN_LOG" | sed 's/.*DENIED — //' | cut -c1-170)" \
+    || crit GATES fail "contract 3 was not denied at the required-CI query (exit ${RN_RC}): $(grep -m1 'DENIED —' "$RN_LOG" | sed 's/.*DENIED — //' | cut -c1-170)"
 fi
 
 if [ "$RUNNER_PATH" = 0 ]; then
