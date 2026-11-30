@@ -32,9 +32,16 @@
 #       5. as the RUNTIME user: no migration may be pending, and
 #          `php artisan foundation:db-privilege-check` must be MATCH (exit 0).
 #
-# dms_r6_preflight runs the switch, account, socket, migration-connection and
-# database-state checks before the deploy's first mutation, without
-# application code (OD-R6-2 v5 A4).
+# dms_r6_preflight runs the switch, account, socket, runtime-role (F-PB8-2),
+# migration-connection and database-state checks before the deploy's first
+# mutation, without application code (OD-R6-2 v5 A4). Under switch 1 nothing
+# is migrated or granted until the switch file's runtime role is proven to be
+# the runtime's actual database login acting as itself (F-PB8-2; OD-R6-2 v11
+# §4.2 item 16), once there and again, with the release's code, in the
+# migrate step.
+#
+# dms_r6_privilege_verify is the standalone, read-only verification outside a
+# deploy (F-PB8-1 design S1; scripts/r6-privilege-verify.sh).
 #
 # Every refusal names the problem and never a configured value.
 
@@ -70,7 +77,10 @@ _dms_r6_err() { echo "r6-migrate: $*" >&2; }
 dms_r6_lock_constants() {
   readonly -f _dms_r6_switch_file _dms_r6_cache_root _dms_r6_trusted_uid _dms_r6_server_account \
     _dms_r6_nsswitch_file _dms_r6_pg_bindir _dms_r6_spool_dirs _dms_r6_writable_dirs _dms_r6_keys \
-    _dms_r6_shared_accounts _dms_r6_split_sql _dms_r6_identity_sql _dms_r6_session_sql
+    _dms_r6_shared_accounts _dms_r6_split_sql _dms_r6_identity_sql _dms_r6_session_sql \
+    _dms_r6_runtime_role_sql _dms_r6_session_identity_expected _dms_r6_session_identity_agrees \
+    _dms_r6_cached_db_url_php _dms_r6_cached_db_url_state _dms_r6_db_url_guard _dms_r6_effective_url_check \
+    _dms_r6_db_url_line_ere
 }
 
 # _dms_r6_trusted_ancestry <allowed owner uids (space list)> <directory>
@@ -465,6 +475,17 @@ _dms_r6_psql() {
   printf '%s\n' "$bin"
 }
 
+# _dms_r6_db_url_line_ere: one DB_URL line phpdotenv (v5) would read as a
+# value: an optional UTF-8 byte-order mark (bytes EF BB BF, matched with
+# LC_ALL=C so the locale cannot change it), optional white space, an optional
+# `export `, the name with optional single or double quotes around it, `=`,
+# and anything but white space after it. Line-based on purpose: a quote that
+# the shell carries across lines (`APP_NAME=it's`) cannot hide a later
+# DB_URL line (D-16 review, MEDIUM-1).
+_dms_r6_db_url_line_ere() {
+  printf '%s\n' $'^(\xEF\xBB\xBF)?[[:space:]]*(export[[:space:]]+)?["\']?DB_URL["\']?[[:space:]]*=[[:space:]]*[^[:space:]]'
+}
+
 # _dms_r6_root_psql <sql>
 #
 # Root runs the pinned psql (a root-owned binary, as it runs pg_dump; no application code)
@@ -474,16 +495,39 @@ _dms_r6_psql() {
 # connection values travel in the environment, never on a command line, and
 # every other PG* variable — inherited or set by the environment file — is
 # cleared first.
+#
+# With "url-check" (D-16) it does only that: the trusted read and the two
+# DB_URL checks, exit 0 (clear), 4 (DB_URL set) or 3 (cannot read), no query.
+#
+# With "strict" as its second argument (F-PB8-2, review L-2) it refuses, exit 4,
+# when the environment file sets a non-empty DB_URL: the application's
+# connection then takes its login from DB_URL (config/database.php), not from
+# the DB_USERNAME this probe uses, so the probe could prove the wrong login.
+# The value is tested for emptiness only, never printed. The file's TEXT is
+# checked too, line by line (_dms_r6_db_url_line_ere), for every form
+# phpdotenv reads but the shell would not assign (spaces around `=`, a quoted
+# name, a byte-order mark; review N-1, D-16 MEDIUM-1). Only a bare empty
+# assignment (`DB_URL=` with nothing but white space after `=`) passes; any
+# other DB_URL line refuses, even one phpdotenv would read as empty
+# (`DB_URL=""`, `''`, `=null`, `= # comment`): fail closed.
 _dms_r6_root_psql() {
-  local sql="$1" psql_bin
-  psql_bin="$(_dms_r6_psql)" || return 3
+  local sql="$1" mode="${2:-}" psql_bin=""
+  # The url-check mode runs no query, so it needs no client.
+  if [ "$mode" != url-check ]; then
+    psql_bin="$(_dms_r6_psql)" || return 3
+  fi
   dms_privsep_assert_trusted_file "$(_dms_r6_trusted_uid)" .env >/dev/null || return 3
   (
     set +u
+    # The environment file is sourced into THIS shell, so a key of it could
+    # overwrite a variable of the function. What is used after sourcing lives
+    # in read-only _r6_* copies a key cannot change (review N-5).
+    readonly _r6_sql="$sql" _r6_mode="$mode" _r6_psql_bin="$psql_bin"
     # Opened once; the open file is checked and read (review round 3, R3-5), and
     # no directory above it can be written by another account.
     exec {fd}<./.env || exit 3
-    meta="$(stat -L -c '%u %a %F' -- "/proc/${BASHPID}/fd/${fd}" 2>/dev/null)" || exit 3
+    readonly _r6_fd="$fd"
+    meta="$(stat -L -c '%u %a %F' -- "/proc/${BASHPID}/fd/${_r6_fd}" 2>/dev/null)" || exit 3
     read -r f_uid f_mode _ <<<"$meta"
     case "$meta" in *" regular file") ;; *) _dms_r6_err "the environment file is not a regular file — NOT GO"; exit 3 ;; esac
     if [ "$f_uid" != "$(_dms_r6_trusted_uid)" ] || [ $(( 8#${f_mode} & 8#022 )) -ne 0 ]; then
@@ -491,25 +535,39 @@ _dms_r6_root_psql() {
       exit 3
     fi
     _dms_r6_trusted_ancestry "0 $(_dms_r6_trusted_uid)" "$PWD" || { _dms_r6_err "the application directory can be written by another account — NOT GO"; exit 3; }
+    if { [ "$_r6_mode" = strict ] || [ "$_r6_mode" = url-check ]; } \
+       && LC_ALL=C grep -qE -- "$(_dms_r6_db_url_line_ere)" "/proc/${BASHPID}/fd/${_r6_fd}"; then
+      exit 4
+    fi
     for v in $(compgen -e); do case "$v" in PG*) unset "$v" ;; esac; done
     set -a
+    # The shell's own complaints are discarded: for a malformed line it echoes
+    # the whole line, credentials included (D-16 review, MEDIUM-1).
     # shellcheck disable=SC1090
-    . "/proc/${BASHPID}/fd/${fd}"
+    . "/proc/${BASHPID}/fd/${_r6_fd}" 2>/dev/null
     set +a
-    exec {fd}<&-
+    exec {_r6_fd}<&-
+    if { [ "$_r6_mode" = strict ] || [ "$_r6_mode" = url-check ]; } && [ -n "${DB_URL:-}" ]; then
+      exit 4
+    fi
+    # D-16: the url-check mode is only the trusted read and the two DB_URL checks; no query.
+    [ "$_r6_mode" = url-check ] && exit 0
     for v in $(compgen -e); do case "$v" in PG*) unset "$v" ;; esac; done
     export PGHOST="${DB_HOST:-127.0.0.1}" PGPORT="${DB_PORT:-5432}" PGUSER="${DB_USERNAME:-}" PGDATABASE="${DB_DATABASE:-}" \
       PGPASSWORD="${DB_PASSWORD:-}" PGCONNECT_TIMEOUT=10 PGOPTIONS='-c default_transaction_read_only=on -c search_path=pg_catalog'
-    "$psql_bin" -X -A -t -q -v ON_ERROR_STOP=1 -f - <<<"$sql" 2>/dev/null
+    "$_r6_psql_bin" -X -A -t -q -v ON_ERROR_STOP=1 -f - <<<"$_r6_sql" 2>/dev/null
   )
 }
 
 # _dms_r6_split_probe_sql: prints split=0, split=1 or split=unknown (root, read-only, no application code).
 _dms_r6_split_probe_sql() {
   local out rc=0
-  out="$(_dms_r6_root_psql "$(_dms_r6_split_sql)")" || rc=$?
+  # D-16: strict, so a DB_URL that would give the application another login
+  # than the DB_USERNAME this probe uses refuses (exit 4) instead of probing.
+  out="$(_dms_r6_root_psql "$(_dms_r6_split_sql)" strict)" || rc=$?
   case "$rc:$out" in
     0:0|0:1) printf 'split=%s\n' "$out" ;;
+    4:*) _dms_r6_err "the environment has a DB_URL line that is not a bare empty assignment, or sets DB_URL, so the split-state probe cannot prove the application's login (D-16)"; printf 'split=unknown\n' ;;
     *) _dms_r6_err "the split-state probe without application code gave no usable answer (exit ${rc})"; printf 'split=unknown\n' ;;
   esac
 }
@@ -540,6 +598,94 @@ _dms_r6_migration_connection_check() {
   fi
   if [ "$m_cur" != "$DMS_MIGRATE_OWNER_ROLE" ] || [ "$m_sess" != "$DMS_MIGRATE_USERNAME" ]; then
     _dms_r6_err "the migration connection does not log in as the migration login and act as the owner role — NOT GO"
+    return 1
+  fi
+  return 0
+}
+
+# ── F-PB8-2 (OD-R6-2 v11 §4.2 item 16): the switch file's runtime role must be
+# the runtime's ACTUAL database login ───────────────────────────────────────
+# The switch-file reader checks shape, not content; nothing else compares
+# DMS_PRIVILEGE_RUNTIME_ROLE with the login the application really uses, and
+# foundation:db-privilege-apply --apply refuses only a grantee that is missing,
+# cannot log in, is a superuser or reaches the owner role. A wrong but plain
+# value would receive the runtime grants, which commit before the final check
+# answers NOT GO (pack 67d, MEDIUM #1). So no grant is ever applied on a
+# syntactically valid name alone: the name must equal session_user AND
+# current_user (no SET ROLE, no per-role `role` default) of the runtime's
+# connection, proven twice before anything is migrated or granted —
+#   1. in the preflight, without application code, through the root-run,
+#      read-only runtime probe (_dms_r6_root_psql), before the first mutation;
+#   2. in the migrate step, with the new release's code, as the runtime user
+#      (foundation:db-privilege-check --session-identity; only a digest
+#      crosses back, never a value).
+# A mismatch or an unanswered probe refuses; a refusal is never waived.
+
+# _dms_r6_session_identity_expected <role>: the digest
+# App\Support\Database\DatabasePrivilegeCheck::sessionIdentityDigest prints for a
+# login that is <role> and acts as <role>.
+_dms_r6_session_identity_expected() {
+  local role="${1:?role}" out
+  out="$(printf 'r6-session-identity|%s|%s' "$role" "$role" | sha256sum)" || return 1
+  out="${out%% *}"
+  [[ "$out" =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "$out"
+}
+
+# The preflight half (1), in SQL: ONE boolean, true only when the session's
+# login is the expected role (the psql variable r6_expected, set on stdin by the
+# caller, never on a command line), acts as itself, and is a plain role name
+# (App\Support\Database\RuntimeGrantPlan::IDENTIFIER). Comparing in SQL, not by
+# splitting psql's output in the shell, means a login whose name holds a newline
+# or a separator cannot forge a second line or field (review L-1).
+_dms_r6_runtime_role_sql() {
+  cat <<'SQL'
+-- r6-runtime-role (F-PB8-2)
+select (session_user::text = :'r6_expected'
+        and current_user::text = session_user::text
+        and session_user::text ~ '^[a-z_][a-z0-9_]{0,62}$')::text
+SQL
+}
+
+# _dms_r6_runtime_role_check: the preflight half (1). Read-only, root, the pinned
+# psql, the runtime's own login from the trusted environment file; no value is
+# printed. Only the single line `true` passes.
+_dms_r6_runtime_role_check() {
+  local role="${DMS_PRIVILEGE_RUNTIME_ROLE:-}" out rc=0
+  # A plain role name only: it is placed in a psql variable on stdin.
+  if ! [[ "$role" =~ ^[a-z_][a-z0-9_]{0,62}$ ]]; then
+    _dms_r6_err "the switch file's runtime role (DMS_PRIVILEGE_RUNTIME_ROLE) is not a plain role name — refused before the first mutation — NOT GO"
+    return 1
+  fi
+  out="$(_dms_r6_root_psql "$(printf '\\set r6_expected %s\n' "'${role}'"; _dms_r6_runtime_role_sql)" strict)" || rc=$?
+  case "$rc:$out" in
+    0:true) return 0 ;;
+    0:false)
+      _dms_r6_err "the switch file's runtime role (DMS_PRIVILEGE_RUNTIME_ROLE) is not the runtime's actual database login acting as itself (session_user and current_user) — refused before the first mutation, nothing is granted — NOT GO"
+      ;;
+    4:*)
+      _dms_r6_err "the environment file has a DB_URL line that is not a bare empty assignment, or sets DB_URL, which the application's connection uses instead of the login this probe checks — the runtime's actual login cannot be proven without application code — refused before the first mutation — NOT GO"
+      ;;
+    *)
+      _dms_r6_err "the runtime's database login cannot be determined — refused before the first mutation — NOT GO"
+      ;;
+  esac
+  return 1
+}
+
+# _dms_r6_session_identity_agrees <probe line> <when>: the migrate-step half (2)
+# and the standalone verification. 0 = the login is the switch file's runtime
+# role acting as itself; 1 = it is not, or the probe gave no usable answer.
+_dms_r6_session_identity_agrees() {
+  local line="${1:-}" when="${2:?when}" expected
+  expected="$(_dms_r6_session_identity_expected "$DMS_PRIVILEGE_RUNTIME_ROLE")" \
+    || { _dms_r6_err "the expected runtime identity cannot be computed — ${when} — NOT GO"; return 1; }
+  if ! [[ "$line" =~ ^session_identity=[0-9a-f]{64}$ ]]; then
+    _dms_r6_err "the application's database login cannot be determined — ${when} — NOT GO"
+    return 1
+  fi
+  if [ "$line" != "session_identity=${expected}" ]; then
+    _dms_r6_err "the switch file's runtime role (DMS_PRIVILEGE_RUNTIME_ROLE) is not the application's actual database login acting as itself (session_user and current_user) — ${when} — NOT GO"
     return 1
   fi
   return 0
@@ -586,6 +732,94 @@ _dms_r6_migrator_isolated() {
   return 0
 }
 
+# ── D-16 (owner-approved, 2026-11-30): no database URL in the routine deploy ─
+# config/database.php lets DB_URL override the pgsql connection's host, login
+# and database. Every root-run probe here (the split state, the runtime role)
+# connects with DB_HOST/DB_USERNAME/DB_DATABASE, so with a DB_URL they could
+# probe another login than the application uses. The deploy therefore refuses
+# any non-empty database URL, fail closed and without printing a value:
+#   before the first mutation (dms_r6_preflight, every switch value):
+#     1. the deploy's own process environment;
+#     2. the trusted environment file: the variable the shell assigns and the
+#        line text phpdotenv would read (spaced, exported, quoted), through
+#        _dms_r6_root_psql's url-check mode, the switch-1 check reused;
+#     3. the live compiled configuration (bootstrap/cache/config.php), read as
+#        the runtime with inline PHP, no application code;
+#   in the migrate step (dms_r6_migrate, every switch value, the compiled
+#   configuration already removed): the root shell's environment after the
+#   environment file is sourced, and the application's EFFECTIVE configuration
+#   as the deploy's own config step resolves it (foundation:db-privilege-check
+#   --url-state, as the runtime). Production's environment file declares none
+#   (the owner's read-only count); a release without DB_URL passes unchanged.
+
+# _dms_r6_cached_db_url_php: inline PHP (not application code) that reads the
+# live compiled configuration AS THE RUNTIME (it is the runtime's file; root
+# never executes it) and prints one line: cached_url=absent, empty, set or
+# unknown. The pgsql connection's url and the default connection's url count.
+_dms_r6_cached_db_url_php() {
+  cat <<'PHP'
+$f = 'bootstrap/cache/config.php';
+if (! file_exists($f)) { echo "cached_url=absent\n"; exit(0); }
+try { $c = (static function (string $f) { return require $f; })($f); } catch (\Throwable $e) { echo "cached_url=unknown\n"; exit(0); }
+if (! is_array($c) || ! isset($c['database']['connections']) || ! is_array($c['database']['connections'])) { echo "cached_url=unknown\n"; exit(0); }
+$urls = [$c['database']['connections']['pgsql']['url'] ?? null];
+$d = $c['database']['default'] ?? null;
+if (is_string($d) && $d !== '') { $urls[] = $c['database']['connections'][$d]['url'] ?? null; }
+foreach ($urls as $u) { if ($u !== null && $u !== '' && $u !== false) { echo "cached_url=set\n"; exit(0); } }
+echo "cached_url=empty\n";
+PHP
+}
+
+# _dms_r6_cached_db_url_state <runtime user>: the line above, or cached_url=unknown.
+_dms_r6_cached_db_url_state() {
+  local out
+  out="$(dms_privsep_as_runtime "$1" php -r "$(_dms_r6_cached_db_url_php)" | tail -n 1)" || out=""
+  case "$out" in
+    cached_url=absent|cached_url=empty|cached_url=set) printf '%s\n' "$out" ;;
+    *) printf 'cached_url=unknown\n' ;;
+  esac
+}
+
+# _dms_r6_db_url_guard <runtime user>: the preflight half (before the first mutation).
+_dms_r6_db_url_guard() {
+  local runtime_user="${1:?runtime user}" rc=0
+  if [ -n "${DB_URL:-}" ]; then
+    _dms_r6_err "the deploy's own environment sets DB_URL (D-16) — refused before the first mutation — NOT GO"
+    return 1
+  fi
+  _dms_r6_root_psql '' url-check || rc=$?
+  case "$rc" in
+    0) ;;
+    4) _dms_r6_err "the environment file has a DB_URL line that is not a bare empty assignment, or sets DB_URL, which the application's connection would use instead of the login every probe checks (D-16) — refused before the first mutation — NOT GO"; return 1 ;;
+    *) _dms_r6_err "the environment file cannot be checked for DB_URL (D-16) — refused before the first mutation — NOT GO"; return 1 ;;
+  esac
+  case "$(_dms_r6_cached_db_url_state "$runtime_user")" in
+    cached_url=absent|cached_url=empty) return 0 ;;
+    cached_url=set) _dms_r6_err "the live compiled configuration carries a database URL (D-16) — refused before the first mutation — NOT GO" ;;
+    *) _dms_r6_err "the live compiled configuration cannot be checked for a database URL (D-16) — refused before the first mutation — NOT GO" ;;
+  esac
+  return 1
+}
+
+# _dms_r6_effective_url_check <runtime user>: the migrate-step half.
+_dms_r6_effective_url_check() {
+  local runtime_user="${1:?runtime user}" out rc=0
+  if [ -n "${DB_URL:-}" ]; then
+    _dms_r6_err "the deploy's environment sets DB_URL after the environment file is read (D-16) — refused before migrating — NOT GO"
+    return 1
+  fi
+  # The exit code and the answer are read separately (the command exits 1 for
+  # `set`, which a pipeline would turn into no answer; D-16 review, LOW-1).
+  out="$(dms_privsep_as_runtime "$runtime_user" php artisan foundation:db-privilege-check --url-state)" || rc=$?
+  out="$(printf '%s\n' "$out" | tail -n 1)"
+  case "$rc:$out" in
+    0:url_state=empty) return 0 ;;
+    1:url_state=set) _dms_r6_err "the application's effective configuration carries a database URL (D-16) — refused before migrating — NOT GO" ;;
+    *) _dms_r6_err "the application's effective database URL cannot be determined (D-16) — refused before migrating — NOT GO" ;;
+  esac
+  return 1
+}
+
 # dms_r6_preflight <runtime user> <runtime group> <other forbidden accounts> [<private paths>]
 #
 # Before the deploy's first mutation (the secret file, the backup, the
@@ -598,10 +832,14 @@ dms_r6_preflight() {
   local runtime_user="${1:?runtime user}" runtime_group="${2:?runtime group}" forbidden="${3:-}" private="${4:-}"
   echo "== R6-B4 preflight (migrator switch, before the first mutation) =="
   dms_r6_switch_read "$(_dms_r6_trusted_uid)" "$runtime_user" "$runtime_group" "$forbidden" || return 1
+  # D-16: no database URL, whatever the switch (before anything is probed).
+  _dms_r6_db_url_guard "$runtime_user" || return 1
   if [ "$DMS_R6_MIGRATOR" = 1 ]; then
     _dms_r6_socket_check "$DMS_MIGRATE_SOCKET_DIR" "$DMS_MIGRATE_PORT" "$DMS_R6_MIGRATION_OS_USER" "$runtime_user" || return 1
     _dms_r6_no_migrator_process "$DMS_R6_MIGRATION_OS_USER" || return 1
     _dms_r6_migrator_isolated "$DMS_R6_MIGRATION_OS_USER" "$private" || return 1
+    # F-PB8-2: the switch file's runtime role is the runtime's actual login.
+    _dms_r6_runtime_role_check || return 1
     _dms_r6_migration_connection_check "$DMS_R6_MIGRATION_OS_USER" || return 1
     _dms_r6_no_migrator_process "$DMS_R6_MIGRATION_OS_USER" || return 1
   fi
@@ -633,6 +871,9 @@ dms_r6_migrate() {
   [ "$#" -gt 0 ] || { _dms_r6_err "usage: dms_r6_migrate <runtime user> <runtime group> <forbidden accounts> <private paths> <runtime migrate...>"; return 2; }
   dms_r6_switch_read "$(_dms_r6_trusted_uid)" "$runtime_user" "$runtime_group" "$forbidden" || return 1
 
+  # D-16: the effective configuration, as the deploy's config step resolves it, has no database URL.
+  _dms_r6_effective_url_check "$runtime_user" || return 1
+
   # v4 A4: the switch must agree with the database. Read-only, as the runtime, with the new release's code.
   _dms_r6_state_agrees "$(_dms_r6_split_probe "$runtime_user")" || return 1
 
@@ -643,7 +884,7 @@ dms_r6_migrate() {
   fi
 
   echo "R6 migrator switch: 1 (migrations as the dedicated migration OS account through pgsql_migrate)"
-  local mig="$DMS_R6_MIGRATION_OS_USER" cache status=0 id_m id_r
+  local mig="$DMS_R6_MIGRATION_OS_USER" cache status=0 id_m id_r sess
   _dms_r6_socket_check "$DMS_MIGRATE_SOCKET_DIR" "$DMS_MIGRATE_PORT" "$mig" "$runtime_user" || return 1
   _dms_r6_migrator_isolated "$mig" "$private" || return 1
   _dms_r6_no_migrator_process "$mig" || return 1
@@ -669,6 +910,13 @@ dms_r6_migrate() {
   if ! [[ "$id_m" =~ ^identity=[0-9a-f]{64}$ ]] || [ "$id_m" != "$id_r" ]; then
     rm -rf -- "$cache"
     _dms_r6_err "the migration connection does not reach the runtime's database — refused before migrating — NOT GO"
+    return 1
+  fi
+  # F-PB8-2: the switch file's runtime role must be the application's actual
+  # database login acting as itself, before anything is migrated or granted.
+  sess="$(dms_privsep_as_runtime "$runtime_user" php artisan foundation:db-privilege-check --session-identity | tail -n 1)" || sess=""
+  if ! _dms_r6_session_identity_agrees "$sess" "refused before migrating and before any grant"; then
+    rm -rf -- "$cache"
     return 1
   fi
   _dms_r6_no_migrator_process "$mig" || { rm -rf -- "$cache"; return 1; }
@@ -735,4 +983,157 @@ dms_r6_rollback_guard() {
     *) _dms_r6_err "the role-split state cannot be determined and the rollback target predates R6-B4 — refused before the backup and the checkout — NOT GO" ;;
   esac
   return 1
+}
+
+# ── F-PB8-1 (design S1, owner decision D-13): the standalone, read-only privilege verification ──
+#
+# dms_r6_privilege_verify <runtime user>
+#
+# Called by scripts/r6-privilege-verify.sh (root, from the application
+# directory, after dms_r6_lock_constants), outside any deploy. Outside a deploy
+# the cached configuration has no owner role (the switch-1 migrate step exports
+# it only for its own check), so foundation:db-privilege-check answers CANNOT
+# VERIFY there; this path supplies the two role names from the ONE trusted
+# source the deploy already uses, the root-owned switch file:
+#   1. root, read-only: the switch file through the deploy's own reader
+#      (absent, untrusted, malformed, off, or a name missing → CANNOT VERIFY),
+#      and the environment file's trust (root never reads or prints it);
+#   2. a fresh private directory (the runtime's, 0700) under the R6-B4 cache
+#      root, with every Laravel cache path pointed inside it, so the
+#      configuration loads uncached and the live bootstrap/cache is never
+#      written, regenerated or deleted; it is removed on every exit path;
+#   3. as the runtime, with an EMPTY environment plus the allowlist (PATH,
+#      HOME, LOG_CHANNEL=stderr (D-15), the five cache paths, the two role
+#      names), cleared before the uid
+#      switch: first F-PB8-2's session identity (the switch file's runtime role
+#      must be the application's actual login acting as itself), then
+#      foundation:db-privilege-check.
+# Only the check's own result lines are printed (they withhold role names);
+# any other output line is withheld and counted. No value is printed.
+# Exit: 0 MATCH, 1 DRIFT, 2 CANNOT VERIFY (any refusal, a failed hop, an answer
+# it cannot read; a runtime identity mismatch too, as the check itself treats a
+# session that is not the configured runtime role).
+dms_r6_privilege_verify() {
+  local rc=0
+  echo "== R6 privilege verification (read-only; F-PB8-1 S1 + F-PB8-2) =="
+  ( _dms_r6_privilege_verify_body "${1:-}" ) || rc=$?
+  # Only the body's explicit DRIFT code (10) is DRIFT: an unexpected failure
+  # (exit 1 included) is never reported as a database finding.
+  case "$rc" in
+    0) echo "R6 PRIVILEGE VERIFY: MATCH"; return 0 ;;
+    10) echo "R6 PRIVILEGE VERIFY: DRIFT"; return 1 ;;
+    *) echo "R6 PRIVILEGE VERIFY: CANNOT VERIFY"; return 2 ;;
+  esac
+}
+
+_dms_r6_cannot_verify() { _dms_r6_err "CANNOT VERIFY: $*"; }
+
+# _dms_r6_as_runtime_clean <runtime user> <command> [args...]: the runtime
+# account (existing, never uid 0) through the same empty-environment hop as the
+# migration account (_dms_r6_as_migrator, with _DMS_R6_ALLOW).
+_dms_r6_as_runtime_clean() {
+  local user="${1:-}" uid
+  uid="$(id -u -- "$user" 2>/dev/null || true)"
+  if [ -z "$user" ] || [ -z "$uid" ] || [ "$uid" = 0 ]; then
+    _dms_r6_err "refusing to run as '${user}': not an existing unprivileged account"
+    return 2
+  fi
+  _dms_r6_as_migrator "$@"
+}
+
+# The body runs in its own subshell: its traps remove the private directory on
+# every exit path, and nothing it sets reaches the caller.
+_dms_r6_privilege_verify_body() {
+  set +e
+  local runtime_user="${1:-}" uid file cache out line rc expected verdict="" withheld=0
+  if [ "$(id -u)" != "$(_dms_r6_trusted_uid)" ]; then
+    _dms_r6_cannot_verify "run it as root (the identity that owns the migrator switch file)"
+    return 2
+  fi
+  uid="$(id -u -- "$runtime_user" 2>/dev/null || true)"
+  if [ -z "$runtime_user" ] || [ -z "$uid" ] || [ "$uid" = 0 ]; then
+    _dms_r6_cannot_verify "the runtime account is not an existing unprivileged account"
+    return 2
+  fi
+  if [ -L artisan ] || [ ! -f artisan ] || ! _dms_r6_trusted_ancestry "0 $(_dms_r6_trusted_uid)" "$PWD"; then
+    _dms_r6_cannot_verify "run it from the application directory, which no other account may write"
+    return 2
+  fi
+
+  file="$(_dms_r6_switch_file)"
+  if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+    _dms_r6_cannot_verify "the migrator switch file is absent (the role layout is not provisioned)"
+    return 2
+  fi
+  if ! _dms_r6_switch_value_read "$(_dms_r6_trusted_uid)"; then
+    _dms_r6_cannot_verify "the migrator switch file must not be trusted"
+    return 2
+  fi
+  if [ "$DMS_R6_MIGRATOR" != 1 ]; then
+    _dms_r6_cannot_verify "the migrator switch is off (the role layout is not active)"
+    return 2
+  fi
+  if [ -z "${DMS_MIGRATE_OWNER_ROLE:-}" ] || [ -z "${DMS_PRIVILEGE_RUNTIME_ROLE:-}" ]; then
+    _dms_r6_cannot_verify "the migrator switch file names no owner role or no runtime role"
+    return 2
+  fi
+  if ! dms_privsep_assert_trusted_file "$(_dms_r6_trusted_uid)" .env >/dev/null; then
+    _dms_r6_cannot_verify "the environment file must not be trusted"
+    return 2
+  fi
+
+  cache="$(mktemp -d "$(_dms_r6_cache_root)/dms-r6-verify.XXXXXX")" \
+    || { _dms_r6_cannot_verify "no private configuration directory"; return 2; }
+  # shellcheck disable=SC2064 # the path is fixed now, on purpose
+  trap "rm -rf -- '${cache}'" EXIT
+  trap 'exit 2' HUP INT TERM
+  if ! { chown -h -- "$runtime_user" "$cache" && chmod 0700 -- "$cache"; }; then
+    _dms_r6_cannot_verify "the private configuration directory could not be handed to the runtime"
+    return 2
+  fi
+
+  # LOG_CHANNEL=stderr (owner decision D-15, deviating from 67f's enumerated
+  # allowlist, like the migration account's hop in dms_r6_migrate): an exception that reaches
+  # Laravel's handler during this read-only run is reported to stderr — which
+  # the output filter below withholds — never written to the live storage/logs.
+  local -a _DMS_R6_ALLOW=(
+    PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent LOG_CHANNEL=stderr
+    APP_CONFIG_CACHE="$cache/config.php" APP_SERVICES_CACHE="$cache/services.php" APP_PACKAGES_CACHE="$cache/packages.php"
+    APP_ROUTES_CACHE="$cache/routes.php" APP_EVENTS_CACHE="$cache/events.php"
+    DB_MIGRATE_OWNER_ROLE="$DMS_MIGRATE_OWNER_ROLE" DB_PRIVILEGE_RUNTIME_ROLE="$DMS_PRIVILEGE_RUNTIME_ROLE"
+  )
+
+  # F-PB8-2: the switch file's runtime role must be the application's actual login acting as itself.
+  out="$(_dms_r6_as_runtime_clean "$runtime_user" php artisan foundation:db-privilege-check --session-identity)"
+  line="$(printf '%s\n' "$out" | tail -n 1)"
+  expected="$(_dms_r6_session_identity_expected "$DMS_PRIVILEGE_RUNTIME_ROLE")" || expected=""
+  if [ -n "$expected" ] && [ "$line" = "session_identity=${expected}" ]; then
+    echo "RUNTIME IDENTITY: MATCH (the switch file's runtime role is the application's database login, acting as itself)"
+  else
+    if [[ "$line" =~ ^session_identity=[0-9a-f]{64}$ ]]; then
+      echo "RUNTIME IDENTITY: MISMATCH"
+    else
+      echo "RUNTIME IDENTITY: UNKNOWN"
+    fi
+    _dms_r6_session_identity_agrees "$line" "the privilege check is not run" || true
+    return 2
+  fi
+
+  out="$(_dms_r6_as_runtime_clean "$runtime_user" php artisan foundation:db-privilege-check)"
+  rc=$?
+  while IFS= read -r line; do
+    case "$line" in
+      'PASS  '* | 'NOTE  '* | 'FAIL  '* | 'ERROR '*) printf '  %s\n' "$line" ;;
+      'DB PRIVILEGE CHECK: '*) verdict="${line#DB PRIVILEGE CHECK: }"; printf '%s\n' "$line" ;;
+      '') ;;
+      *) withheld=$((withheld + 1)) ;;
+    esac
+  done <<<"$out"
+  [ "$withheld" = 0 ] || echo "(${withheld} other output line(s) of the check withheld)"
+  case "$rc:$verdict" in
+    0:MATCH) return 0 ;;
+    1:DRIFT) return 10 ;;
+    2:'CANNOT VERIFY') return 2 ;;
+    *) _dms_r6_cannot_verify "the check gave no usable verdict (exit ${rc})"; return 2 ;;
+  esac
 }
