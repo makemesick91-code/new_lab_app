@@ -345,8 +345,8 @@ added by their own PRs.
       (`EnsureDoctorSessionLease`, `EnsureAccountIsActive`, `TouchOnlineContextLastSeen`, `EnsureRmeOnlineContext`)
       to the middleware priority list before `SubstituteBindings`, as one block. Of the 850 routes, the 840 web
       routes change in one way only: `SubstituteBindings` now runs right after the block (the four keep their order
-      among themselves and against every other middleware; `auth` stays before them; the device gates,
-      `permission:`, `can:` and `visit.room` stay after binding). An account that needs an online context (Doctor,
+      among themselves and against every other middleware; `auth` stays before them; `can:` and `visit.room` stay
+      after binding; the device gates and the route permission followed in (a′)). An account that needs an online context (Doctor,
       Admin Klinik, Front Office, Perawat, Kasir; not Owner, Super Admin or Supervisor RME) and holds none now gets
       the context answer (403 JSON with the selector message, or 302 to `rme.online-context.select` with its flash)
       for a missing and an existing id alike, with the same status, body and headers (only the date, the request id
@@ -378,10 +378,52 @@ added by their own PRs.
       `tests/Feature/RME/DoctorPatientScopeContextGateExistenceTest.php` and
       `tests/Feature/RME/DoctorPatientScopeValidationExistenceTest.php` (token `DoctorPatientScope`, declared in
       `critical_gate_mandatory_suites`).
-      **Not covered, recorded:** route `permission:` middleware runs after binding, so an account lacking a route's
-      permission still gets 404 for a missing id but 403 for an existing one (every seeded Doctor holds the
-      clinic-visit permissions); the unlinked-doctor 403 and the two 403s of item 4 still answer for existing ids
-      only, by design; FormRequests outside these four modules were not part of the question.
+      (a′) **Review M-1 and LOW-3: every other account gate answers before binding too.** The text above first
+      claimed that every seeded Doctor holds the route permissions; that was wrong. The seeded Doctor lacks the
+      route `permission:` on 243 routes that bind a record (measured: among them 21 ClinicVisit routes, e.g.
+      `rme.visits.consent.create`/`.store` → `manage_rme_consents`, `rme.cashier.*`, `rme.visits.legacy-archive.*`;
+      15 RmeInvoice routes; 8 Patient routes, `settings.patients.*`), and there a missing id got 404 but an existing
+      one 403, flag ON and OFF. The same block in `bootstrap/app.php` now also raises, after the four session gates
+      and in this order, `EnsureDoctorDeviceSession`, `EnsureFrontOfficeDeviceSession` (they read the session, the
+      user and the route name only) and Spatie's `PermissionMiddleware`, `RoleMiddleware` and
+      `RoleOrPermissionMiddleware` (they read the user only). Resolved order, all 850 routes, against e7b0540b: the
+      840 web routes still differ only in where `SubstituteBindings` sits; every middleware that is not an account
+      gate keeps its order, except that a route's own `permission:` now also runs before a route middleware written
+      before it: `can:` on 91 routes (89 `can:satusehat.access`, 2 class-level `can:` on billing disputes),
+      `SetCacheHeaders` on 13 (the amendment routes: a second permission's 403 no longer passes through it, as a
+      first permission's already did on 26 routes; a Spatie 403 carries no record data), `verified` on the dashboard
+      and `visit.room` on `rme.visits.medical-record.diagnosis-override`. These only change which refusal a
+      doubly refused account sees first; the set of requests that pass is the same (each check is still run; none
+      is removed), and an account holding the permission sees exactly the answers it saw before. **Changes with the
+      flag OFF too, recorded:** an account refused by a route's `permission:`/`role:` gets 403 for a missing id
+      as well (before: 404); with device enforcement armed, a session the device gates refuse is refused before
+      binding as well. This **revises rule 222 §1.8 in part** ("do not fix the binding order to make a permission
+      403 appear first"), pending owner confirmation; rule 222's route-key constraint is unchanged (a non-key
+      segment is still a 404 from the router). Tests: `tests/Feature/RME/DoctorPatientScopeAccountGateExistenceTest.php`
+      (token `DoctorPatientScope`, declared in `critical_gate_mandatory_suites`), and the two route-key suites'
+      permission case now expects 403 for a key naming no record.
+      **Not covered, recorded (named residuals):**
+      - `can:` (`Authorize`) still runs after binding: an account refused by it gets 404 for a missing id but 403 for
+        an existing one on the 20 SATUSEHAT record routes behind `can:satusehat.access` (Super Admin only).
+      - **Branch scope (review LOW-1).** `ClinicVisitPolicy::view`, `update` and `transition` refuse with a plain
+        403 (`false`) when `RmeWorkingBranchScope::allows()` refuses the visit's branch (`ClinicVisitPolicy.php`
+        lines 22-24, 50-51, 65-66): a visit in a branch that is not RME-enabled, or, for a dual-role account (a Doctor
+        who also holds Perawat), a visit outside that account's working branch. A missing id is 404, so the 403
+        tells that such a visit exists. Not changed here (owner question below).
+      - **Clinical photo upload (review LOW-2).** Rule 242 §2 refuses an upload on a visit outside the doctor-patient
+        scope with 403 `MESSAGE_UPLOAD_SCOPE` before validation (`StoreRmeClinicalPhotoRequest::authorize()`,
+        `RmeClinicalPhotoService::uploadAccountRefusal()`), while rule 243 answers out of scope with 404. The two
+        rules conflict; not changed here (owner question below).
+      - The unlinked-doctor 403 and the two 403s of item 4 still answer for existing ids only, by design;
+        FormRequests outside the four modules of (b) were not part of the question.
+      Follow-up owner question (review LOW-1, LOW-2), recorded (CG-22): "Two more existence signals remain by
+      design of other rules: (c) ClinicVisitPolicy refuses a visit outside the account's working branch (a branch
+      that is not RME-enabled, or another branch for a Doctor who also holds Perawat) with 403, while a missing id
+      is 404; (d) rule 242 refuses a clinical-photo upload on a visit outside the doctor-patient scope with 403
+      ('Anda tidak memiliki akses ke kunjungan ini untuk mengunggah foto klinis.'), while rule 243 answers out of
+      scope with 404. Should (c) and (d) answer 404 for a scoped Doctor with the encounter scope ON, like the rest
+      of rule 243, or stay 403 as recorded known limits? And is moving the route permission check ahead of binding
+      (revising rule 222 §1.8) confirmed?"
       The owner question as recorded before the remediation:
       "Rule 243 §2.10 requires that a scoped doctor cannot tell an id that does not exist from one that exists out
       of scope. The 404 body now matches, but two pre-existing paths still differ by status code: (a) a Doctor with

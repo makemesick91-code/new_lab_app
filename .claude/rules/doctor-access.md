@@ -225,7 +225,11 @@ ceremonies and the login gate's proof mechanics belong to the sibling `.claude/r
   answer to the §2.10 question: the four session gates (lease, active account, presence, online context) run as
   one block before route-model binding (every role needing a context, flag ON and OFF), and on ten write routes
   the scope's 404 comes before validation (`RefusesOutOfEncounterScopeBeforeValidation`, flag ON, scoped Doctor
-  only). ON needs A4 and M3.3 released first. Source:
+  only); the device gates and the route `permission:`/`role:` middleware also run before binding (review M-1,
+  LOW-3; revises rule 222 §1.8 in part, pending owner confirmation), so the seeded Doctor gets one 403 for a
+  missing and an existing record on a route whose permission it lacks; `can:`, the branch-scope 403 and the
+  clinical-photo upload 403 (rule 242) stay recorded residuals and a follow-up owner question. ON needs A4 and
+  M3.3 released first. Source:
   `.cursor/rules/243-rme-doctor-encounter-scope-downloads-fields.mdc` §2.
 - **AIR-DAC-44** A4, flag ON only (OFF = today): `assignRoom` moves an `in_progress` visit only into the room its own
   doctor is online in, keeping the doctor (else refused; Super Admin bound in the service); a doctor change on a queued visit or a cancel ends the former
