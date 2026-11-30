@@ -880,7 +880,8 @@ dms_r6_rollback_guard() {
 #      configuration loads uncached and the live bootstrap/cache is never
 #      written, regenerated or deleted; it is removed on every exit path;
 #   3. as the runtime, with an EMPTY environment plus the allowlist (PATH,
-#      HOME, the five cache paths, the two role names), cleared before the uid
+#      HOME, LOG_CHANNEL=stderr (D-15), the five cache paths, the two role
+#      names), cleared before the uid
 #      switch: first F-PB8-2's session identity (the switch file's runtime role
 #      must be the application's actual login acting as itself), then
 #      foundation:db-privilege-check.
@@ -968,8 +969,12 @@ _dms_r6_privilege_verify_body() {
     return 2
   fi
 
+  # LOG_CHANNEL=stderr (owner decision D-15, deviating from 67f's enumerated
+  # allowlist, like the migration account's hop in dms_r6_migrate): an exception that reaches
+  # Laravel's handler during this read-only run is reported to stderr — which
+  # the output filter below withholds — never written to the live storage/logs.
   local -a _DMS_R6_ALLOW=(
-    PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent
+    PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent LOG_CHANNEL=stderr
     APP_CONFIG_CACHE="$cache/config.php" APP_SERVICES_CACHE="$cache/services.php" APP_PACKAGES_CACHE="$cache/packages.php"
     APP_ROUTES_CACHE="$cache/routes.php" APP_EVENTS_CACHE="$cache/events.php"
     DB_MIGRATE_OWNER_ROLE="$DMS_MIGRATE_OWNER_ROLE" DB_PRIVILEGE_RUNTIME_ROLE="$DMS_PRIVILEGE_RUNTIME_ROLE"

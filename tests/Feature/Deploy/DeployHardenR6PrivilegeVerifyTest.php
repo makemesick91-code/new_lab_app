@@ -205,7 +205,9 @@ it('verifies MATCH outside a deploy: the runtime identity first, then the check,
         $names = array_values(array_diff(array_map(fn (string $l) => explode('=', $l, 2)[0], explode("\n", trim($env))), ['_', 'PWD', 'SHLVL']));
         // Exactly the allowlist: no root secret, no root-only variable, no function.
         expect($names)->toBe(['APP_CONFIG_CACHE', 'APP_EVENTS_CACHE', 'APP_PACKAGES_CACHE', 'APP_ROUTES_CACHE', 'APP_SERVICES_CACHE',
-            'DB_MIGRATE_OWNER_ROLE', 'DB_PRIVILEGE_RUNTIME_ROLE', 'HOME', 'PATH'])
+            'DB_MIGRATE_OWNER_ROLE', 'DB_PRIVILEGE_RUNTIME_ROLE', 'HOME', 'LOG_CHANNEL', 'PATH'])
+            // D-15: an exception reaching Laravel's handler goes to stderr, never to the live storage/logs.
+            ->and($env)->toContain('LOG_CHANNEL=stderr')
             ->and($env)->toContain('DB_MIGRATE_OWNER_ROLE=r6v_owner')->and($env)->toContain('DB_PRIVILEGE_RUNTIME_ROLE=r6v_runtime')
             ->and($env)->not->toContain('r6v-secret')->and($env)->not->toContain('R6V_ROOT_ONLY')->and($env)->not->toContain('BASH_FUNC');
         // Every cache path points into one private directory under the cache root, 0700 while the hop runs.

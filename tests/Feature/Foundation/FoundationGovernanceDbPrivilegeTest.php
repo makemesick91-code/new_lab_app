@@ -2040,7 +2040,7 @@ function fgdpS1App(): array
 }
 
 /** The switch file as R6-D's provisioning writes it (root's in production; the test user's here). */
-function fgdpS1Switch(array $s1, ?string $runtimeRole): void
+function fgdpS1Switch(array $s1, ?string $runtimeRole, ?string $ownerRole = null): void
 {
     if ($runtimeRole === null) {
         @unlink($s1['switch']);
@@ -2049,7 +2049,7 @@ function fgdpS1Switch(array $s1, ?string $runtimeRole): void
     }
     file_put_contents($s1['switch'], implode("\n", [
         'DMS_R6_MIGRATOR=1', 'DMS_R6_MIGRATION_OS_USER=fgdp-mig', 'DMS_MIGRATE_SOCKET_DIR=/run/fgdp-socket', 'DMS_MIGRATE_PORT=5432',
-        'DMS_MIGRATE_DATABASE='.fgdpEnv('DATABASE'), 'DMS_MIGRATE_USERNAME='.fgdpEnv('MIGRATOR'), 'DMS_MIGRATE_OWNER_ROLE='.fgdpEnv('OWNER'),
+        'DMS_MIGRATE_DATABASE='.(fgdpEnv('DATABASE') ?? 'fgdp_s1_db'), 'DMS_MIGRATE_USERNAME='.(fgdpEnv('MIGRATOR') ?? 'fgdp_s1_migrator'), 'DMS_MIGRATE_OWNER_ROLE='.($ownerRole ?? fgdpEnv('OWNER')),
         'DMS_PRIVILEGE_RUNTIME_ROLE='.$runtimeRole,
     ])."\n");
     chmod($s1['switch'], 0600);
@@ -2170,6 +2170,42 @@ it('verifies with the real application outside a deploy: MATCH, DRIFT, CANNOT VE
         (new Filesystem)->deleteDirectory($s1['dir']);
     }
 })->skip($fgdpSkip, $fgdpSkipReason);
+
+it('writes nothing to the live storage/logs when an exception reaches Laravel\'s handler during the verification, and answers CANNOT VERIFY (owner decision D-15)', function () {
+    // No database is needed: the shadow application fails while booting, before any connection.
+    $s1 = fgdpS1App();
+    $bootstrap = $s1['app'].'/bootstrap/app.php';
+    $src = (string) file_get_contents($bootstrap);
+    $src = str_replace('return Application::configure(', '$fgdpS1App = Application::configure(', $src);
+    $src = (string) preg_replace('/\)->create\(\);\s*\z/', ")->create();\n\$fgdpS1App->booted(function () {\n    throw new RuntimeException('fgdp-s1 boot failure (D-15 test)');\n});\n\nreturn \$fgdpS1App;\n", $src);
+    file_put_contents($bootstrap, $src);
+    $logs = $s1['app'].'/storage/logs';
+    fgdpS1Switch($s1, 'fgdp_d15_runtime', 'fgdp_d15_owner');
+
+    try {
+        // Control: without the pin, the shadow's own channel (single) writes the report to storage/logs.
+        $proc = proc_open(['php', 'artisan', 'foundation:db-privilege-check', '--session-identity'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $s1['app'],
+            ['PATH' => (string) getenv('PATH'), 'HOME' => '/nonexistent', 'APP_CONFIG_CACHE' => $s1['dir'].'/ctl-config.php', 'APP_SERVICES_CACHE' => $s1['dir'].'/ctl-services.php', 'APP_PACKAGES_CACHE' => $s1['dir'].'/ctl-packages.php']);
+        $control = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        expect(proc_close($proc))->not->toBe(0, $control)
+            ->and(glob($logs.'/*'))->not->toBe([])
+            ->and((string) file_get_contents($logs.'/laravel.log'))->toContain('fgdp-s1 boot failure');
+        (new Filesystem)->cleanDirectory($logs);
+
+        // The verification: the same exception reaches the handler in its hop; nothing lands in storage/logs.
+        [$code, $out] = fgdpS1Verify($s1);
+        expect($code)->toBe(2, $out)->and($out)->toContain('RUNTIME IDENTITY: UNKNOWN')
+            ->and($out)->toContain('R6 PRIVILEGE VERIFY: CANNOT VERIFY')
+            ->and(glob($logs.'/*'))->toBe([])
+            // The report went to the hop's stderr, which the verification withholds.
+            ->and($out)->not->toContain('fgdp-s1 boot failure')
+            ->and(glob($s1['cacheRoot'].'/*'))->toBe([]);
+    } finally {
+        (new Filesystem)->deleteDirectory($s1['dir']);
+    }
+});
 
 it('compares the runtime role in SQL on the real preflight probe: only the runtime login acting as itself passes, a newline login is refused (review L-1)', function (string $case, bool $passes) {
     fgdpUseCluster();
