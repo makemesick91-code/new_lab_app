@@ -487,14 +487,141 @@ it('fails the gate when the declared configuration cache is world-readable', fun
     [$exposedExit, $exposedOut] = isoVerify($fx, ['--additional-private-paths', 'bootstrap/cache']);
 
     chmod($cache, 02770);
+    // R6-B4 / F-1: a private directory no longer excuses the file itself.
+    [$fileExit, $fileOut] = isoVerify($fx, ['--additional-private-paths', 'bootstrap/cache']);
+
+    chmod($cache.'/config.php', 0640);
     [$privateExit, $privateOut] = isoVerify($fx, ['--additional-private-paths', 'bootstrap/cache']);
 
     isoCleanup($fx);
 
     expect($exposedExit)->toBe(1, $exposedOut)
         ->and($exposedOut)->toContain('bootstrap/cache is world-readable')
+        ->and($fileExit)->toBe(1, $fileOut)
+        ->and($fileOut)->toContain('bootstrap/cache is private')
+        ->and($fileOut)->toContain('FAIL bootstrap/cache/config.php carries a permission bit beyond 0640')
         ->and($privateExit)->toBe(0, $privateOut)
         ->and($privateOut)->toContain('bootstrap/cache is private');
+});
+
+// R6-B4 / F-1: a default ACL on bootstrap/cache when `config:cache` ran leaves
+// the compiled configuration 0660 once the ACL is stripped. The gate refuses any
+// bit beyond 0640 on the file — whether or not bootstrap/cache is declared (this
+// fixture does not declare it) — and never prints the mode it found.
+it('refuses a compiled configuration beyond 0640 and never prints its mode (F-1)', function (int $mode, bool $go) {
+    $fx = isoFixture();
+    $cache = $fx['app'].'/bootstrap/cache';
+    chmod($cache, 02770);
+    file_put_contents($cache.'/config.php', "<?php return [];\n");
+    chmod($cache.'/config.php', $mode);
+
+    [$exit, $out] = isoVerify($fx);
+
+    isoCleanup($fx);
+
+    $lines = array_values(array_filter(explode("\n", $out), fn (string $l) => str_contains($l, 'bootstrap/cache/config.php')));
+    // One line for the mode, one for the ACL (review LOW #2).
+    expect($lines)->toHaveCount(2, $out)
+        ->and($lines[1])->toBe('  GO   bootstrap/cache/config.php carries no extended ACL');
+    if ($go) {
+        expect($exit)->toBe(0, $out)
+            ->and($lines[0])->toBe('  GO   bootstrap/cache/config.php is 0640 or stricter');
+    } else {
+        expect($exit)->toBe(1, $out)
+            ->and($out)->toContain('RUNTIME ISOLATION: NOT GO')
+            ->and($lines[0])->toStartWith('  FAIL bootstrap/cache/config.php carries a permission bit beyond 0640')
+            ->and($lines[0])->not->toContain(sprintf('%o', $mode));
+    }
+})->with([
+    '0660 (the F-1 outcome)' => [0660, false],
+    '0664' => [0664, false],
+    '0644 (an "other" bit)' => [0644, false],
+    '0740 (an execute bit)' => [0740, false],
+    '02640 (a set-id bit)' => [02640, false],
+    '0640' => [0640, true],
+    '0600' => [0600, true],
+    '0400' => [0400, true],
+]);
+
+it('refuses a symlinked compiled configuration and checks nothing when it is absent (F-1)', function () {
+    $fx = isoFixture();
+    $cache = $fx['app'].'/bootstrap/cache';
+    chmod($cache, 02770);
+
+    [$absentExit, $absentOut] = isoVerify($fx);
+
+    file_put_contents($fx['root'].'/elsewhere.php', "<?php return [];\n");
+    chmod($fx['root'].'/elsewhere.php', 0600);
+    symlink($fx['root'].'/elsewhere.php', $cache.'/config.php');
+    [$linkExit, $linkOut] = isoVerify($fx);
+
+    isoCleanup($fx);
+
+    expect($absentExit)->toBe(0, $absentOut)
+        ->and($absentOut)->not->toContain('bootstrap/cache/config.php')
+        ->and($linkExit)->toBe(1, $linkOut)
+        ->and($linkOut)->toContain('FAIL bootstrap/cache/config.php is a symlink');
+});
+
+// Review LOW #2: with an extended ACL the group bits of the mode are the ACL
+// mask, so `user:65534:rw-` under `mask::r--` reads as 0640 while that account
+// can read the file. The gate refuses any extended ACL on the compiled
+// configuration, declared or not (this fixture does not declare bootstrap/cache).
+it('refuses a compiled configuration that carries an extended ACL even when its mode reads 0640 (F-1)', function () {
+    $fx = isoFixture();
+    $cache = $fx['app'].'/bootstrap/cache';
+    chmod($cache, 02770);
+    file_put_contents($cache.'/config.php', "<?php return [];\n");
+    chmod($cache.'/config.php', 0640);
+    if (! testPlantPosixAcl($cache.'/config.php', false)) {
+        isoCleanup($fx);
+        test()->markTestSkipped('no way to plant a POSIX ACL here (neither setfacl nor python3 xattr support).');
+    }
+    clearstatcache(true, $cache.'/config.php');
+    $mode = substr(sprintf('%o', fileperms($cache.'/config.php')), -4);
+
+    [$exit, $out] = isoVerify($fx);
+
+    isoCleanup($fx);
+
+    expect($mode)->toBe('0640')
+        ->and($exit)->toBe(1, $out)
+        ->and($out)->toContain('  GO   bootstrap/cache/config.php is 0640 or stricter')
+        ->and($out)->toContain('  FAIL bootstrap/cache/config.php carries an extended ACL — another account may read it whatever its mode says')
+        ->and($out)->toContain('RUNTIME ISOLATION: NOT GO');
+});
+
+// Review INFO #5: a cache directory the gate cannot traverse leaves the file's
+// mode and ACL unproven: SKIP on a lenient run, FAIL under --require-host.
+it('reports an untraversable configuration cache directory as SKIP, and as FAIL under --require-host (F-1)', function () {
+    $fx = isoFixture();
+    $cache = $fx['app'].'/bootstrap/cache';
+    file_put_contents($cache.'/config.php', "<?php return [];\n");
+    chmod($cache.'/config.php', 0660);
+    chmod($cache, 02660);
+
+    [$lenientExit, $lenientOut] = isoVerify($fx);
+    $cmd = sprintf(
+        'bash %s --app-dir %s --identity-file %s --fpm-pool-dir %s --nginx-site %s --systemd-dir %s --require-host 2>&1',
+        escapeshellarg(isoPath('scripts/verify-runtime-isolation.sh')),
+        escapeshellarg($fx['app']),
+        escapeshellarg($fx['identity']),
+        escapeshellarg($fx['pools']),
+        escapeshellarg($fx['root'].'/nginx-site'),
+        escapeshellarg($fx['units']),
+    );
+    $strict = [];
+    $strictExit = 0;
+    exec($cmd, $strict, $strictExit);
+
+    chmod($cache, 02770);
+    isoCleanup($fx);
+
+    expect($lenientExit)->toBe(0, $lenientOut)
+        ->and($lenientOut)->toContain('  SKIP bootstrap/cache/config.php mode (its directory cannot be traversed from here)')
+        ->and($lenientOut)->not->toContain('FAIL bootstrap/cache/config.php')
+        ->and($strictExit)->toBe(1)
+        ->and(implode("\n", $strict))->toContain('  FAIL bootstrap/cache/config.php mode (its directory cannot be traversed from here) (host evidence required but not inspectable)');
 });
 
 // ── 5. Functional: the negative matrix ──────────────────────────────────────

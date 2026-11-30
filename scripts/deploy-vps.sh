@@ -249,6 +249,29 @@ runtime_json() {
     dms_privsep_runtime_output "$RUNTIME_USER" "$@"
 }
 
+# R6-B4 (OD-R6-2 v5 A4): the migrator switch, the migration account, its socket
+# and the database's role-split state (probed read-only WITHOUT application code)
+# are checked HERE, before the first mutation (the secret file, the backup, the
+# checkout), so a refusal leaves the running release untouched. The migrate step
+# re-asserts all of it with the new release's code. Read from the immutable
+# snapshot.
+# shellcheck source=lib/r6-migrate.sh
+source "${DEPLOY_TOOLS_DIR}/scripts/lib/r6-migrate.sh"
+dms_r6_lock_constants
+ADMIN_USER="$(dms_preflight_authority_value "${DEPLOY_TOOLS_DIR}/deploy/production-host.conf" DMS_PRODUCTION_ADMIN_USER)"
+R6_FORBIDDEN_ACCOUNTS="${BUILD_USER} ${ADMIN_USER} ${DMS_FORBIDDEN_RUNTIME_USERS:-root www-data}"
+if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$APP_DIR" dms_r6_preflight "$RUNTIME_USER" "$RUNTIME_GROUP" "$R6_FORBIDDEN_ACCOUNTS" "${DMS_PRIVATE_PATHS:-}"; then
+  echo "FATAL: the R6-B4 preflight refused the deploy — nothing was changed — NOT GO" >&2
+  exit 1
+fi
+
+# R6-B4 / F-1 (review N1): an ACL already on bootstrap/cache refuses the deploy
+# here, before the first mutation. Read-only, walked by the runtime user.
+if ! dms_privsep_cache_acl_preflight "$RUNTIME_USER"; then
+  echo "FATAL: the configuration cache ACL preflight refused the deploy — nothing was changed — NOT GO" >&2
+  exit 1
+fi
+
 echo "== Privilege separation preflight (rule 233) =="
 dms_privsep_prepare 0 0 "$RUNTIME_USER" "$RUNTIME_GROUP"
 
@@ -282,6 +305,10 @@ normalize_runtime_ownership() {
   read -r -a private_paths <<< "${DMS_PRIVATE_PATHS:-}"
   dms_privsep_repair_runtime_ownership "$RUNTIME_USER" "$RUNTIME_GROUP" storage bootstrap/cache
   dms_privsep_as_runtime_fn "$RUNTIME_USER" "" dms_privsep_normalize_modes "${private_paths[@]}"
+  # R6-B4 / F-1: the compiled configuration ends 0640 or stricter whatever
+  # created it (bits are only ever cleared); the isolation gate proves it,
+  # its ACL included.
+  dms_privsep_as_runtime_fn "$RUNTIME_USER" "" dms_privsep_restrict_secret_file bootstrap/cache/config.php
 }
 
 # Fail-closed writable gate: every runtime path must be writable by the runtime
@@ -458,7 +485,18 @@ dms_build_claim "$BUILD_USER" node_modules public/build
 dms_build_assert_no_symlinks public/build
 
 echo "== Laravel migrate =="
-as_runtime php artisan migrate --force
+# R6-B4: behind the host switch for the migrator (scripts/lib/r6-migrate.sh). With
+# the switch absent or 0 the runtime migrate below runs, unchanged, as the runtime
+# user; with 1 the migration OS account migrates through pgsql_migrate, the
+# runtime grants are applied, and a pending migration or a privilege check that
+# is not MATCH stops the deploy here, before any smoke.
+r6_runtime_migrate() {
+  as_runtime php artisan migrate --force
+}
+if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$APP_DIR" dms_r6_migrate "$RUNTIME_USER" "$RUNTIME_GROUP" "$R6_FORBIDDEN_ACCOUNTS" "${DMS_PRIVATE_PATHS:-}" r6_runtime_migrate; then
+  echo "FATAL: the migrate step failed — NOT GO" >&2
+  exit 1
+fi
 
 echo "== NSF-10 backup verify =="
 as_runtime php artisan foundation:backup-verify --path="$BACKUP"
@@ -549,6 +587,18 @@ as_runtime php artisan foundation:release-safety-check --profile=vps
 # that the runtime user could not overwrite; every one of them now runs as the
 # runtime user, so nothing root-owned is created in the runtime trees.
 echo "== Laravel cache rebuild (as PHP-FPM runtime user) =="
+# R6-B4 / F-1: a default ACL left on bootstrap/cache would override the runtime's
+# umask, and `config:cache` would write the compiled configuration group-writable
+# and readable by the account the ACL names until the normalization below. Every
+# extended ACL is stripped from that tree first, by the runtime user, and only
+# while it is a declared private path (dms_privsep_strip_cache_acls). An ACL that
+# survives (no ACL tools, or a failed removal) stops the run HERE, before the
+# compiled configuration is written (review LOW #1).
+read -r -a cache_private_paths <<< "${DMS_PRIVATE_PATHS:-}"
+if ! dms_privsep_as_runtime_fn "$RUNTIME_USER" "" dms_privsep_strip_cache_acls "${cache_private_paths[@]}"; then
+  echo "FATAL: an extended ACL remains on the configuration cache directory before the cache rebuild — NOT GO" >&2
+  exit 1
+fi
 as_runtime php artisan optimize:clear
 as_runtime php artisan config:cache
 as_runtime php artisan route:cache
@@ -598,6 +648,7 @@ if ! bash "${DEPLOY_TOOLS_DIR}/scripts/verify-runtime-isolation.sh" \
       --app-dir "$APP_DIR" \
       --identity-file "${DEPLOY_TOOLS_DIR}/deploy/runtime-identity.conf" \
       --additional-private-paths "$DMS_PRIVATE_PATHS" \
+      --additional-forbidden-users "$([ "${DMS_R6_MIGRATOR:-0}" = 1 ] && printf '%s' "${DMS_R6_MIGRATION_OS_USER:-}")" \
       --require-host; then
   echo "FATAL: runtime identity isolation is broken — NOT GO" >&2
   exit 1
