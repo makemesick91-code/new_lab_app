@@ -322,8 +322,8 @@ added by their own PRs.
       `abort(404, 'Not Found')`, the text `denyAsNotFound()` renders); the flag-OFF 403 keeps its message. `viewFile`
       decides on whether `view` allowed (`Response::allowed()`), never on `=== true`. The former known limit, a
       precondition for ON — a native visit/sheet missing from route-model binding answered JSON "No query results
-      for model …", unlike the scope's "Not Found" — is **closed for the response body** (the status-code signals
-      below stay open): for an account the encounter scope applies to
+      for model …", unlike the scope's "Not Found" — is **closed for the response body** (the two status-code
+      signals are remediated below, pending owner confirmation): for an account the encounter scope applies to
       (`encounterScopeAppliesTo()`), `bootstrap/app.php` maps a `ModelNotFoundException` and a
       `NotFoundHttpException` through `DoctorPatientScopeService::notFoundFor()` to the neutral 404
       (`neutralNotFound()`: the status text "Not Found", an HTTP 404's headers and the original exception kept as
@@ -336,14 +336,53 @@ added by their own PRs.
       other routes were not measured. Tests:
       `tests/Feature/RME/DoctorPatientScopeNotFoundBodyTest.php` (token `DoctorPatientScope`, declared in
       `critical_gate_mandatory_suites`).
-      **Residual existence signals (by status code, pre-existing, not changed here; measured with the flag ON and
-      OFF).** (a) The online-context gate: `EnsureRmeOnlineContext` runs after route-model binding, so a Doctor with
-      no selected online context gets 404 for a missing id but 403 (JSON) or a 302 redirect to the context selector
-      (HTML) for an existing one (measured on `rme.visits.show`). (b) Validation before the policy: 15 FormRequests
-      in the MedicalRecord, Odontogram, Prescription and ClinicVisit modules answer `true` from `authorize()` (not
-      every one binds a patient record), so on their routes a request with an invalid body gets 404 for a missing
-      id but 422 for an existing out-of-scope id (measured on PATCH `rme.visits.medical-record.update`). Whether
-      rule 243 treats (a) and (b) as preconditions for ON is **not decided**; it is an open owner question (CG-22):
+      **Status-code existence signals: REMEDIATED, pending owner confirmation that remediation was the intended
+      answer to the §2.10 question below** (branch `fix/rme-existence-status-signals`, stacked on PR #722). The owner
+      directive of 2026-12-01 carries "mandatory authorization information-disclosure remediation" as a workstream;
+      it does not by itself answer the question, which stays recorded verbatim below (CG-22). Measured before and
+      after on SQLite and PostgreSQL 16, flag ON and OFF:
+      (a) **The online-context gate answers before binding.** `bootstrap/app.php` prepends the four session gates
+      (`EnsureDoctorSessionLease`, `EnsureAccountIsActive`, `TouchOnlineContextLastSeen`, `EnsureRmeOnlineContext`)
+      to the middleware priority list before `SubstituteBindings`, as one block. Of the 850 routes, the 840 web
+      routes change in one way only: `SubstituteBindings` now runs right after the block (the four keep their order
+      among themselves and against every other middleware; `auth` stays before them; the device gates,
+      `permission:`, `can:` and `visit.room` stay after binding). An account that needs an online context (Doctor,
+      Admin Klinik, Front Office, Perawat, Kasir; not Owner, Super Admin or Supervisor RME) and holds none now gets
+      the context answer (403 JSON with the selector message, or 302 to `rme.online-context.select` with its flash)
+      for a missing and an existing id alike, with the same status, body and headers (only the date, the request id
+      and the encrypted cookie values differ, as between any two responses), on all 367 context-gated, non-exempt
+      routes that bind a record (of 811 context-gated, non-exempt routes). **This changes behaviour with the flag
+      OFF, recorded:** for those five roles without a context, a missing id on those routes now answers 403/302
+      instead of 404; and on a request whose binding fails the four gates now run first (a dead lease or a
+      deactivated account is torn down on that request, presence is touched) where the 404 came first before. An
+      account with a live context, the exempt roles and the exempt routes are unchanged; nothing is granted (each
+      gate still only refuses or passes).
+      (b) **The encounter scope's 404 comes before validation.** Ten routes validated before their controller asked
+      the policy (measured, flag ON: 404 for a missing id, 422 for an existing out-of-scope id with an invalid body;
+      on the three sheet routes also for a sheet of another visit beside the doctor's own visit):
+      `rme.visits.update`, `rme.visits.assign-room`, `rme.visits.transition`, `rme.visits.medical-record.store`,
+      `rme.visits.medical-record.update`, `rme.visits.medical-record.diagnoses.store`,
+      `rme.visits.medical-record.diagnosis-override`, `rme.visits.odontogram.store`, `rme.odontograms.update` and
+      `rme.prescriptions.whatsapp.send` (9 FormRequests). Their `authorize()` uses
+      `App\Modules\RME\Requests\Concerns\RefusesOutOfEncounterScopeBeforeValidation`: while the encounter scope applies
+      (`encounterScopeAppliesTo()`), it asks the controller's own ability on the same route records (the sheet
+      routes first refuse a sheet of another visit, as their controllers do) and answers the scope's message-less
+      404 only when that ability would answer 404; an allowed request and every 403 (another doctor's readable visit,
+      the doctor's own visit out of service, the rule 138 room scope, a final-sheet lock, the permission, the branch,
+      the unlinked account) still validate first. `rme.visits.medical-record.store` shares its target visit and
+      ability with the controller (`PatientRmWorkspaceResolver::newSheetTarget()`). The other six of the 15
+      FormRequests are unchanged: `FinalizeMedicalRecordRequest` has no rules (it already answered 404/404),
+      `StoreClinicalDiagnosisRequest`, `ReviewClinicalDiagnosisRequest` and `DeprecateClinicalDiagnosisRequest` bind
+      the terminology catalogue, `SetDiagnosisRolloutModeRequest` a branch, `PatientSearchRequest` nothing. The flag
+      OFF, the exempt roles and every other account are unchanged (still 404 / 422 / 403). Tests:
+      `tests/Feature/RME/DoctorPatientScopeContextGateExistenceTest.php` and
+      `tests/Feature/RME/DoctorPatientScopeValidationExistenceTest.php` (token `DoctorPatientScope`, declared in
+      `critical_gate_mandatory_suites`).
+      **Not covered, recorded:** route `permission:` middleware runs after binding, so an account lacking a route's
+      permission still gets 404 for a missing id but 403 for an existing one (every seeded Doctor holds the
+      clinic-visit permissions); the unlinked-doctor 403 and the two 403s of item 4 still answer for existing ids
+      only, by design; FormRequests outside these four modules were not part of the question.
+      The owner question as recorded before the remediation:
       "Rule 243 §2.10 requires that a scoped doctor cannot tell an id that does not exist from one that exists out
       of scope. The 404 body now matches, but two pre-existing paths still differ by status code: (a) a Doctor with
       no selected online context gets 404 for a missing id but 403 (JSON) or a 302 redirect to the context selector
