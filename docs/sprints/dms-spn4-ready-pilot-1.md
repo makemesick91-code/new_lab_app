@@ -1843,6 +1843,44 @@ row R6-B7.
   - an extra edit;
   - removal of the step.
 
+---
+
+### 13.19 PB-8 — R6 database role provisioning runbook (2026-12-01) — MERGED, NOT AUTHORISED
+
+**Scope:** item 5 "PB-8" of the canonical engineering register (Evidence Pack 57 §39.0): the runbook (placeholders
+only), the rule index line and this sprint record. Test gates: `DevflowAiInstructionSystemTest` and
+`ProductionShellCommandGuardTest`.
+
+**What merged:**
+- #725 as `ed384242`: `docs/runbooks/r6-database-role-provisioning-runbook.md` and its `docs/00-INDEX.md` link.
+- #726 as `8e029653` (the D-16 follow-up): the standalone privilege verification `scripts/r6-privilege-verify.sh`
+  refuses a database URL, and the runbook text is corrected to match.
+- The rule index line in `.claude/rules/database-security.md` and this record (this change).
+
+**CI evidence on the exact heads:**
+- #725, head `385d6cdf`, run 46543364694: the classifier reported `gate_profile=docs_only` and
+  `run_critical_tests=false`, so the critical regression tests were **SKIPPED by design**. Skipped is not passed.
+- #726, head `b1371977`, run 46546438374 (`gate_profile=ci_workflow`):
+  - critical regression: 13,025 passed, 187 skipped, 0 failed;
+  - PB-7 role separation: `pb7_junit_tests_failures_errors_skipped=337 0 0 0`, `DB PRIVILEGE CHECK: MATCH`,
+    `PB-7 ROLE SEPARATION: GO`.
+
+**Reviews:**
+- runbook review: NON-BLOCKING;
+- re-citation check: ACCURATE WITH FIXES (37 citations sampled, no mismatch);
+- #726 independent review: NON-BLOCKING (its three LOW and two INFO items fixed before merge).
+
+All findings are fixed.
+
+**Full Suite:** deferred (CG-18), not passed.
+
+**Status:**
+- Merged, **NOT released**: production stays at its last recorded release `417d788c`, which carries none of this.
+- The procedure is **NOT executable**: OD-R6-2 is not approved (the v19 candidate is unsigned), and R6-D is NOT
+  AUTHORIZED.
+
+**What this closes:** PB-8 in the engineering register, subject to owner acceptance.
+
 ## Annex A — Supplementary query pack R1-S (read-only; owner-run as the application login role)
 
 Run with `php artisan db` as the application login role. Follow the owner's read-only psql protocol: `\pset` on its own
