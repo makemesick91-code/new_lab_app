@@ -124,11 +124,30 @@ class PatientService
         private readonly RmeWorkingBranchScope $workingBranchScope,
         // Rule 244 §4.3 (PR-3b) — the immutable paper-card reason rows.
         private readonly PatientRmPaperCardRegistrationRepositoryInterface $paperCardRegistrations,
+        // MEMO-M25-BRANCH-ISOLATION-1 — the patient register's branch scope.
+        private readonly PatientRegisterScope $registerScope,
     ) {}
 
-    public function list(array $filters = [], int $perPage = 10): LengthAwarePaginator
+    /** MEMO-M25-BRANCH-ISOLATION-1 (R1, C-1..C-4) — the register, inside the actor's scope only. */
+    public function list(User $actor, array $filters = [], int $perPage = 10): LengthAwarePaginator
     {
-        return $this->patients->paginate($filters, $perPage);
+        return $this->patients->paginate($filters, $perPage, $this->registerScope->branchIdsFor($actor));
+    }
+
+    /**
+     * MEMO-M25-BRANCH-ISOLATION-1 (CG-06 service layer) — a register write on a
+     * patient outside the actor's register scope answers 404 (R7), before any
+     * read of the row's state or any write. The actor is the given one or the
+     * signed-in user; a call with neither (a console or system process, never
+     * an HTTP request) is not a register access and is not scoped here.
+     */
+    private function assertInRegisterScope(Patient $patient, ?User $actor): void
+    {
+        $actor ??= auth()->user();
+
+        if ($actor instanceof User && ! $this->registerScope->allows($actor, $patient)) {
+            throw new NotFoundHttpException;
+        }
     }
 
     public function listAll(): Collection
@@ -502,6 +521,7 @@ class PatientService
      */
     public function update(Patient $patient, array $data, ?User $actor = null): Patient
     {
+        $this->assertInRegisterScope($patient, $actor);
         $this->mergeGuard->assertNotMerged($patient, 'name');
 
         foreach ([...self::SERVER_OWNED_IDENTITY_FIELDS, 'branch_id', ...PatientCoreFields::NO_PHONE_COLUMNS] as $field) {
@@ -686,8 +706,10 @@ class PatientService
         return new RuntimeException('The patient could not be '.$action.': unique constraint '.$constraint.' refused it (SQLSTATE '.$state.').');
     }
 
-    public function delete(Patient $patient): bool
+    public function delete(Patient $patient, ?User $actor = null): bool
     {
+        $this->assertInRegisterScope($patient, $actor);
+
         // A merged source patient is evidence of the merge and keeps its
         // Nomor RM reserved; it is never deleted.
         $this->mergeGuard->assertNotMerged($patient, 'patient');
@@ -699,8 +721,9 @@ class PatientService
         });
     }
 
-    public function activate(Patient $patient): Patient
+    public function activate(Patient $patient, ?User $actor = null): Patient
     {
+        $this->assertInRegisterScope($patient, $actor);
         $this->mergeGuard->assertNotMerged($patient, 'patient');
 
         return DB::transaction(function () use ($patient): Patient {
@@ -710,8 +733,10 @@ class PatientService
         });
     }
 
-    public function deactivate(Patient $patient): Patient
+    public function deactivate(Patient $patient, ?User $actor = null): Patient
     {
+        $this->assertInRegisterScope($patient, $actor);
+
         return $this->patients->setActiveStatus($patient, false);
     }
 }

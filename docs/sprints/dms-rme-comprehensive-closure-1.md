@@ -825,3 +825,50 @@ candidate. Pinned in `tests/Feature/Cicd/CiTriggerRemovalGovernanceTest.php` and
 |---|---|
 | **M23-CI selected** (PB-7 file plus the token) | `0f2807d9c1068590e5069636e3f2ab811f925bb108dfd6b25b738c027bcbeb0d` |
 | **M23-CI selected, B5 rollback target** | `f877f7a93289cebfbd7398691c60c9e766972525d2fe9db66af742ec8863d50e` |
+
+## 13. MEMO-M25-BRANCH-ISOLATION-1 — the patient register follows the branch scope (2026-12-02) — PREPARED, NOT MERGED
+
+Memo M2.5 ("FO dashboard restricted per account and authority: patient data, payment information"); finding
+F-M25-1: `/settings/patients` listed every branch's patients (empty search and pagination included) and opened any
+branch's master-data form, with the full NIK, to every holder of `manage patients`. Owner decision **OD-M25**, signed by
+the owner on 2026-12-02 01:04 WITA: one scoped PR, local implementation and tests; push, merge, release and deploy each
+need separate authorisation. Not deployed.
+
+Rules (R1–R10 of the owner's review annex, with the owner's choices C-1..C-4):
+
+- R1 — the register follows the account's working-branch scope (`RmeWorkingBranchScope::branchIdsFor`): Front Office,
+  Admin Klinik and Perawat see their active working branch only.
+- R2 / C-1 — patients without a branch are excluded from every branch-scoped register; Super Admin alone reviews them.
+  Their visit registration through the global patient lookup is unchanged.
+- C-2 — Supervisor RME keeps every RME-enabled branch, excluding patients without a branch.
+- C-4 — Super Admin keeps the full unscoped register (every row, non-RME branches included).
+- R3 / R6 — one canonical patient; no duplicate patient or Nomor RM is created; registration, the Nomor RM allocator and
+  NIK uniqueness are unchanged.
+- R4 / C-3 — the register is keyed on the registration branch (`mst_patients.branch_id`); a visit in another branch
+  grants no master-data access there. Corrections go to the registration branch or a cross-branch role (accepted).
+- R5 — the global patient lookup and the Nomor RM duplicate lookup are unchanged.
+- R7 — an out-of-scope record answers 404 on edit, update (decided before validation), activate, deactivate and destroy;
+  route middleware still answers 403 to an account without `manage patients`.
+- R8 / R9 — Super Admin and the other cross-branch exceptions are preserved; Doctor, Owner, Kasir and Kepala Cabang do
+  not hold `manage patients`, so their restrictions are untouched.
+- R10 — fail closed: a context-bound account without a working context lists nothing and opens nothing.
+
+Implementation: `PatientRegisterScope` (new), `PatientRepository::paginate` scope argument, `PatientService::list` and
+the service re-assertion on update/activate/deactivate/delete (CG-06), `PatientPolicy` view/update/delete answering 404
+out of scope, `UpdatePatientRequest::authorize`, `PatientController`. No migration, no feature flag.
+Tests: `tests/Feature/Patient/PatientRegisterBranchIsolationTest.php`, selected by the new token
+`PatientRegisterBranchIsolation` in BOTH critical variants and declared mandatory (CG-19).
+
+M25-CI is **not** a CG-16 CI trigger class; it is released with the memo release candidate. Pinned in
+`tests/Feature/Cicd/CiTriggerRemovalGovernanceTest.php` and in `docs/governance/go-tag-exceptions.md`:
+
+| State | SHA-256 |
+|---|---|
+| **M25-CI selected** (M23-CI file plus the token) | `dda330f0f81c99693555c6523dccf7a17949daaf7a9cc0beb29931afd27388ea` |
+| **M25-CI selected, B5 rollback target** | `a9b5ecb1765320bc69271bd43437d898a9672217038f48f67ac53f80d25681d5` |
+
+Existing tests adapted to the decision (expectation or fixture only, never weakened):
+`tests/Feature/RME/PatientKtpArchiveBranchIsolationTest.php` (another branch's edit form now answers 404 under C-3,
+and still reveals no stored-card panel), `tests/Feature/RME/PatientRegistrationTest.php` (a legacy patient without a
+branch is listed in Super Admin's register, C-1) and `tests/Feature/RME/RmePatientFormatConsentTest.php` (the edited
+patients carry a registration branch so they are inside the register scope; the NIK checks are unchanged).

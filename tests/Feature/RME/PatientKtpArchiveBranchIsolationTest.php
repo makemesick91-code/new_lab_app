@@ -430,9 +430,11 @@ it('lets the capture branch delete its own card', function () {
 // --- 4. The patient page reveals nothing it cannot serve --------------------------
 
 it('hides the stored card panel from another branch on the patient edit page', function () {
+    // MEMO-M25-BRANCH-ISOLATION-1 (OD-M25 C-3, 2026-12-02): another branch no longer opens this
+    // patient's master-data form at all (404). The page still reveals nothing it cannot serve.
     $this->actingAs(kbiFrontOffice($this->branchB))
         ->get(route('settings.patients.edit', $this->patient))
-        ->assertOk()
+        ->assertNotFound()
         ->assertDontSee('Dokumen KTP Tersimpan')
         ->assertDontSee(kbiShowUrl($this->patient, $this->document), false);
 });

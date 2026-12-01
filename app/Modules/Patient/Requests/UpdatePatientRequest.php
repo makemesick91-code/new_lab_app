@@ -3,14 +3,23 @@
 namespace App\Modules\Patient\Requests;
 
 use App\Modules\Patient\Support\PatientCoreFields;
+use Illuminate\Auth\Access\Response;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
 class UpdatePatientRequest extends FormRequest
 {
-    public function authorize(): bool
+    /**
+     * MEMO-M25-BRANCH-ISOLATION-1 (R7) — decide the register scope BEFORE
+     * validation, so an out-of-scope patient answers 404 and a validation
+     * message (for example a NIK collision) can never reveal that it exists.
+     */
+    public function authorize(): Response|bool
     {
-        return true;
+        $patient = $this->route('patient');
+
+        return $patient === null ? true : Gate::forUser($this->user())->inspect('manageInRegister', $patient);
     }
 
     /**

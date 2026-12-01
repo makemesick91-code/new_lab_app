@@ -11,9 +11,15 @@ use Illuminate\Support\Collection;
 interface PatientRepositoryInterface
 {
     /**
+     * MEMO-M25-BRANCH-ISOLATION-1 — `$branchIds` is the caller's register
+     * scope (PatientRegisterScope): null = unscoped (Super Admin only); an
+     * EMPTY array MUST return nothing; otherwise only patients registered in
+     * those branches (patients without a branch are excluded).
+     *
      * @param  array{search?: string|null, clinic_id?: int|null, doctor_id?: int|null}  $filters
+     * @param  array<int, int>|null  $branchIds
      */
-    public function paginate(array $filters = [], int $perPage = 10): LengthAwarePaginator;
+    public function paginate(array $filters = [], int $perPage = 10, ?array $branchIds = null): LengthAwarePaginator;
 
     public function listAll(): Collection;
 

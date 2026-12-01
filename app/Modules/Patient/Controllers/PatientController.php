@@ -40,7 +40,7 @@ class PatientController extends Controller
         $this->authorize('viewAny', Patient::class);
 
         return view('settings.patients.index', [
-            'patients' => $this->patientService->list([
+            'patients' => $this->patientService->list($request->user(), [
                 'search' => $request->string('search')->toString() ?: null,
                 'clinic_id' => $request->integer('clinic_id') ?: null,
                 'doctor_id' => $request->integer('doctor_id') ?: null,
@@ -125,7 +125,7 @@ class PatientController extends Controller
 
     public function edit(Patient $patient): View|RedirectResponse
     {
-        $this->authorize('update', $patient);
+        $this->authorize('manageInRegister', $patient);
 
         // FEATURE-PATIENT-DUPLICATE-RESOLUTION-MERGE-1 — a merged patient is a
         // read-only pointer; its identity is maintained on the canonical row.
@@ -144,36 +144,36 @@ class PatientController extends Controller
 
     public function update(UpdatePatientRequest $request, Patient $patient): RedirectResponse
     {
-        $this->authorize('update', $patient);
+        $this->authorize('manageInRegister', $patient);
 
-        $this->patientService->update($patient, $request->validated());
+        $this->patientService->update($patient, $request->validated(), $request->user());
 
         return redirect()->route('settings.patients.index')->with('status', 'Pasien berhasil diperbarui.');
     }
 
-    public function destroy(Patient $patient): RedirectResponse
+    public function destroy(Request $request, Patient $patient): RedirectResponse
     {
-        $this->authorize('delete', $patient);
+        $this->authorize('manageInRegister', $patient);
 
-        $this->patientService->delete($patient);
+        $this->patientService->delete($patient, $request->user());
 
         return redirect()->route('settings.patients.index')->with('status', 'Pasien berhasil dihapus.');
     }
 
-    public function activate(Patient $patient): RedirectResponse
+    public function activate(Request $request, Patient $patient): RedirectResponse
     {
-        $this->authorize('update', $patient);
+        $this->authorize('manageInRegister', $patient);
 
-        $this->patientService->activate($patient);
+        $this->patientService->activate($patient, $request->user());
 
         return redirect()->route('settings.patients.index')->with('status', 'Pasien berhasil diaktifkan.');
     }
 
-    public function deactivate(Patient $patient): RedirectResponse
+    public function deactivate(Request $request, Patient $patient): RedirectResponse
     {
-        $this->authorize('update', $patient);
+        $this->authorize('manageInRegister', $patient);
 
-        $this->patientService->deactivate($patient);
+        $this->patientService->deactivate($patient, $request->user());
 
         return redirect()->route('settings.patients.index')->with('status', 'Pasien berhasil dinonaktifkan.');
     }
