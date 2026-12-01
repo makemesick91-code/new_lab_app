@@ -233,7 +233,7 @@ All criteria start as NOT RUN.
 | **AO-2** | C-1 (D5 for SPN4) recorded |
 | **AO-3** | A-1: doctor access mode, dedicated devices, 1:1 test account, and D4 where needed |
 | **AO-4** | SPN4 role accounts follow separation of duties |
-| **AO-5** | SPN4 UAT script with steps, expected results and evidence per item; SPN4 management UAT (M6.1) |
+| **AO-5** | SPN4 UAT script with steps, expected results and evidence per item; SPN4 management UAT (C4) |
 | **AO-6** | Code rollback and escalation documented; for Path A, the A4 stop procedure |
 | **AO-7** | GO / WATCH / NO-GO report. The cutover and the activation stay owner decisions |
 
