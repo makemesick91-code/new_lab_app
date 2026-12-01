@@ -146,7 +146,8 @@ it('denies an Admin Klinik opening a visit from another branch by direct URL', f
     $admin = userInRole('Admin Klinik');
     rmeMakeAdminClinicActive($admin, $this->tkm);
 
-    $this->actingAs($admin)->get(route('rme.visits.show', $foreign))->assertForbidden();
+    // Rule 243 §2.10 (c), owner decision 2026-12-01: out of the working branch is the 404 of a missing visit (was 403).
+    $this->actingAs($admin)->get(route('rme.visits.show', $foreign))->assertNotFound();
 });
 
 /* ------------------------------------------------------- FIX-03 / FIX-09 cashier */

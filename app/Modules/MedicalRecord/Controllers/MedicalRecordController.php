@@ -667,7 +667,6 @@ class MedicalRecordController extends Controller
     public function store(StoreMedicalRecordRequest $request, ClinicVisit $clinicVisit, PatientRmWorkspaceResolver $workspace): RedirectResponse
     {
         $patientId = $clinicVisit->patient_id;
-        $canonicalVisit = $workspace->resolveCanonicalWorkspaceVisit($patientId) ?? $clinicVisit;
         // DMS-RME-REVISION-PROGRAM-5 (CW5-06, AIR-RMC-23) — the source visit is
         // recorded on the new sheet, so it goes through the same IDOR check the
         // show page applies: same patient, RME branch. Another patient's visit, or
@@ -678,24 +677,16 @@ class MedicalRecordController extends Controller
             $request->integer('source_visit_id') ?: null,
         )?->id ?? $clinicVisit->id;
 
-        $patientHasSheets = MedicalRecord::query()
-            ->where('patient_id', $patientId)
-            ->whereIn('branch_id', $workspace->rmeBranchIds())
-            ->exists();
+        // Sprint 64.0.2 / rule 243 §2.11 (PR A3) — the visit the new sheet goes to
+        // (the canonical visit when the patient has zero sheets, which STARTS the
+        // book) and the ability asked of it (`startBook` or `create`): one
+        // decision, shared with StoreMedicalRecordRequest::authorize() (rule 243
+        // §2.10 (b)).
+        $target = $workspace->newSheetTarget($clinicVisit, $request->user());
+        $patientHasSheets = $target['patientHasSheets'];
+        $targetVisit = $target['visit'];
 
-        // Sprint 64.0.2 — the handwriting RM book starts on the canonical visit
-        // when the patient has zero sheets. Per-visit "Tambah Lembar RM" (when
-        // sheets already exist) still creates on the submitted visit.
-        $targetVisit = $patientHasSheets ? $clinicVisit : $canonicalVisit;
-
-        // Rule 243 §2.11 (PR A3) — the first sheet STARTS the book on the anchor
-        // (`startBook`, the patient-level `appendPage` rule, only while the
-        // encounter scope applies to the user; otherwise exactly `create`, as
-        // before); a later sheet is `create` on its visit.
-        $this->authorize(
-            $patientHasSheets ? 'create' : $this->doctorScope->abilityFor($request->user(), 'startBook', 'create'),
-            [MedicalRecord::class, $targetVisit],
-        );
+        $this->authorize($target['ability'], [MedicalRecord::class, $targetVisit]);
 
         $data = array_merge($request->validated(), ['source_visit_id' => $sourceVisitId]);
 

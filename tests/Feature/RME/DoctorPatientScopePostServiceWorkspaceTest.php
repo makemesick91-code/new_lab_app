@@ -873,7 +873,8 @@ it('keeps a context-bound dual-role doctor to the working branch at the workspac
     // A Doctor who is also Perawat works in one branch (context-bound).
     $a->assignRole('Perawat');
     $a = $a->fresh();
-    dpswOpen($a, $aVisit)->assertForbidden();
+    // Rule 243 §2.10 (c), owner decision 2026-12-01: out of the working branch is the 404 of a missing visit (was 403).
+    dpswOpen($a, $aVisit)->assertNotFound();
 })->with(['flag ON' => [true], 'flag OFF' => [false]]);
 
 it('resolves the book a bounded number of times for a patient without a book', function () {

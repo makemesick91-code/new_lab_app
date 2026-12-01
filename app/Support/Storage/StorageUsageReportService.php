@@ -49,6 +49,9 @@ class StorageUsageReportService
         'rme-consents' => 'Tanda tangan PTM',
         'lab-orders' => 'Lampiran order lab',
         'lab-workflow-evidence' => 'Bukti alur kerja lab',
+        // Memo M4.4 / M6.2 (rule 239 §2): RmeClinicalPhotoService::DIRECTORY,
+        // kept in sync by ClinicalEvidenceStorageUsageReportTest.
+        'rme-clinical-photos' => 'Foto klinis RME',
     ];
 
     public const OTHER_CATEGORY = 'other';

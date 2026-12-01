@@ -195,7 +195,17 @@ it('denies examination completion to Admin Klinik', function () {
     $visit = examVisit($this->branch);
     $adminKlinik = userInRole('Admin Klinik');
 
+    // Rule 243 §2.10 (c), owner decision 2026-12-01: without a working branch the visit is
+    // outside the account's working branch, which answers the 404 of a missing visit (was 403).
     $this->actingAs($adminKlinik)
+        ->withoutMiddleware(EnsureRmeOnlineContext::class)
+        ->post(route('rme.visits.transition', $visit), ['status' => ClinicVisit::STATUS_CASHIER_PENDING])
+        ->assertNotFound();
+
+    // Working at the visit's branch, the examination-completion refusal itself is still a 403.
+    rmeMakeAdminClinicActive($adminKlinik, $this->branch);
+
+    $this->actingAs($adminKlinik->fresh())
         ->withoutMiddleware(EnsureRmeOnlineContext::class)
         ->post(route('rme.visits.transition', $visit), ['status' => ClinicVisit::STATUS_CASHIER_PENDING])
         ->assertForbidden();

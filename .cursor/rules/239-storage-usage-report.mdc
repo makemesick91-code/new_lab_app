@@ -15,9 +15,11 @@ report + owner measurement").
    message (which can carry a host path), and logs nothing.
 2. **Sizes and counts only.** A disk is named by its config key, the filesystem by a label. The clinical evidence
    disk is broken down only by the prefixes the application itself writes (`handwritings`, `prescriptions`,
-   `rme-consents`, `lab-orders`, `lab-workflow-evidence`); anything else, a file at the root included, is `other`. No
-   file name, object key, consent number, host path or patient detail ever reaches the output (CG-11). A future
-   clinical category (e.g. clinical photos, memo M4.4) is added to `CLINICAL_CATEGORIES` by the change that writes it.
+   `rme-consents`, `lab-orders`, `lab-workflow-evidence`, `rme-clinical-photos`); anything else, a file at the root
+   included, is `other`. No file name, object key, consent number, host path or patient detail ever reaches the output
+   (CG-11). A future clinical category is added to `CLINICAL_CATEGORIES` by the change that writes it. Clinical photos
+   (memo M4.4) were missed by that change and added on 2026-11-27 (memo M6.2 follow-up); a test ties the category to
+   `RmeClinicalPhotoService::DIRECTORY`.
 3. **Unreadable is reported, never fatal, never zero.** A symbolic link is never followed, the top-level clinical
    category walk included. A directory that cannot be listed is counted (`unreadable_dirs`), and an entry that cannot
    be stat'ed or sized (deleted meanwhile, no search permission) is counted (`unreadable_entries`); the error message

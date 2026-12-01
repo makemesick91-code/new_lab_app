@@ -6,6 +6,8 @@ use App\Models\User;
 use App\Modules\ClinicVisit\Models\ClinicVisit;
 use App\Modules\RmeInvoice\Services\RmeBillingActorGuard;
 use App\Support\AccessControl\ActiveAccountResolver;
+use Illuminate\Auth\Access\Response;
+use Illuminate\Support\Facades\Gate;
 
 /**
  * AUDIT-RME-CLINIC-VISIT-BRANCH-AUTHORITY-1 — the ONE answer to "is this
@@ -62,5 +64,25 @@ class ClinicVisitActorGuard
         $account = $this->resolveUsable($actor);
 
         return $account !== null && $account->can($ability, $visit) ? $account : null;
+    }
+
+    /**
+     * Rule 243 §2.10 (c), owner decision 2026-12-01 — the policy's 404 for
+     * this usable account and visit (a visit outside its working branch, or
+     * outside the doctor's scope while the encounter scope is ON), or null when
+     * the refusal, if any, is not a 404. Lets the service re-assertion answer
+     * the same non-disclosing 404 as the route instead of its own 403.
+     */
+    public function notFoundForVisit(User $actor, string $ability, ClinicVisit $visit): ?Response
+    {
+        $account = $this->resolveUsable($actor);
+
+        if ($account === null) {
+            return null;
+        }
+
+        $decision = Gate::forUser($account)->inspect($ability, $visit);
+
+        return $decision->denied() && $decision->status() === 404 ? $decision : null;
     }
 }

@@ -443,7 +443,7 @@ it('forbids viewing a visit in a non-RME branch', function () {
 
     $this->actingAs($this->admin)
         ->get(route('rme.visits.show', $visit))
-        ->assertForbidden();
+        ->assertNotFound(); // Rule 243 §2.10 (c), owner decision 2026-12-01: out of the working branch is the 404 of a missing visit (was 403).
 });
 
 it('hides and forbids a MAIN branch visit from the RME flow', function () {
@@ -456,7 +456,7 @@ it('hides and forbids a MAIN branch visit from the RME flow', function () {
 
     $this->actingAs($this->admin)
         ->get(route('rme.visits.show', $mainVisit))
-        ->assertForbidden();
+        ->assertNotFound(); // Rule 243 §2.10 (c), owner decision 2026-12-01: out of the working branch is the 404 of a missing visit (was 403).
 });
 
 // ─── Patient helpers + legacy preview (no backfill) ──────────────────────────
