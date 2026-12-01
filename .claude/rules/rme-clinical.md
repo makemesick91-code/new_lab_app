@@ -285,8 +285,7 @@ Pemeriksaan" (`cashier_pending`) → Kasir / Pembayaran, no consent check (`comp
 - **AIR-RMC-58** Clinical photos only via `RmeClinicalPhotoService` behind `rme.clinical_photos` (OFF: 404, refused):
   Doctor/Perawat allowlist (binds Super Admin), live encounter, EXECUTED PTM with `allowsClinicalDocumentation()`
   (never clause 9), re-encoded before any write, visit locked first; no-store reads in the clinical scope, never
-  FO/Kasir/Admin Klinik; no delete, a supervised void (reason, maker ≠ checker); an upload outside the branch or
-  the doctor-patient scope answers the 404 of a missing visit before validation (rule 243 §2.10 (d)). Rule 242.
+  FO/Kasir/Admin Klinik; no delete, a supervised void (reason, maker ≠ checker). Rules 242, 243 §2.10 (d).
 
 ## Current posture (snapshot 2026-11-17 — verify before relying on it)
 
