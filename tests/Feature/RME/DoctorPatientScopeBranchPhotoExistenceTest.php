@@ -36,12 +36,18 @@ use App\Modules\ClinicVisit\Services\ClinicVisitService;
 use App\Modules\Consent\Services\RmeVisitConsentService;
 use App\Modules\Doctor\Models\Doctor;
 use App\Modules\LabOrder\Models\AuditLog;
+use App\Modules\Odontogram\Models\Odontogram;
 use App\Modules\Patient\Models\Patient;
+use App\Modules\PerformedTreatment\Models\RmePerformedTreatment;
+use App\Modules\PerformedTreatment\Models\RmeTreatmentDeclaration;
+use App\Modules\PerformedTreatment\Support\RmePerformedTreatmentFeatureGuard;
+use App\Modules\PerformedTreatment\Support\RmePerformedTreatmentPilotScope;
 use App\Modules\RME\Services\DoctorPatientScopeService;
 use App\Support\Storage\ClinicalEvidenceStorage;
 use Carbon\Carbon;
 use Database\Seeders\BranchSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Queue;
@@ -132,11 +138,13 @@ function dpbpDualRole(): User
 /**
  * What a client can observe of a response, minus what differs on every request
  * (the Date header, the per-request id, the encrypted cookie VALUES) and the
- * visit key the request itself named (the framework's 404 text echoes it).
+ * ONE key this request itself named, where the framework's 404 text echoes it
+ * ("… [Model] <key>"). Any other key in the body stays visible (review 68bk
+ * F-3): a 404 naming another record, or another key, does not compare equal.
  *
  * @return array<string, mixed>
  */
-function dpbpObservable(TestResponse $response): array
+function dpbpObservable(TestResponse $response, int|string $requestedKey): array
 {
     $headers = $response->headers->all();
     unset(
@@ -152,7 +160,7 @@ function dpbpObservable(TestResponse $response): array
     ], $response->headers->getCookies());
     sort($cookies);
 
-    $body = (string) preg_replace('/(ClinicVisit\]) \d+/', '$1 {key}', (string) $response->getContent());
+    $body = (string) preg_replace('/\] '.preg_quote((string) $requestedKey, '/').'(?!\d)/', '] {requested key}', (string) $response->getContent());
 
     return ['status' => $response->getStatusCode(), 'headers' => $headers, 'cookies' => $cookies, 'body' => $body];
 }
@@ -173,7 +181,7 @@ function dpbpSend(User $viewer, string $method, string $url, bool $json, array $
  *
  * @return array{0: string, 1: string, 2: array<string, mixed>}
  */
-function dpbpRoute(string $route, ClinicVisit|int $visit): array
+function dpbpRoute(string $route, Model|int $visit): array
 {
     return match ($route) {
         'show' => ['GET', route('rme.visits.show', $visit), []],
@@ -185,18 +193,24 @@ function dpbpRoute(string $route, ClinicVisit|int $visit): array
         'medical record (room gate)' => ['GET', route('rme.visits.medical-record.show', $visit), []],
         // The same URL on a placed visit that anchors its patient's book: MedicalRecordPolicy::viewWorkspace.
         'medical record (workspace)' => ['GET', route('rme.visits.medical-record.show', $visit), []],
+        // `{odontogram}`-bound, behind the room gate, which decides on the odontogram's visit (review 68bk F-2).
+        'odontogram update (room gate)' => ['PATCH', route('rme.odontograms.update', $visit), ['tooth_map_payload' => ['teeth' => 'not-an-array']]],
+        'odontogram finalize (room gate)' => ['POST', route('rme.odontograms.finalize', $visit), []],
+        // Rule 219 performed treatments (review 68bk F-1): admission, then the policy's 404, then validation.
+        'performed treatment store' => ['POST', route('rme.visits.performed-treatments.store', $visit), ['quantity' => 'x']],
+        'performed treatment declaration' => ['POST', route('rme.visits.performed-treatments.declaration', $visit), ['declaration_type' => 'x']],
     };
 }
 
-/** Asserts that $visit answers $viewer exactly as a missing visit, JSON and HTML, and is a 404. */
-function dpbpAssertLikeMissing(User $viewer, string $route, ClinicVisit $visit): void
+/** Asserts that $record answers $viewer exactly as a missing one on the same route, JSON and HTML, and is a 404. */
+function dpbpAssertLikeMissing(User $viewer, string $route, Model $record): void
 {
     foreach ([true, false] as $json) {
-        [$method, $existingUrl, $data] = dpbpRoute($route, $visit);
+        [$method, $existingUrl, $data] = dpbpRoute($route, $record);
         [, $missingUrl] = dpbpRoute($route, DPBP_MISSING_ID);
 
-        $existing = dpbpObservable(dpbpSend($viewer, $method, $existingUrl, $json, $data));
-        $missing = dpbpObservable(dpbpSend($viewer, $method, $missingUrl, $json, $data));
+        $existing = dpbpObservable(dpbpSend($viewer, $method, $existingUrl, $json, $data), $record->getRouteKey());
+        $missing = dpbpObservable(dpbpSend($viewer, $method, $missingUrl, $json, $data), DPBP_MISSING_ID);
 
         expect($missing['status'])->toBe(404, "{$route} missing ".($json ? 'JSON' : 'HTML'))
             ->and($existing)->toBe($missing, "{$route} existing out of branch ".($json ? 'JSON' : 'HTML'));
@@ -293,8 +307,8 @@ it('C-05b an account without the route permission gets one 403 for an out-of-bra
             [$method, $existingUrl, $data] = dpbpRoute($route, test()->dpbpVisitB);
             [, $missingUrl] = dpbpRoute($route, DPBP_MISSING_ID);
 
-            $existing = dpbpObservable(dpbpSend($technician, $method, $existingUrl, $json, $data));
-            $missing = dpbpObservable(dpbpSend($technician, $method, $missingUrl, $json, $data));
+            $existing = dpbpObservable(dpbpSend($technician, $method, $existingUrl, $json, $data), test()->dpbpVisitB->getRouteKey());
+            $missing = dpbpObservable(dpbpSend($technician, $method, $missingUrl, $json, $data), DPBP_MISSING_ID);
 
             expect($missing['status'])->toBe(403, "{$route} missing ".($json ? 'JSON' : 'HTML'))
                 ->and($existing)->toBe($missing, "{$route} existing ".($json ? 'JSON' : 'HTML'));
@@ -326,6 +340,101 @@ it('C-07 an out-of-branch write is refused with no visit change, no audit row an
     Queue::assertNothingPushed();
     Bus::assertNothingDispatched();
 })->with(['update', 'transition', 'assign room']);
+
+it('C-08 the odontogram routes answer an out-of-branch chart as a missing odontogram, never naming its visit (review 68bk F-2)', function (string $actor, string $route) {
+    $viewer = $actor === 'Perawat' ? test()->dpbpPerawat : test()->dpbpAdmin;
+    $visit = test()->dpbpRoomlessB;
+    $chart = Odontogram::factory()->create(['clinic_visit_id' => $visit->id, 'branch_id' => $visit->branch_id]);
+    $before = $chart->fresh()->getAttributes();
+
+    dpbpAssertLikeMissing($viewer, $route, $chart);
+
+    [$method, $url, $data] = dpbpRoute($route, $chart);
+    expect((string) dpbpSend($viewer, $method, $url, true, $data)->getContent())
+        ->not->toContain('ClinicVisit')
+        ->not->toContain('] '.$visit->getRouteKey().'"')
+        ->and($chart->fresh()->getAttributes())->toBe($before);
+})->with(['Perawat', 'Admin Klinik'])
+    ->with(['odontogram update (room gate)', 'odontogram finalize (room gate)']);
+
+it('C-08b the room gate still redirects an own-branch roomless visit\'s odontogram', function (string $route) {
+    $visit = test()->dpbpRoomlessA;
+    $chart = Odontogram::factory()->create(['clinic_visit_id' => $visit->id, 'branch_id' => $visit->branch_id]);
+    [$method, $url, $data] = dpbpRoute($route, $chart);
+
+    dpbpSend(test()->dpbpPerawat, $method, $url, false, $data)->assertRedirect(route('rme.visits.show', $visit));
+})->with(['odontogram update (room gate)', 'odontogram finalize (room gate)']);
+
+/*
+|--------------------------------------------------------------------------
+| (c) Performed treatments (rule 219, review 68bk F-1): the policy's 404 before validation
+|--------------------------------------------------------------------------
+*/
+
+function dpbpPerformedTreatmentsOn(): void
+{
+    dpbpFlag(RmePerformedTreatmentFeatureGuard::FLAG, true);
+    // The pilot is branch A, the branch of the fixture encounter (rule 219 §15).
+    config()->set(RmePerformedTreatmentPilotScope::CONFIG_KEY, [(string) test()->dpbpA->code]);
+}
+
+/** @return array<string, int> */
+function dpbpPerformedTreatmentWrites(): array
+{
+    return [
+        'treatments' => RmePerformedTreatment::query()->count(),
+        'declarations' => RmeTreatmentDeclaration::query()->count(),
+        'audit' => AuditLog::query()->count(),
+    ];
+}
+
+it('P-01 a Perawat of another branch gets the 404 of a missing visit before validation on the performed-treatment routes, with no side effect', function (bool $on, string $route) {
+    dpbpPerformedTreatmentsOn();
+    $visit = dpbpEncounter();
+    $perawatB = dpbpOutOfScopeUploader('a Perawat of another branch');
+    dpbpFlag(DoctorPatientScopeService::ENCOUNTER_SCOPE_FLAG, $on);
+
+    Queue::fake();
+    Bus::fake();
+    $writes = dpbpPerformedTreatmentWrites();
+
+    dpbpAssertLikeMissing($perawatB, $route, $visit);
+
+    expect(dpbpPerformedTreatmentWrites())->toBe($writes);
+    Queue::assertNothingPushed();
+    Bus::assertNothingDispatched();
+})->with(['encounter scope ON' => [true], 'encounter scope OFF' => [false]])
+    ->with(['performed treatment store', 'performed treatment declaration']);
+
+it('P-02 inside the branch validation still answers 422 and the treating doctor still declares', function (bool $on) {
+    dpbpPerformedTreatmentsOn();
+    $visit = dpbpEncounter();
+    dpbpFlag(DoctorPatientScopeService::ENCOUNTER_SCOPE_FLAG, $on);
+
+    foreach (['performed treatment store', 'performed treatment declaration'] as $route) {
+        [$method, $url, $data] = dpbpRoute($route, $visit);
+        dpbpSend(test()->dpbpPerawat, $method, $url, true, $data)->assertStatus(422);
+        dpbpSend(test()->dpbpDoctor, $method, $url, true, $data)->assertStatus(422);
+    }
+
+    dpbpSend(test()->dpbpDoctor, 'POST', route('rme.visits.performed-treatments.declaration', $visit), false, [
+        'declaration_type' => RmeTreatmentDeclaration::TYPE_HAS_TREATMENT,
+    ])->assertRedirect()->assertSessionHasNoErrors();
+
+    expect(RmeTreatmentDeclaration::query()->where('clinic_visit_id', $visit->id)->count())->toBe(1);
+})->with(['encounter scope ON' => [true], 'encounter scope OFF' => [false]]);
+
+it('P-03 with the performed-treatment flag OFF (the default) the routes keep their admission 404 for every account', function () {
+    $visit = dpbpEncounter();
+
+    foreach (['performed treatment store', 'performed treatment declaration'] as $route) {
+        [$method, $url, $data] = dpbpRoute($route, $visit);
+        dpbpSend(test()->dpbpDoctor, $method, $url, true, $data)->assertNotFound();
+        dpbpSend(test()->dpbpPerawat, $method, $url, true, $data)->assertNotFound();
+    }
+
+    expect(RmeTreatmentDeclaration::query()->count())->toBe(0);
+});
 
 it('C-06 the service re-assertion answers the same 404 out of the branch and keeps its 403 otherwise', function () {
     $service = app(ClinicVisitService::class);
@@ -443,8 +552,8 @@ it('D-01 an upload outside the branch or the patient scope answers exactly as a 
     $writes = dpbpWrites();
 
     foreach ([true, false] as $json) {
-        $existing = dpbpObservable(dpbpSend($uploader, 'POST', route('rme.visits.clinical-photos.store', $visit), $json, dpbpPhotoPayload($payload)));
-        $missing = dpbpObservable(dpbpSend($uploader, 'POST', route('rme.visits.clinical-photos.store', DPBP_MISSING_ID), $json, dpbpPhotoPayload($payload)));
+        $existing = dpbpObservable(dpbpSend($uploader, 'POST', route('rme.visits.clinical-photos.store', $visit), $json, dpbpPhotoPayload($payload)), $visit->getRouteKey());
+        $missing = dpbpObservable(dpbpSend($uploader, 'POST', route('rme.visits.clinical-photos.store', DPBP_MISSING_ID), $json, dpbpPhotoPayload($payload)), DPBP_MISSING_ID);
 
         expect($missing['status'])->toBe(404)
             ->and($existing)->toBe($missing, ($json ? 'JSON' : 'HTML').' upload out of scope');
@@ -493,8 +602,8 @@ it('D-02b an account without the upload permission gets one 403 for an existing 
     $writes = dpbpWrites();
 
     foreach ([true, false] as $json) {
-        $existing = dpbpObservable(dpbpSend(test()->dpbpFrontOffice, 'POST', route('rme.visits.clinical-photos.store', $visit), $json, dpbpPhotoPayload($payload)));
-        $missing = dpbpObservable(dpbpSend(test()->dpbpFrontOffice, 'POST', route('rme.visits.clinical-photos.store', DPBP_MISSING_ID), $json, dpbpPhotoPayload($payload)));
+        $existing = dpbpObservable(dpbpSend(test()->dpbpFrontOffice, 'POST', route('rme.visits.clinical-photos.store', $visit), $json, dpbpPhotoPayload($payload)), $visit->getRouteKey());
+        $missing = dpbpObservable(dpbpSend(test()->dpbpFrontOffice, 'POST', route('rme.visits.clinical-photos.store', DPBP_MISSING_ID), $json, dpbpPhotoPayload($payload)), DPBP_MISSING_ID);
 
         expect($missing['status'])->toBe(403)
             ->and($existing)->toBe($missing, ($json ? 'JSON' : 'HTML').' upload without permission');
