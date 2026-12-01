@@ -416,7 +416,10 @@ added by their own PRs.
       on `rme.visits.update`, `.transition` and `.assign-room` (`RefusesOutOfEncounterScopeBeforeValidation::
       refuseOutOfVisitScope()`, every account), by the room gate (`EnsureVisitRoomAssigned` answers the policy's
       `view` 404 instead of its redirect) and by the service re-assertion (`ClinicVisitService::assertVisitActor()`
-      through `ClinicVisitActorGuard::notFoundForVisit()`). The branch scope itself is unchanged: nobody gains or
+      through `ClinicVisitActorGuard::notFoundForVisit()`). With the encounter scope applying (flag ON), the RM
+      workspace anchor's `MedicalRecordPolicy::viewWorkspace()` asks its permission first (403) and then answers an
+      anchor visit outside the working branch with the same `visitNotFound()`, as the anchor's own `view` already
+      does with the flag OFF. The branch scope itself is unchanged: nobody gains or
       loses access, Super Admin is untouched (`Gate::before`), governance roles keep every RME-enabled branch, a
       context-bound account keeps its working branch, and the flag-OFF doctor scope keeps its 403. Changes with the
       flag OFF too, recorded: a context-bound account (Perawat, Admin Klinik, Front Office, Kasir, a Doctor who
