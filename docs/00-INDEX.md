@@ -167,7 +167,7 @@ Nomor ADR berikutnya yang tersedia: **0017**.
   [vps-deploy-evidence-timeout-recovery-runbook](runbooks/vps-deploy-evidence-timeout-recovery-runbook.md),
   [release-evidence-smoke-runbook](runbooks/release-evidence-smoke-runbook.md),
   [enterprise-operations-runbook](runbooks/enterprise-operations-runbook.md).
-- Host produksi Biznet dan deploy pertama `6f22beb7` (2026-11-04, deploy `20261104-151042`):
+- Host produksi dan deploy pertama `6f22beb7` (2026-11-04, deploy `20261104-151042`):
   [production-host-identity](runbooks/production-host-identity.md) (§6 ditutup, §6a riwayat, §6b prosedur deploy
   berikutnya, §6c bootstrap sekali jalan untuk guard SHA), [dms-biznet-post-go-documentation-closure-1](sprints/dms-biznet-post-go-documentation-closure-1.md).
 - Guard SHA rilis yang disetujui (rule 229, 2026-11-14): deploy produksi hanya mendarat di commit persis yang
@@ -176,7 +176,7 @@ Nomor ADR berikutnya yang tersedia: **0017**.
   (desain, threat model, diagram), format record di `deploy/release-approvals/README.md`, aturan kanonik
   `.cursor/rules/229-exact-approved-release-sha-guard.mdc`. Pertama kali dipakai di produksi pada 2026-11-14 lewat
   bootstrap §6c (deploy `20261114-011345`, GO tag `dms-rme-revision-program-8d-go`):
-  [dms-rme-revision-program-8d](sprints/dms-rme-revision-program-8d.md) §12. Deploy Biznet berikutnya memakai §6b.
+  [dms-rme-revision-program-8d](sprints/dms-rme-revision-program-8d.md) §12. Deploy produksi berikutnya memakai §6b.
 - Penguatan kepercayaan guard rilis (rule 231, 2026-11-14): record persetujuan kontrak 2 wajib ditandatangani owner
   (`ssh-keygen -Y`, namespace `dms-release-approval`) dan diverifikasi terhadap trust anchor di host (di luar repo),
   terikat ke host key SSH, sekali pakai; bukti runner kontrak 4 di direktori root-only di luar checkout; satu lock
@@ -196,9 +196,9 @@ Nomor ADR berikutnya yang tersedia: **0017**.
   [dev-toolchain-readiness](runbooks/dev-toolchain-readiness.md), aturan kanonik
   `.cursor/rules/234-dev-toolchain-readiness.mdc`.
 - Hak akses deploy least-privilege (rule 235, 2026-11-15; menutup OD-6 serta residual rule 233 R1/R2/R4): tidak ada
-  akun dengan sudo tanpa password; deploy dan cek read-only lewat akun operator (`daengtisiams-biznet-deploy`) yang
-  kuncinya hanya menjalankan entrypoint root-owned dengan aksi allowlist; sudo admin butuh password owner
-  (break-glass); composer/npm sebagai build identity dalam sandbox systemd; restore hanya dengan bukti digest
+  akun dengan sudo tanpa password; deploy dan cek read-only lewat akun operator (alias SSH deploy menurut otoritas
+  `deploy/production-host.conf`) yang kuncinya hanya menjalankan entrypoint root-owned dengan aksi allowlist; sudo
+  admin butuh password owner (break-glass); composer/npm sebagai build identity dalam sandbox systemd; restore hanya dengan bukti digest
   terpercaya; cek read-only `scripts/sudo-policy-check.sh` —
   [dms-deploy-privsep-phase-2](sprints/dms-deploy-privsep-phase-2.md), aturan kanonik
   `.cursor/rules/235-deploy-least-privilege-sudo.mdc`, provisioning satu kali runbook §6f.
