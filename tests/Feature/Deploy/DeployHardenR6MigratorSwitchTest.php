@@ -884,7 +884,7 @@ it('wires the preflight before the first mutation, the switch into the migrate s
         ->and($deploy)->toContain("scripts/lib/r6-migrate.sh\"\ndms_r6_lock_constants\n")
         ->and($rollback)->toContain("scripts/lib/r6-migrate.sh\"\ndms_r6_lock_constants\n")
         // Round 3, R3-6: the rollback re-reads the switch after sourcing the environment file, before its gate.
-        ->and(strpos($rollback, 'source .env'))->toBeLessThan(strrpos($rollback, '_dms_r6_switch_value_read "$(_dms_r6_trusted_uid)"'))
+        ->and(strpos($rollback, 'source ./.env'))->toBeLessThan(strrpos($rollback, '_dms_r6_switch_value_read "$(_dms_r6_trusted_uid)"'))
         ->and(strrpos($rollback, '_dms_r6_switch_value_read "$(_dms_r6_trusted_uid)"'))->toBeLessThan(strrpos($rollback, 'scripts/verify-runtime-isolation.sh'))
         ->and($rollback)->toContain('dms_r6_rollback_guard "$ROLLBACK_TARGET_SHA" "$RUNTIME_USER"')
         ->and(strpos($rollback, 'dms_privsep_assert_trusted_file'))->toBeLessThan(strpos($rollback, 'dms_r6_rollback_guard "$ROLLBACK_TARGET_SHA"'))

@@ -80,7 +80,8 @@ APP_DIR="${APP_DIR:-/var/www/asia-dental-lab-v2}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RESTORE_LIB="${SCRIPT_DIR}/lib/restore-integrity.sh"
 TRUSTED_LIB="${SCRIPT_DIR}/lib/trusted-path.sh"
-for node in "$RESTORE_LIB" "${SCRIPT_DIR}/lib" "$TRUSTED_LIB"; do
+ENV_PARSE_LIB="${SCRIPT_DIR}/lib/env-parse-check.sh"
+for node in "$RESTORE_LIB" "${SCRIPT_DIR}/lib" "$TRUSTED_LIB" "$ENV_PARSE_LIB"; do
   if [ -L "$node" ] || [ ! -e "$node" ] || [ "$(stat -c '%u' -- "$node")" != "$(id -u)" ] \
     || [ $(( 8#$(stat -c '%a' -- "$node") & 8#022 )) -ne 0 ]; then
     echo "FATAL: ${node} is missing, a symlink, not owned by $(id -un), or writable by another identity; refusing to load it. Aborting."
@@ -91,6 +92,8 @@ done
 . "$TRUSTED_LIB"
 # shellcheck source=lib/restore-integrity.sh
 . "$RESTORE_LIB"
+# shellcheck source=lib/env-parse-check.sh
+. "$ENV_PARSE_LIB"
 
 # --- Trusted digest evidence (rule 235, finding A-1) --------------------------
 DRILL_USAGE="usage: bash scripts/rollout-restore-drill.sh (--deploy-id <YYYYmmdd-HHMMSS> [<backup_file.sql>] | --expected-sha256 <hex> <backup_file.sql>)"
@@ -143,13 +146,15 @@ fi
 # the discarding redirection is still in place. An `exit 0` inside the file
 # would end the script with success: the trap turns it into exit 1. No EXIT
 # trap may be set before this block (`trap - EXIT` clears it; a test pins it).
+# The path is `./.env`, never a bare name: `source` looks a slash-free name up
+# on PATH first (OD-ENVECHO-2, LOW-4).
 exec {DMS_ENV_ERR_FD}>&2
 readonly DMS_ENV_ERR_FD
 # shellcheck disable=SC2154 # dms_env_rc is assigned inside the trap itself
 trap 'dms_env_rc=$?; echo "FATAL: the environment file (.env) stopped the script while it was read (exit ${dms_env_rc}); its content is not shown. Aborting — NOT GO" >&"$DMS_ENV_ERR_FD"; [ "$dms_env_rc" != 0 ] || exit 1' EXIT
 set -a
 # shellcheck disable=SC1091
-source .env >/dev/null 2>&1
+source ./.env >/dev/null 2>&1
 set +a
 trap - EXIT
 exec {DMS_ENV_ERR_FD}>&-
@@ -291,6 +296,11 @@ if [ "$SPLIT_CHECKS_STATUS" != 0 ]; then
   echo "FATAL: the backup holds ${SPLIT_CHECKS:-an unknown number of} CHECK constraint(s) that pg_dump split out to validate after the data; that validation would run their code as the superuser before the load guard can see it. Nothing was created. Aborting."
   exit 1
 fi
+
+# OD-ENVECHO-2: the application must be able to parse the environment file
+# before its first artisan run, whose parse error would quote the offending
+# line (credentials included) into this output. Silent when it parses.
+dms_env_parse_check as_runtime || exit 1
 
 # The runtime's own format check of its file: informational, never the trust anchor.
 as_runtime php artisan foundation:backup-verify --path="$BACKUP_FILE"

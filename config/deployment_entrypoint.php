@@ -194,6 +194,9 @@ return [
             // DMS-SPN4-READY-PILOT-1 R6-B4: the migrator switch, its preflight,
             // the migrate step and the rollback guard, sourced by both scripts.
             'scripts/lib/r6-migrate.sh',
+            // OD-ENVECHO-2: the application-parser check of the environment
+            // file, sourced by both scripts before their first artisan run.
+            'scripts/lib/env-parse-check.sh',
         ],
         // The live runtime identity authority is overlaid onto the snapshot
         // after the export: rolling the CODE back must never roll the RUNTIME

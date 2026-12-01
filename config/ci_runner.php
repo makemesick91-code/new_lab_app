@@ -2220,6 +2220,12 @@ return [
         // inventoried. Selected by the `DeployHarden` token in BOTH critical variants;
         // declared so it stays enforced.
         'tests/Feature/Deploy/DeployHardenEnvSourceNoEchoTest.php',
+        // OD-ENVECHO-2 (owner-approved 2026-12-01): the environment file is checked with the
+        // application's own parser (phpdotenv, as the runtime user) before the first artisan run
+        // of the deploy, rollback, backup, restore rehearsal and restore drill, so a parse error
+        // never quotes a credential into the output; it fails closed with a fixed line. Selected
+        // by the `DeployHarden` token in BOTH critical variants; declared so it stays enforced.
+        'tests/Feature/Deploy/DeployHardenEnvParseNoEchoTest.php',
     ],
 
     /*

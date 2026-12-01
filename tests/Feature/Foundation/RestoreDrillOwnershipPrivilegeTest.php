@@ -112,6 +112,8 @@ function rdopRunDrill(string $runtimeElevated, string $scenario = 'none', string
             #!/usr/bin/env bash
             echo "php $*" >> "$RDOP_LOG"
             case "$*" in
+              # OD-ENVECHO-2: the environment-file parse check (scripts/lib/env-parse-check.sh) parses.
+              *"env_parse=ok"*) echo env_parse=ok ;;
               *"route:list"*) echo '[{"uri":"health/ready"}]' ;;
               *"artisan --version"*) if [ "$RDOP_SCENARIO" = oid_changes ]; then echo 99999 > "$RDOP_STATE"; fi ;;
             esac

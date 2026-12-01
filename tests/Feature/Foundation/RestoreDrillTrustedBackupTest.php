@@ -117,6 +117,8 @@ function rdtbRun(array $args, ?string $dump = null, ?callable $prepare = null, s
             #!/usr/bin/env bash
             echo "php $*" >> "$RDTB_LOG"
             case "$*" in
+              # OD-ENVECHO-2: the environment-file parse check (scripts/lib/env-parse-check.sh) parses.
+              *"env_parse=ok"*) echo env_parse=ok ;;
               *"route:list"*) echo '[{"uri":"health/ready"}]' ;;
               *"foundation:backup-verify"*)
                 # The runtime replaces its backup after the drill checked it (TOCTOU).

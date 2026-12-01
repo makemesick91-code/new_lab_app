@@ -37,18 +37,30 @@ cd "$APP_DIR"
 # the discarding redirection is still in place. An `exit 0` inside the file
 # would end the script with success: the trap turns it into exit 1. No EXIT
 # trap may be set before this block (`trap - EXIT` clears it; a test pins it).
+# The path is `./.env`, never a bare name: `source` looks a slash-free name up
+# on PATH first (OD-ENVECHO-2, LOW-4).
 exec {DMS_ENV_ERR_FD}>&2
 readonly DMS_ENV_ERR_FD
 # shellcheck disable=SC2154 # dms_env_rc is assigned inside the trap itself
 trap 'dms_env_rc=$?; echo "FATAL: the environment file (.env) stopped the script while it was read (exit ${dms_env_rc}); its content is not shown. Aborting — NOT GO" >&"$DMS_ENV_ERR_FD"; [ "$dms_env_rc" != 0 ] || exit 1' EXIT
 set -a
-source .env >/dev/null 2>&1
+source ./.env >/dev/null 2>&1
 set +a
 trap - EXIT
 exec {DMS_ENV_ERR_FD}>&-
 
 BACKUP_DR_RETENTION_DAYS="${BACKUP_DR_RETENTION_DAYS:-14}"
 MIN_RETAINED="${BACKUP_DR_MIN_RETAINED:-3}"
+
+# OD-ENVECHO-2: the application must be able to parse the environment file
+# before its first artisan run, whose parse error would quote the offending
+# line (credentials included) into this output. Silent when it parses. Checked
+# before the dump, so an unparseable file leaves no unverified backup behind
+# (review 68bl, I-1); the check is read-only.
+# shellcheck source=lib/env-parse-check.sh
+source "${APP_DIR}/scripts/lib/env-parse-check.sh"
+# shellcheck disable=SC2119 # no runner: this script already runs as the runtime user
+dms_env_parse_check || exit 1
 
 echo "== Automated DB backup (ENT-12) =="
 # SECURITY-FIX-DEPLOY-BACKUP-FILE-PERMISSIONS-1: this path runs under systemd as

@@ -425,7 +425,7 @@ test('the deploy script hardens secrets before sourcing the environment file', f
     $script = file_get_contents(base_path('scripts/deploy-vps.sh'));
 
     $hardenAt = strpos($script, 'harden-secret-permissions.sh');
-    $sourceAt = strpos($script, 'source .env');
+    $sourceAt = strpos($script, 'source ./.env');
 
     expect($hardenAt)->not->toBeFalse()
         ->and($sourceAt)->not->toBeFalse()
