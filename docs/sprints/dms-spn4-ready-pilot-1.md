@@ -1847,6 +1847,9 @@ row R6-B7.
 
 ### 13.19 PB-8 — R6 database role provisioning runbook (2026-12-01) — MERGED, NOT AUTHORISED
 
+**Authority:** owner directive "PACK 67 DECISIONS AND ENGINEERING ACCELERATION" (PB-8, 2026-11-30). Design Lock
+row R6-B8.
+
 **Scope:** item 5 "PB-8" of the canonical engineering register (Evidence Pack 57 §39.0): the runbook (placeholders
 only), the rule index line and this sprint record. Test gates: `DevflowAiInstructionSystemTest` and
 `ProductionShellCommandGuardTest`.
