@@ -398,3 +398,13 @@ it('selects nothing extra for an APP_ENV that leads nowhere (a traversal include
     'a name with no file, clean .env' => ['nowhere', false],
     'a name with no file, broken .env' => ['nowhere', true],
 ]);
+
+it('checks the environment file before the backup dumps anything, so a bad file leaves no unverified backup (review 68bl, I-1)', function () {
+    $code = epneCode('scripts/backup-vps.sh');
+    $check = strpos($code, 'dms_env_parse_check || exit 1');
+
+    expect($check)->not->toBeFalse()
+        ->and($check)->toBeLessThan(strpos($code, 'dms_write_private_dump "$BACKUP" pg_dump'))
+        ->and($check)->toBeLessThan(strpos($code, 'dms_prepare_private_backup_dir'))
+        ->and(strpos($code, 'source ./.env >/dev/null 2>&1'))->toBeLessThan($check);
+});
