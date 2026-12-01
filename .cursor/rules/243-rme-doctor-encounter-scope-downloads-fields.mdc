@@ -479,8 +479,13 @@ added by their own PRs.
         neutral "Not Found"). Measured on the performed-treatment routes with `rme.doctor_performed_treatments` OFF
         (the default) and for a visit outside its pilot; other flag-gated routes using the same pattern were not
         measured. Status and HTML match; present at `e7b0540b`; not part of (c) or (d).
-      - `rme.visits.performed-treatments.void` also binds `{performedTreatment}`: on an existing, allowed visit a
-        missing child id answers that model's own 404 (binding, not a branch answer).
+      - **Nested `{clinicVisit}/{child}` routes (review 68bm R-2).** On every route that binds a visit and a child
+        record (e.g. `rme.visits.performed-treatments.void` with `{performedTreatment}`), route-model binding
+        resolves both parameters before any check runs. For any account the encounter scope does not apply to, an
+        EXISTING visit (in branch or out of branch, flag ON or OFF) with a missing child id answers the child
+        model's 404 body ("No query results for model [<child model>] <key>"), while a missing visit answers the
+        ClinicVisit 404 body. The status is the same 404; the body reveals that the visit exists. It predates
+        `e7b0540b`, is general to nested routes and is not changed by (c) or (d).
       - The test comparisons mask only the key each request named, so a 404 naming another record or key fails
         (review 68bk F-3).
       - The unlinked-doctor 403 and the two 403s of item 4 still answer for existing ids only, by design;
