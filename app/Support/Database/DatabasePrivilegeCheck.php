@@ -251,6 +251,67 @@ final class DatabasePrivilegeCheck
     }
 
     /**
+     * R6-B4 follow-up F-PB8-2 (OD-R6-2 v11 §4.2 item 16): a digest of the
+     * connection's authenticated login and its effective role,
+     * sha256('r6-session-identity|' . session_user . '|' . current_user), so the
+     * deploy and the standalone verification can prove, without printing a
+     * value, that the application's database login IS the runtime role named in
+     * the trusted switch file and acts under no SET ROLE. Grants are never applied
+     * on a syntactically valid configured name alone. Read-only; null when it
+     * cannot tell.
+     */
+    public function sessionIdentity(?string $connectionName): ?string
+    {
+        try {
+            $connection = DB::connection($connectionName);
+            if ($connection->getDriverName() !== 'pgsql') {
+                return null;
+            }
+            $row = $connection->selectOne('select session_user::text as ses, current_user::text as cur');
+            if ($row === null || (string) $row->ses === '' || (string) $row->cur === '') {
+                return null;
+            }
+
+            return self::sessionIdentityDigest((string) $row->ses, (string) $row->cur);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * D-16 (owner-approved): whether the EFFECTIVE configuration gives the pgsql
+     * connection, or the default connection, a database URL (config/database.php
+     * lets DB_URL override host, login and database). Read from the configuration
+     * as resolved now — cached or not; no connection is made. null when it cannot
+     * tell. Never returns the value.
+     */
+    public static function effectiveUrlSet(): ?bool
+    {
+        try {
+            $urls = [config('database.connections.pgsql.url')];
+            $default = config('database.default');
+            if (is_string($default) && $default !== '') {
+                $urls[] = config('database.connections.'.$default.'.url');
+            }
+            foreach ($urls as $url) {
+                if ($url !== null && $url !== '' && $url !== false) {
+                    return true;
+                }
+            }
+
+            return false;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /** The digest sessionIdentity() prints, for a login and its effective role. */
+    public static function sessionIdentityDigest(string $sessionUser, string $currentUser): string
+    {
+        return hash('sha256', 'r6-session-identity|'.$sessionUser.'|'.$currentUser);
+    }
+
+    /**
      * Only the grant checks (4) for a given runtime: the apply step re-checks its
      * own transaction with this before it commits.
      *
@@ -1067,8 +1128,11 @@ final class DatabasePrivilegeCheck
         // Round 2, N5 (pre-existing schema, an owner decision): a foreign-key action
         // runs with the referencing table owner's rights, so on a table that is
         // not FULL_DML and has no guard trigger it changes rows the class forbids.
-        // Reported as a NOTE: it does not change the verdict until the owner decides.
+        // Owner decision OD-N5-3 (2026-11-27): a problem, no longer a NOTE, so a
+        // migration that brings such an action back fails the check. The keys of
+        // trx_rme_payments restrict since 2026_11_27_100001 (OD-N5-1).
         $notes = [];
+        $actions = [];
         // R6-B3c: a minor outside the reviewed range is compared with the nearest
         // known set; the NOTE says so, and the verdict stays the comparison's. (No
         // product name in it: a superuser called postgres would be withheld there.)
@@ -1091,9 +1155,10 @@ final class DatabasePrivilegeCheck
                   and not exists (select 1 from pg_catalog.pg_trigger t where t.tgrelid = c.oid and not t.tgisinternal)
                 order by 1, 2
                 SQL, $restricted) as $row) {
-                $notes[] = "foreign key {$row->conname} on {$row->relname} (not FULL_DML, no guard trigger) has ON UPDATE {$row->confupdtype} / ON DELETE {$row->confdeltype}: the action changes rows with the owner's rights (owner decision pending)";
+                $actions[] = "foreign key {$row->conname} on {$row->relname} (not FULL_DML, no guard trigger) has ON UPDATE {$row->confupdtype} / ON DELETE {$row->confdeltype}: the action changes rows with the owner's rights";
             }
         }
+        $record('every foreign key of a table that is not FULL_DML and has no guard trigger is RESTRICT or NO ACTION on update and on delete (round 2, N5; OD-N5-3)', $actions);
 
         $roles = array_values(array_filter(
             array_map(fn (object $r): string => (string) $r->rolname, $connection->select('select rolname from pg_catalog.pg_roles')),
