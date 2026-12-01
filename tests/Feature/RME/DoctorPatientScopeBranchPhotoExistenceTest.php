@@ -43,6 +43,7 @@ use App\Modules\PerformedTreatment\Models\RmeTreatmentDeclaration;
 use App\Modules\PerformedTreatment\Support\RmePerformedTreatmentFeatureGuard;
 use App\Modules\PerformedTreatment\Support\RmePerformedTreatmentPilotScope;
 use App\Modules\RME\Services\DoctorPatientScopeService;
+use App\Modules\Treatment\Models\Treatment;
 use App\Support\Storage\ClinicalEvidenceStorage;
 use Carbon\Carbon;
 use Database\Seeders\BranchSeeder;
@@ -102,6 +103,7 @@ beforeEach(function () {
 
 afterEach(function () {
     Carbon::setTestNow();
+    unset($GLOBALS['dpbpPerformedChild']);
 });
 
 function dpbpFlag(string $key, bool $on): void
@@ -183,6 +185,7 @@ function dpbpSend(User $viewer, string $method, string $url, bool $json, array $
  */
 function dpbpRoute(string $route, Model|int $visit): array
 {
+
     return match ($route) {
         'show' => ['GET', route('rme.visits.show', $visit), []],
         'edit' => ['GET', route('rme.visits.edit', $visit), []],
@@ -199,6 +202,8 @@ function dpbpRoute(string $route, Model|int $visit): array
         // Rule 219 performed treatments (review 68bk F-1): admission, then the policy's 404, then validation.
         'performed treatment store' => ['POST', route('rme.visits.performed-treatments.store', $visit), ['quantity' => 'x']],
         'performed treatment declaration' => ['POST', route('rme.visits.performed-treatments.declaration', $visit), ['declaration_type' => 'x']],
+        // An EXISTING child row on both sides ($GLOBALS['dpbpPerformedChild']), so only the visit differs (review 68bm R-1).
+        'performed treatment void' => ['POST', route('rme.visits.performed-treatments.void', [$visit, $GLOBALS['dpbpPerformedChild'] ?? DPBP_MISSING_ID]), ['void_reason' => '']],
     };
 }
 
@@ -378,6 +383,26 @@ function dpbpPerformedTreatmentsOn(): void
     config()->set(RmePerformedTreatmentPilotScope::CONFIG_KEY, [(string) test()->dpbpA->code]);
 }
 
+/** A synthetic, live performed-treatment row on $visit (test fixture only; no factory exists). */
+function dpbpPerformedTreatmentRow(ClinicVisit $visit): RmePerformedTreatment
+{
+    $treatment = Treatment::factory()->create(['code' => 'TRT-DPBP-'.$visit->id, 'name' => 'Tindakan Uji', 'is_active' => true]);
+
+    return RmePerformedTreatment::query()->forceCreate([
+        'clinic_visit_id' => $visit->id,
+        'treatment_id' => $treatment->id,
+        'treatment_code_snapshot' => $treatment->code,
+        'treatment_name_snapshot' => $treatment->name,
+        'requires_lab_snapshot' => false,
+        'quantity' => 1,
+        'status' => RmePerformedTreatment::STATUS_PERFORMED,
+        'submission_token' => '00000000-0000-4000-8000-'.str_pad((string) $visit->id, 12, '0', STR_PAD_LEFT),
+        'recorded_by' => test()->dpbpDoctor->id,
+        'recorded_by_doctor_id' => test()->dpbpDoctorRecord->id,
+        'recorded_at' => now(),
+    ]);
+}
+
 /** @return array<string, int> */
 function dpbpPerformedTreatmentWrites(): array
 {
@@ -394,17 +419,22 @@ it('P-01 a Perawat of another branch gets the 404 of a missing visit before vali
     $perawatB = dpbpOutOfScopeUploader('a Perawat of another branch');
     dpbpFlag(DoctorPatientScopeService::ENCOUNTER_SCOPE_FLAG, $on);
 
+    $child = dpbpPerformedTreatmentRow($visit);
+    $GLOBALS['dpbpPerformedChild'] = $child->getKey();
+    $childBefore = $child->fresh()->getAttributes();
+
     Queue::fake();
     Bus::fake();
     $writes = dpbpPerformedTreatmentWrites();
 
     dpbpAssertLikeMissing($perawatB, $route, $visit);
 
-    expect(dpbpPerformedTreatmentWrites())->toBe($writes);
+    expect(dpbpPerformedTreatmentWrites())->toBe($writes)
+        ->and($child->fresh()->getAttributes())->toBe($childBefore);
     Queue::assertNothingPushed();
     Bus::assertNothingDispatched();
 })->with(['encounter scope ON' => [true], 'encounter scope OFF' => [false]])
-    ->with(['performed treatment store', 'performed treatment declaration']);
+    ->with(['performed treatment store', 'performed treatment declaration', 'performed treatment void']);
 
 it('P-02 inside the branch validation still answers 422 and the treating doctor still declares', function (bool $on) {
     dpbpPerformedTreatmentsOn();
