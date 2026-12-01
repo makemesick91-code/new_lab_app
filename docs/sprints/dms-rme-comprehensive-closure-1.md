@@ -161,6 +161,12 @@ each revision is made explicitly in the rules after an impact analysis, never si
 | M6.2 Storage | **Usage report + owner measurement** | a read-only capacity report (database, private files, RME, PDF, clinical photos, free space), no patient information; growth projection and cost estimate from verified rates; no BK-2; the running production backup unchanged |
 | M6.1, C4 Organizational | **Record, do not block technical GO** | migration responsibility (IT and clinical side) and management UAT before all-branch roll-out are organizational gates; technical GO when every mandatory technical gate passes; all-branch roll-out stays HOLD until the organizational approvals exist; BUSINESS ROLLOUT APPROVED is never claimed without evidence |
 
+Later owner decision OD-M31 (2026-12-01, Option B): the medical-record page (`rme.visits.medical-record.show`) is
+the canonical placement of birth place, birth date, gender and occupation for a Doctor; no duplication onto the visit
+page; UAT item 10's expected result is amended accordingly (traceability §6). This is a criterion reconciliation, not
+user acceptance; memo figures unchanged. Approved by the owner on 2026-12-02 (OD-M31-P), who also confirmed that the
+2026-11-27 'keep the visit page' instruction concerned only UAT item 10's expected result and is superseded by OD-M31.
+
 ## 3. Historical items in the brief, verified
 
 | Brief statement | Verified state | Disposition |

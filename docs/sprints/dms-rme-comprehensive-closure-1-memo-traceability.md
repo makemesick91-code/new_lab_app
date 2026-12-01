@@ -127,7 +127,7 @@ status column for progress reporting under rule 251 (`docs/governance/mandatory-
 | M2.3 | yes | rules 227, 228 §5.2; the front-office single-branch part is ACCEPTED BY DESIGN, with owner confirmation not recorded | yes / yes | NOT RUN | no |
 | M2.4 | yes | rule 243 §1, #660 (not flag-gated) | yes / yes | NOT RUN | no |
 | M2.5 | yes | rule 238, #655 | yes / yes | NOT RUN | no |
-| M3.1 | yes | rule 243, #666, #669. The full doctor biodata (birth place, date and age; occupation; gender) is on the medical-record page; the visit page shows name, record number and age, without contact data | yes / yes | PARTIAL: items 10 and 16 PASS. Item 10's expected result named the visit page, but those fields render on the medical-record page, so re-test there; occupation and planned treatment not checked | no |
+| M3.1 | yes | rule 243, #666, #669. The full doctor biodata (birth place, date and age; occupation; gender) is on the medical-record page; the visit page shows name, record number and age, without contact data | yes / yes | PARTIAL: items 10 and 16 PASS. Acceptance criterion reconciled by owner decision OD-M31 (2026-12-01, Option B): the medical-record page's 'Informasi Kunjungan' table (`rme.visits.medical-record.show`) is the canonical placement of the doctor biodata (name, record number, place and date of birth with age, gender, occupation) beside the planned treatment ('Tindakan Awal'); the visit page is accepted when it shows no phone, WhatsApp, email, address or NIK to a doctor, and it does not repeat the biodata. Item 10's PASS counts for the absence of contact data only; the medical-record-page fields, occupation and planned treatment are NOT RUN | no |
 | M3.2 | yes | rule 238, #655 | yes / yes | NOT RUN | no |
 | M3.3 | yes | rule 240, #667 | yes / yes | PARTIAL: items 11 and 18 PASS; amendment request and approval (items 12–14) NOT RUN | no |
 | M4.1 | yes | rule 244, #654, #666 | yes / yes | REVIEW REQUIRED (items 1, 2) | no |
@@ -161,7 +161,9 @@ SPRINT", recorded in Evidence Pack 60.
 
 **Remaining dependencies:**
 - **Re-runs and Phase 2:** re-test UAT items 1, 2, 4 and 5 with the front-office role; run Phase 2 (items 12–14).
-- **Missing UAT:** items for M2.3, M2.4, M2.5, M3.2 and M4.3, and the missing parts of M3.1.
+- **Missing UAT:** items for M2.3, M2.4, M2.5, M3.2 and M4.3, and the missing parts of M3.1 (on the medical-record
+  page, per OD-M31: place and date of birth with age, gender, occupation, record number, planned treatment, and the
+  absence of contact data).
 - **M2.1 and M2.2:** the three open rule 243 preconditions for ON, each with its test, before any flag decision. The third, (c), has been in rule 243 since #668 (2026-11-18); the ERRATUM missed it and the 2026-11-27 gap
   analysis identified it. It does not change the counts.
 - **Flags:** separate owner decisions to enable the encounter scope (M2.1, M2.2; after the preconditions, a reviewed
