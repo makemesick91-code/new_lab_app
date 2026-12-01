@@ -481,7 +481,9 @@ _dms_r6_psql() {
 # `export `, the name with optional single or double quotes around it, `=`,
 # and anything but white space after it. Line-based on purpose: a quote that
 # the shell carries across lines (`APP_NAME=it's`) cannot hide a later
-# DB_URL line (D-16 review, MEDIUM-1).
+# DB_URL line (D-16 review, MEDIUM-1). phpdotenv also breaks lines at a bare
+# carriage return, so the file is read with CR turned into LF first; grep -c
+# reads it all, so no early exit can cut the pipe (verify review, LOW-1).
 _dms_r6_db_url_line_ere() {
   printf '%s\n' $'^(\xEF\xBB\xBF)?[[:space:]]*(export[[:space:]]+)?["\']?DB_URL["\']?[[:space:]]*=[[:space:]]*[^[:space:]]'
 }
@@ -536,15 +538,16 @@ _dms_r6_root_psql() {
     fi
     _dms_r6_trusted_ancestry "0 $(_dms_r6_trusted_uid)" "$PWD" || { _dms_r6_err "the application directory can be written by another account — NOT GO"; exit 3; }
     if { [ "$_r6_mode" = strict ] || [ "$_r6_mode" = url-check ]; } \
-       && LC_ALL=C grep -qE -- "$(_dms_r6_db_url_line_ere)" "/proc/${BASHPID}/fd/${_r6_fd}"; then
+       && [ "$(tr '\r' '\n' <"/proc/${BASHPID}/fd/${_r6_fd}" | LC_ALL=C grep -cE -- "$(_dms_r6_db_url_line_ere)")" != 0 ]; then
       exit 4
     fi
     for v in $(compgen -e); do case "$v" in PG*) unset "$v" ;; esac; done
     set -a
-    # The shell's own complaints are discarded: for a malformed line it echoes
-    # the whole line, credentials included (D-16 review, MEDIUM-1).
+    # The shell's own output is discarded: for a malformed line it echoes the
+    # whole line, credentials included, and a value can run a command that
+    # prints (D-16 review, MEDIUM-1; verify review, LOW-2).
     # shellcheck disable=SC1090
-    . "/proc/${BASHPID}/fd/${_r6_fd}" 2>/dev/null
+    . "/proc/${BASHPID}/fd/${_r6_fd}" >/dev/null 2>/dev/null
     set +a
     exec {_r6_fd}<&-
     if { [ "$_r6_mode" = strict ] || [ "$_r6_mode" = url-check ]; } && [ -n "${DB_URL:-}" ]; then
@@ -780,23 +783,25 @@ _dms_r6_cached_db_url_state() {
   esac
 }
 
-# _dms_r6_db_url_guard <runtime user>: the preflight half (before the first mutation).
+# _dms_r6_db_url_guard <runtime user> [<context>]: the preflight half (before the
+# first mutation). <context> ends each refusal (default: "refused before the
+# first mutation — NOT GO"; the standalone verification passes its own).
 _dms_r6_db_url_guard() {
-  local runtime_user="${1:?runtime user}" rc=0
+  local runtime_user="${1:?runtime user}" ctx="${2:-refused before the first mutation — NOT GO}" rc=0
   if [ -n "${DB_URL:-}" ]; then
-    _dms_r6_err "the deploy's own environment sets DB_URL (D-16) — refused before the first mutation — NOT GO"
+    _dms_r6_err "the deploy's own environment sets DB_URL (D-16) — ${ctx}"
     return 1
   fi
   _dms_r6_root_psql '' url-check || rc=$?
   case "$rc" in
     0) ;;
-    4) _dms_r6_err "the environment file has a DB_URL line that is not a bare empty assignment, or sets DB_URL, which the application's connection would use instead of the login every probe checks (D-16) — refused before the first mutation — NOT GO"; return 1 ;;
-    *) _dms_r6_err "the environment file cannot be checked for DB_URL (D-16) — refused before the first mutation — NOT GO"; return 1 ;;
+    4) _dms_r6_err "the environment file has a DB_URL line that is not a bare empty assignment, or sets DB_URL, which the application's connection would use instead of the login every probe checks (D-16) — ${ctx}"; return 1 ;;
+    *) _dms_r6_err "the environment file cannot be checked for DB_URL (D-16) — ${ctx}"; return 1 ;;
   esac
   case "$(_dms_r6_cached_db_url_state "$runtime_user")" in
     cached_url=absent|cached_url=empty) return 0 ;;
-    cached_url=set) _dms_r6_err "the live compiled configuration carries a database URL (D-16) — refused before the first mutation — NOT GO" ;;
-    *) _dms_r6_err "the live compiled configuration cannot be checked for a database URL (D-16) — refused before the first mutation — NOT GO" ;;
+    cached_url=set) _dms_r6_err "the live compiled configuration carries a database URL (D-16) — ${ctx}" ;;
+    *) _dms_r6_err "the live compiled configuration cannot be checked for a database URL (D-16) — ${ctx}" ;;
   esac
   return 1
 }
@@ -997,7 +1002,10 @@ dms_r6_rollback_guard() {
 # source the deploy already uses, the root-owned switch file:
 #   1. root, read-only: the switch file through the deploy's own reader
 #      (absent, untrusted, malformed, off, or a name missing → CANNOT VERIFY),
-#      and the environment file's trust (root never reads or prints it);
+#      and the environment file's trust; then D-16's guard, which reads the
+#      trusted file (its lines, and a sourcing subshell with all output
+#      discarded) and the live compiled configuration to refuse a database URL
+#      (CANNOT VERIFY); no value is ever printed;
 #   2. a fresh private directory (the runtime's, 0700) under the R6-B4 cache
 #      root, with every Laravel cache path pointed inside it, so the
 #      configuration loads uncached and the live bootstrap/cache is never
@@ -1081,6 +1089,14 @@ _dms_r6_privilege_verify_body() {
     _dms_r6_cannot_verify "the environment file must not be trusted"
     return 2
   fi
+  # D-16: a database URL would decide which database the check inspects (F-PB8-2
+  # proves the login, not the database). The deploy's guard, reused: the process
+  # environment, the trusted environment file's lines, the live compiled
+  # configuration. No value is printed.
+  if ! _dms_r6_db_url_guard "$runtime_user" "the verification is not run — CANNOT VERIFY"; then
+    _dms_r6_cannot_verify "a database URL is set (D-16); the check is not run"
+    return 2
+  fi
 
   cache="$(mktemp -d "$(_dms_r6_cache_root)/dms-r6-verify.XXXXXX")" \
     || { _dms_r6_cannot_verify "no private configuration directory"; return 2; }
@@ -1102,6 +1118,15 @@ _dms_r6_privilege_verify_body() {
     APP_ROUTES_CACHE="$cache/routes.php" APP_EVENTS_CACHE="$cache/events.php"
     DB_MIGRATE_OWNER_ROLE="$DMS_MIGRATE_OWNER_ROLE" DB_PRIVILEGE_RUNTIME_ROLE="$DMS_PRIVILEGE_RUNTIME_ROLE"
   )
+
+  # D-16: the hop's own effective configuration has no database URL (exit 0, url_state=empty only).
+  rc=0
+  out="$(_dms_r6_as_runtime_clean "$runtime_user" php artisan foundation:db-privilege-check --url-state)" || rc=$?
+  line="$(printf '%s\n' "$out" | tail -n 1)"
+  if [ "$rc:$line" != "0:url_state=empty" ]; then
+    _dms_r6_cannot_verify "the application's effective configuration carries a database URL, or it cannot be determined (D-16); the check is not run"
+    return 2
+  fi
 
   # F-PB8-2: the switch file's runtime role must be the application's actual login acting as itself.
   out="$(_dms_r6_as_runtime_clean "$runtime_user" php artisan foundation:db-privilege-check --session-identity)"
