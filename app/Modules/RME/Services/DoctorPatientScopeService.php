@@ -12,6 +12,7 @@ use App\Services\Foundation\FeatureFlagService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\Access\Response;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\Request;
@@ -644,12 +645,24 @@ class DoctorPatientScopeService
      */
     public function visitNotFound(?User $viewer, ClinicVisit $visit): Response
     {
+        return $this->routeRecordNotFound($viewer, $visit);
+    }
+
+    /**
+     * {@see visitNotFound()} for the record the request's URL actually named
+     * (review 68bk F-2): on a route that binds a child record — `{odontogram}`
+     * on the odontogram update and finalize routes — and decides on its parent
+     * visit, the refusal must render as that CHILD id missing (its model and
+     * key), never name the parent visit or its key.
+     */
+    public function routeRecordNotFound(?User $viewer, Model $record): Response
+    {
         if ($this->encounterScopeAppliesTo($viewer)) {
             return Response::denyAsNotFound();
         }
 
         return Response::denyAsNotFound(
-            (new ModelNotFoundException)->setModel(ClinicVisit::class, [$visit->getRouteKey()])->getMessage()
+            (new ModelNotFoundException)->setModel($record::class, [$record->getRouteKey()])->getMessage()
         );
     }
 

@@ -8,6 +8,7 @@ use App\Modules\MedicalRecord\Services\PatientRmWorkspaceResolver;
 use App\Modules\RME\Services\DoctorPatientScopeService;
 use Closure;
 use Illuminate\Auth\Access\Response as AuthorizationResponse;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Symfony\Component\HttpFoundation\Response;
@@ -81,6 +82,16 @@ class EnsureVisitRoomAssigned
         $view = Gate::forUser($user)->inspect('view', $visit);
 
         if ($view->denied() && $view->status() === 404) {
+            // Review 68bk F-2 — on the `{odontogram}` routes the visit came from
+            // the odontogram: answer as that odontogram id missing, never with
+            // the parent visit's model and key.
+            $bound = $request->route('clinicVisit');
+            $odontogram = $request->route('odontogram');
+
+            if (! $bound instanceof ClinicVisit && $odontogram instanceof Model) {
+                $scope->routeRecordNotFound($user, $odontogram)->authorize();
+            }
+
             $view->authorize();
         }
     }
