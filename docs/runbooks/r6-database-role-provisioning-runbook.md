@@ -163,8 +163,9 @@ answered; no value is printed). Any difference is abort #11.
   - **Root, read-only** (`scripts/lib/r6-migrate.sh:1046-1083@97d10c2c`): `artisan` must be a regular file and
     `<app dir>` a directory chain no other account can write; both names come from the trusted switch file through the
     deploy's own reader (`_dms_r6_switch_value_read`). An absent, untrusted or malformed file, switch 0, or a missing
-    owner or runtime role is CANNOT VERIFY. The environment file is trust-checked (`dms_privsep_assert_trusted_file`)
-    but its values are never read by root.
+    owner or runtime role is CANNOT VERIFY. The environment file is trust-checked (`dms_privsep_assert_trusted_file`).
+    As merged in #721 its values are never read by root; since #726 root runs D-16's guard on it (see "D-16" below),
+    which reads its lines and sources it in a subshell with all output discarded, and prints no value.
   - **The runtime hop** (`:1085-1104`): a fresh `0700` directory of the runtime's under `/run`
     (`dms-r6-verify.XXXXXX`), removed by an EXIT trap on every path; all five Laravel cache paths point inside it, so
     the configuration loads uncached and the live `bootstrap/cache` is never loaded, written, regenerated or deleted. The
@@ -190,7 +191,7 @@ answered; no value is printed). Any difference is abort #11.
     hop, an answer it cannot read, and any unexpected exit status of the entry script (its EXIT trap maps every status
     other than 0, 1 and 2 to 2). Refusal reasons go to stderr and name no value. Before R6-D there is no switch file,
     so the answer is CANNOT VERIFY by design; CANNOT VERIFY is never a pass.
-  - **D-16 (no database URL) is not part of V.** The D-16 refusal of a non-empty `DB_URL` lives in the deploy: the
+  - **D-16 in V: as merged in #721, not part of V; since #726, part of V.** As merged in #721 (the text below): The D-16 refusal of a non-empty `DB_URL` lives in the deploy: the
     preflight's `_dms_r6_db_url_guard` (the deploy's own environment, the environment file's text and the variable it
     assigns, and the live compiled configuration; `scripts/lib/r6-migrate.sh:784-802,836@97d10c2c`), the migrate
     step's `_dms_r6_effective_url_check` (`foundation:db-privilege-check --url-state` as the runtime; `:805-821,875`),
@@ -199,6 +200,14 @@ answered; no value is printed). Any difference is abort #11.
     there would decide which login and database V checks. F-PB8-2 then answers MISMATCH unless that login is the
     switch file's runtime role acting as itself; nothing in V ties the database it checks to the one the deploy's
     probes reach. A URL check before V is therefore a checklist row (section 15).
+  - **Since #726 (D-16 follow-up; line numbers not pinned here, re-verify at the merged base):** V refuses a database
+    URL itself. After the switch file and the environment file's trust, and before the private directory exists, V
+    calls the deploy's own `_dms_r6_db_url_guard` (the process environment; every line of the environment file read
+    the way phpdotenv reads it, with a bare carriage return treated as a line break; the live compiled configuration);
+    then, in the hop and before F-PB8-2, `foundation:db-privilege-check --url-state` must exit 0 with
+    `url_state=empty` exactly. Any other answer is `R6 PRIVILEGE VERIFY: CANNOT VERIFY` (exit 2) with the check not
+    run, and no value is printed. This closes, for V, the gap the paragraph above describes; it still proves only
+    that no URL reaches the application, not which database host the application's own connection names.
 - **Until F-PB8-1 is released and rehearsed, every step of this runbook that runs the privilege check, the grant dry
   run or the runtime's `--identity` outside a deploy is BLOCKED.** It is not run, and its row cannot pass (fail
   closed). No other invocation is a substitute; in particular, exporting the names by hand around a cached
@@ -1095,7 +1104,7 @@ logins at the end of the window.
 | R6-B4 follow-ups F1, F2, F3, F6 | not in the base |
 | F-PB8-1: the standalone privilege verification (design S1); until it is released and rehearsed every privilege verification outside a deploy is BLOCKED | APPROVED (D-13); merged (#721, `97d10c2c`); not released, not rehearsed |
 | the grant dry run and the runtime's `--identity` outside a deploy: V covers neither, so both still lack a trusted path | open |
-| a database-URL check before V: V does not run D-16's refusal (section 3 V), so the checklist must prove, read-only and without printing a value, that no `DB_URL` reaches the application before V is trusted | open; not specified |
+| a database-URL check before V: as merged in #721, V does not run D-16's refusal (section 3 V), so the checklist must prove, read-only and without printing a value, that no `DB_URL` reaches the application before V is trusted | closed in code by #726 (V runs D-16's guard and the hop's `--url-state`; section 3 V); not released, not rehearsed |
 | F-PB8-2: `DMS_PRIVILEGE_RUNTIME_ROLE` against the runtime's actual `session_user`/`current_user`, before any grant | required before the first switch-on; merged (#721, `97d10c2c`); not released |
 | D-15 (`LOG_CHANNEL=stderr` in V's hop) and D-16 (no database URL in the deploy, every switch value) | merged (#721, `97d10c2c`); not released |
 | the atomic HF4 write | required in the checklist's host script; not written |
