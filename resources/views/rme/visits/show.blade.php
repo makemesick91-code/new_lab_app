@@ -294,7 +294,10 @@
                 @if ($visit->patient?->date_of_birth)
                     <div>
                         <dt class="text-xs font-medium uppercase tracking-wide text-gray-500">Umur</dt>
-                        <dd class="mt-1 text-sm text-gray-900">{{ $visit->patient->age() ?? '—' }} tahun</dd>
+                        {{-- OD-AGE-1 — the age on the CLINICAL day (ClinicalClock, CG-12),
+                             computed by PatientIdentityPresenter, the same value the
+                             medical-record page shows; never Patient::age() (UTC day). --}}
+                        <dd class="mt-1 text-sm text-gray-900">{{ $patientIdentity->age ?? '—' }} tahun</dd>
                     </div>
                 @endif
                 <div>

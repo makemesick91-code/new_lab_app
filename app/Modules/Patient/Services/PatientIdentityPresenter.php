@@ -73,6 +73,9 @@ final class PatientIdentityPresenter
             email: $full ? self::filled($patient?->email) : null,
             address: $full ? self::filled($patient?->address) : null,
             biodataRows: $full ? $this->fullBiodataRows($patient) : $this->doctorBiodataRows($patient),
+            // OD-AGE-1 — the visit page's "Umur" reads this, the same clinical
+            // age "TTL / Umur" carries, never Patient::age() on the UTC day.
+            age: $patient?->date_of_birth !== null ? $this->clinicalAge($patient) : null,
         );
     }
 
