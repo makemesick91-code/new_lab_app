@@ -20,8 +20,12 @@ class ClinicVisitPolicy
 
     public function view(User $user, ClinicVisit $visit): Response|bool
     {
-        if (! $this->canView($user) || ! $this->withinWorkingBranchScope($user, $visit->branch_id)) {
+        if (! $this->canView($user)) {
             return false;
+        }
+
+        if (($outOfBranch = $this->outOfWorkingBranch($user, $visit)) !== null) {
+            return $outOfBranch;
         }
 
         $room = app(DoctorRoomScopeService::class)->authorizeActiveVisitRoom($user, $visit);
@@ -47,8 +51,12 @@ class ClinicVisitPolicy
      */
     public function update(User $user, ClinicVisit $visit): Response|bool
     {
-        if (! $this->canManage($user) || ! $this->withinWorkingBranchScope($user, $visit->branch_id)) {
+        if (! $this->canManage($user)) {
             return false;
+        }
+
+        if (($outOfBranch = $this->outOfWorkingBranch($user, $visit)) !== null) {
+            return $outOfBranch;
         }
 
         $room = app(DoctorRoomScopeService::class)->authorizeActiveVisitRoom($user, $visit);
@@ -62,8 +70,12 @@ class ClinicVisitPolicy
 
     public function transition(User $user, ClinicVisit $visit): Response|bool
     {
-        if (! $this->canManage($user) || ! $this->withinWorkingBranchScope($user, $visit->branch_id)) {
+        if (! $this->canManage($user)) {
             return false;
+        }
+
+        if (($outOfBranch = $this->outOfWorkingBranch($user, $visit)) !== null) {
+            return $outOfBranch;
         }
 
         $room = app(DoctorRoomScopeService::class)->authorizeActiveVisitRoom($user, $visit);
@@ -88,8 +100,12 @@ class ClinicVisitPolicy
             return $print;
         }
 
-        if (! $this->canView($user) || ! $this->withinWorkingBranchScope($user, $visit->branch_id)) {
+        if (! $this->canView($user)) {
             return false;
+        }
+
+        if (($outOfBranch = $this->outOfWorkingBranch($user, $visit)) !== null) {
+            return $outOfBranch;
         }
 
         $room = app(DoctorRoomScopeService::class)->authorizeActiveVisitRoom($user, $visit);
@@ -124,8 +140,12 @@ class ClinicVisitPolicy
      */
     public function completeExamination(User $user, ClinicVisit $visit): Response|bool
     {
-        if (! $user->can('complete_rme_examination') || ! $this->withinWorkingBranchScope($user, $visit->branch_id)) {
+        if (! $user->can('complete_rme_examination')) {
             return false;
+        }
+
+        if (($outOfBranch = $this->outOfWorkingBranch($user, $visit)) !== null) {
+            return $outOfBranch;
         }
 
         return app(DoctorPatientScopeService::class)->authorizeVisitWrite($user, $visit);
@@ -162,8 +182,12 @@ class ClinicVisitPolicy
      */
     public function recordPerformedTreatments(User $user, ClinicVisit $visit): Response|bool
     {
-        if (! $user->can('complete_rme_examination') || ! $this->withinWorkingBranchScope($user, $visit->branch_id)) {
+        if (! $user->can('complete_rme_examination')) {
             return false;
+        }
+
+        if (($outOfBranch = $this->outOfWorkingBranch($user, $visit)) !== null) {
+            return $outOfBranch;
         }
 
         // ACTIVATION-RME-DOCTOR-PERFORMED-TREATMENTS-1 (rule 219 §15) — outside the
@@ -250,5 +274,25 @@ class ClinicVisitPolicy
     private function withinWorkingBranchScope(User $user, ?int $branchId): bool
     {
         return app(RmeWorkingBranchScope::class)->allows($user, $branchId);
+    }
+
+    /**
+     * Rule 243 §2.10 (c), owner decision 2026-12-01 (gap (c), FIX TO 404) — a
+     * visit outside the account's working branch (a branch that is not
+     * RME-enabled, or another branch for a context-bound account such as a
+     * Doctor who also holds Perawat) answers exactly the 404 a visit id that
+     * does not exist answers this account on the same route
+     * ({@see DoctorPatientScopeService::visitNotFound()}); before, a plain 403
+     * told that the visit exists. Asked only after the record-independent
+     * permission check of the ability, which keeps its 403. Null inside the
+     * branch. The scope itself ({@see withinWorkingBranchScope()}) is
+     * unchanged, so nobody gains or loses access; Super Admin never reaches
+     * this line (Gate::before).
+     */
+    private function outOfWorkingBranch(User $user, ClinicVisit $visit): ?Response
+    {
+        return $this->withinWorkingBranchScope($user, $visit->branch_id)
+            ? null
+            : app(DoctorPatientScopeService::class)->visitNotFound($user, $visit);
     }
 }

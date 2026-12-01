@@ -598,7 +598,7 @@ class DoctorPatientScopeService
      * id that does not exist could be told apart from one for an id that exists
      * out of scope. For that account both answer the same neutral 404 body
      * ({@see neutralNotFound()}), byte for byte. The two status-code signals are
-     * closed elsewhere (rule 243 §2.10, pending owner confirmation): the session
+     * closed elsewhere (rule 243 §2.10, confirmed by the owner (OD-243-M1, 2026-12-01)): the session
      * gates run before route-model binding (bootstrap/app.php) and the encounter
      * scope's 404 comes before validation
      * (RefusesOutOfEncounterScopeBeforeValidation).
@@ -627,6 +627,30 @@ class DoctorPatientScopeService
         return $e->getMessage() === $text
             ? $e
             : new NotFoundHttpException($text, $e->getPrevious() ?? $e, 0, $e->getHeaders());
+    }
+
+    /**
+     * Rule 243 §2.10 (c) and (d), owner decisions of 2026-12-01 (FIX TO 404) —
+     * the refusal for an existing visit outside the account's working branch
+     * (ClinicVisitPolicy) or outside the clinical-photo upload scope (rule 242
+     * §2): a 404 that renders exactly as a visit id that does not exist renders
+     * for $viewer on the same route. A missing visit is route-model binding's
+     * ModelNotFoundException, which the exception map in bootstrap/app.php
+     * passes through {@see notFoundFor()}: the neutral "Not Found" while the
+     * encounter scope applies to $viewer, otherwise the framework's own text
+     * for the requested key. This answer carries the same text for the key the
+     * request named (route keys are canonical digits, rule 222), so status,
+     * body and headers match, JSON and HTML. Nothing else is decided here.
+     */
+    public function visitNotFound(?User $viewer, ClinicVisit $visit): Response
+    {
+        if ($this->encounterScopeAppliesTo($viewer)) {
+            return Response::denyAsNotFound();
+        }
+
+        return Response::denyAsNotFound(
+            (new ModelNotFoundException)->setModel(ClinicVisit::class, [$visit->getRouteKey()])->getMessage()
+        );
     }
 
     /**

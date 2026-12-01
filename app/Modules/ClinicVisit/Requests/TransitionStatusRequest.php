@@ -15,11 +15,13 @@ class TransitionStatusRequest extends FormRequest
     /**
      * Rule 243 §2.10 (b) — ClinicVisitController::transitionStatus asks `transition`
      * on the visit; a visit out of the doctor encounter scope is refused with 404
-     * before validation, like an id that does not exist.
+     * before validation, like an id that does not exist. Since rule 243 §2.10 (c)
+     * (2026-12-01) a visit outside the account's working branch too, for every
+     * account.
      */
     public function authorize(): Response|bool
     {
-        return $this->refuseOutOfEncounterScope('transition', [$this->route('clinicVisit')]);
+        return $this->refuseOutOfVisitScope('transition');
     }
 
     public function rules(): array

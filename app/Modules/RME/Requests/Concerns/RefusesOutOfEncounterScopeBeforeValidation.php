@@ -65,6 +65,33 @@ trait RefusesOutOfEncounterScopeBeforeValidation
     }
 
     /**
+     * Rule 243 §2.10 (c), owner decision 2026-12-01 (FIX TO 404) — on a route
+     * whose controller asks a ClinicVisitPolicy ability on the bound visit:
+     * {@see refuseOutOfEncounterScope()} first, then, for EVERY account, the
+     * policy's own 404 before validation (a visit outside the account's working
+     * branch answers exactly as a missing visit, so an invalid body cannot
+     * answer 422 for an existing visit and 404 for a missing one). The decision
+     * is returned as the policy made it, so its body is the one a missing visit
+     * renders for that account ({@see DoctorPatientScopeService::visitNotFound()}).
+     * Every other answer (allowed, or a 403) is left to validation and the
+     * controller, as before.
+     */
+    protected function refuseOutOfVisitScope(string $ability): Response|bool
+    {
+        $visit = $this->route('clinicVisit');
+        $scoped = $this->refuseOutOfEncounterScope($ability, [$visit]);
+        $user = $this->user();
+
+        if ($scoped !== true || ! $user instanceof User || ! is_object($visit) || $this->encounterScopeAppliesToRequester()) {
+            return $scoped;
+        }
+
+        $decision = Gate::forUser($user)->inspect($ability, $visit);
+
+        return $decision->denied() && $decision->status() === SymfonyResponse::HTTP_NOT_FOUND ? $decision : true;
+    }
+
+    /**
      * Does the doctor encounter scope decide for this request's account
      * ({@see DoctorPatientScopeService::encounterScopeAppliesTo()})? Lets a
      * request skip resolving its arguments for everyone it never touches.

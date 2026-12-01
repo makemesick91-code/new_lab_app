@@ -1016,6 +1016,15 @@ return [
         // data, cashier), flag ON and OFF; holders and exempt roles unchanged; an
         // unbound device session one answer for both. Same `DoctorPatientScope` token.
         'tests/Feature/RME/DoctorPatientScopeAccountGateExistenceTest.php',
+        // Rule 243 §2.10 (c) and (d), owner decisions 2026-12-01 (FIX TO 404) — a
+        // visit outside the account's working branch (ClinicVisitPolicy, the visit
+        // write requests, the room gate, the service re-assertion) and a
+        // clinical-photo upload outside the branch or the doctor-patient scope
+        // answer the 404 of a missing visit (status, body, headers; JSON and
+        // HTML), before validation, with nothing stored, written or queued;
+        // record-independent 403s and every legitimate branch workflow unchanged.
+        // Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeBranchPhotoExistenceTest.php',
         // PR A4 (rule 243 §2.13) — with the flag ON a doctor change on a queued
         // visit or a cancel ends the former doctor's auto_visit row (reason,
         // audited ids only) and an in_progress move only follows its own doctor

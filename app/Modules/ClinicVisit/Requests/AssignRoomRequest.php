@@ -14,11 +14,13 @@ class AssignRoomRequest extends FormRequest
     /**
      * Rule 243 §2.10 (b) — ClinicVisitController::assignRoom asks `update` on the
      * visit; a visit out of the doctor encounter scope is refused with 404 before
-     * validation, like an id that does not exist.
+     * validation, like an id that does not exist. Since rule 243 §2.10 (c)
+     * (2026-12-01) a visit outside the account's working branch too, for every
+     * account.
      */
     public function authorize(): Response|bool
     {
-        return $this->refuseOutOfEncounterScope('update', [$this->route('clinicVisit')]);
+        return $this->refuseOutOfVisitScope('update');
     }
 
     public function rules(): array

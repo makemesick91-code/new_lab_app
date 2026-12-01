@@ -1193,6 +1193,10 @@ class ClinicVisitService
         $account = $this->actors->resolveForVisit($actor, $ability, $visit);
 
         if ($account === null) {
+            // Rule 243 §2.10 (c) — out of the working branch is the route's own
+            // non-disclosing 404 here too, never a 403 that confirms the visit.
+            $this->actors->notFoundForVisit($actor, $ability, $visit)?->authorize();
+
             throw new AuthorizationException('Akun ini tidak berwenang mengubah kunjungan tersebut.');
         }
 
