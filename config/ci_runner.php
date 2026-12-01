@@ -182,6 +182,11 @@ return [
         // read-allowlist suite is selected by the existing
         // `RmeClinicalDocumentReadScope` token.
         'RmeClinicalWriteAuthority',
+
+        // Memo M2.3 / OQ-2 (ii) — the Sprint 57 cross-branch Nomor RM lookup suite
+        // (tests/Feature/RME/CrossBranchRmLookupTest.php) is cited as M2.3 evidence but
+        // matched no token, so it ran only in the deferred Full Suite.
+        'CrossBranchRmLookup',
     ],
 
     /*
@@ -2226,6 +2231,13 @@ return [
         // never quotes a credential into the output; it fails closed with a fixed line. Selected
         // by the `DeployHarden` token in BOTH critical variants; declared so it stays enforced.
         'tests/Feature/Deploy/DeployHardenEnvParseNoEchoTest.php',
+        // Memo M2.3 / OQ-2 (ii), 2026-12-02 — cross-branch clinical read proven over HTTP for the
+        // rule 228 §5.2 allowlist and refused to the front desk and cashier (8B D1 (a)). Selected by
+        // the existing `RmeClinicalDocumentReadScope` token. The Sprint 57 cross-branch Nomor RM
+        // lookup suite cited for M2.3 was selected by no token (Full Suite only); the
+        // `CrossBranchRmLookup` token now selects it in BOTH critical variants.
+        'tests/Feature/RME/RmeClinicalDocumentReadScopeHttpTest.php',
+        'tests/Feature/RME/CrossBranchRmLookupTest.php',
     ],
 
     /*

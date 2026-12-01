@@ -788,3 +788,40 @@ photos flag stays OFF, so the permissions grant nothing visible until a separate
   and permissions per release, error-line baseline, what ships OFF), measured data only, no patient data, host address,
   account name or key material; single-series color validated with the dataviz validator (light and dark: all checks
   pass). Private artifact, shared by the owner if wanted.
+
+## 12. M23-CI — memo M2.3 cross-branch read coverage in the critical gate (2026-12-02) — PREPARED, NOT MERGED
+
+Owner decision OQ-2 (ii), 2026-12-02: the rule 228 §5.2 allowlist is unchanged; rows M23-U02..U06 plus CI are accepted
+for M2.3 only after a PR adds `CrossBranchRmLookupTest` to the critical gate and one HTTP-level cross-branch read
+test, green on an exact SHA. This section records that PR's CI change. Local preparation only; push and merge need
+separate owner authorisation; nothing is deployed by it.
+
+- `tests/Feature/RME/CrossBranchRmLookupTest.php` (Sprint 57), cited for M2.3 in the traceability, matched no
+  critical-gate token in either variant and so ran only in the Full Suite, which is deferred (CG-18). M23-CI inserts
+  exactly one token, `CrossBranchRmLookup`, after `RmeClinicalWriteAuthority` in BOTH critical filters, and declares
+  the suite in `critical_gate_mandatory_suites` (CG-19).
+- `tests/Feature/RME/RmeClinicalDocumentReadScopeHttpTest.php` (new) proves the read over real GET requests: the
+  allowlisted roles read another branch's medical record, handwriting image, prescription and odontogram pages; Front
+  Office, Admin Klinik and Kasir are refused there and served in their own working branch (8B D1 (a)). It is selected by
+  the existing `RmeClinicalDocumentReadScope` token and declared mandatory.
+- **F-M23-1 — FIXED locally (owner decision FIX, 2026-12-02).** A Perawat working in branch A read branch B's
+  handwriting image, prescription and odontogram pages, but its RM workspace page answered 404:
+  `MedicalRecordController::show` authorizes the patient's canonical anchor visit through
+  `MedicalRecordPolicy::viewWorkspace`, which asked the anchor visit's `ClinicVisitPolicy::view`, whose working-branch
+  guard pins a context-bound Perawat. A patient first treated in branch B who is now in branch A was redirected to the
+  branch B anchor and refused. `viewWorkspace` now lets exactly that guard yield for a READ by a context-bound account
+  whose clinical-document read scope includes the anchor branch (rule 228 §5.2), that holds no Doctor role, and that
+  still passes the read permission, the doctor room scope and the doctor patient scope. `ClinicVisitPolicy` is
+  unchanged: the visit page stays 404 (M23X-08); update, finalize and store stay refused by the rule 228 clinical write
+  authority with nothing written, even while the branch B visit is in examination (M23X-09); the front desk and the
+  cashier stay refused on the realistic redirect (M23X-07); an account that also holds Doctor is not widened (M23X-10).
+  M23X-06 is no longer skipped and passes.
+
+Like REM-1, O-CI-1 and PB-7, M23-CI is **not** a CG-16 CI trigger class; it is released with the memo release
+candidate. Pinned in `tests/Feature/Cicd/CiTriggerRemovalGovernanceTest.php` and in
+`docs/governance/go-tag-exceptions.md`:
+
+| State | SHA-256 |
+|---|---|
+| **M23-CI selected** (PB-7 file plus the token) | `0f2807d9c1068590e5069636e3f2ab811f925bb108dfd6b25b738c027bcbeb0d` |
+| **M23-CI selected, B5 rollback target** | `f877f7a93289cebfbd7398691c60c9e766972525d2fe9db66af742ec8863d50e` |
