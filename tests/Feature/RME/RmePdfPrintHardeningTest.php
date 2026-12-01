@@ -123,7 +123,7 @@ it('cross branch user cannot open rme visit print page', function () {
 
     $this->actingAs($this->viewer)
         ->get(route('rme.visits.print', $visit))
-        ->assertForbidden();
+        ->assertNotFound(); // Rule 243 §2.10 (c), owner decision 2026-12-01: out of the working branch is the 404 of a missing visit (was 403).
 });
 
 // ─── 4–9: Print content sections ─────────────────────────────────────────────
@@ -454,7 +454,7 @@ it('rme visit pdf route enforces branch isolation', function () {
 
     $this->actingAs($this->viewer)
         ->get(route('rme.visits.pdf', $visit))
-        ->assertForbidden();
+        ->assertNotFound(); // Rule 243 §2.10 (c), owner decision 2026-12-01: out of the working branch is the 404 of a missing visit (was 403).
 });
 
 it('rme visit pdf route does not mutate rme lab or payment records', function () {

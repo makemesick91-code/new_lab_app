@@ -272,9 +272,9 @@ it('rme print branch isolation is unchanged by the removal', function () {
 
     $this->actingAs($this->viewer)
         ->get(route('rme.visits.print', $visit))
-        ->assertForbidden();
+        ->assertNotFound(); // Rule 243 §2.10 (c), owner decision 2026-12-01: out of the working branch is the 404 of a missing visit (was 403).
 
     $this->actingAs($this->viewer)
         ->get(route('rme.visits.pdf', $visit))
-        ->assertForbidden();
+        ->assertNotFound(); // Rule 243 §2.10 (c), owner decision 2026-12-01: out of the working branch is the 404 of a missing visit (was 403).
 });
