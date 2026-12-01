@@ -9,6 +9,7 @@ use App\Modules\MedicalRecord\Models\MedicalRecord;
 use App\Modules\MedicalRecord\Services\MedicalRecordService;
 use App\Modules\MedicalRecord\Services\MedicalRecordSheetWriteScope;
 use App\Modules\RME\Services\DoctorPatientScopeService;
+use App\Modules\RME\Services\DoctorRoomScopeService;
 use App\Modules\RmeOnlineContext\Services\RmeWorkingBranchScope;
 use Illuminate\Auth\Access\Response;
 use Illuminate\Support\Facades\Gate;
@@ -55,14 +56,18 @@ class MedicalRecordPolicy
      * (DoctorPatientScopeService::authorizeWorkspaceRead()); what it lists is
      * decided per record (MedicalRecordSheetWriteScope::readableSheets()). With
      * the flag OFF, and for every other account: the anchor visit's own `view`,
-     * exactly as before.
+     * exactly as before — with one read-only exception (F-M23-1, below).
      */
     public function viewWorkspace(User $user, ClinicVisit $anchor): Response|bool
     {
         $scope = app(DoctorPatientScopeService::class);
 
         if (! $scope->encounterScopeAppliesTo($user)) {
-            return Gate::forUser($user)->inspect('view', $anchor);
+            $visit = Gate::forUser($user)->inspect('view', $anchor);
+
+            return $visit->allowed() || ! $this->readsWorkspaceAcrossWorkingBranch($user, $anchor)
+                ? $visit
+                : Response::allow();
         }
 
         // Review LOW-1 — the anchor's branch stays inside the working-branch
@@ -350,6 +355,45 @@ class MedicalRecordPolicy
      * (RmeWorkingBranchScope::allowsClinicalDocument()). The doctor-patient scope
      * still applies on top, in this policy.
      */
+    /**
+     * F-M23-1 (memo M2.3, owner decision FIX, 2026-12-02) — a READ-ONLY reach of
+     * the patient's RM workspace for a context-bound clinical reader.
+     *
+     * Rule 228 §5.2 / 8B D1 (a) let the clinical tier read clinical documents in
+     * every RME branch, but the workspace is anchored on the patient's EARLIEST
+     * visit and asked that visit's `view`, whose working-branch guard pins a
+     * context-bound Perawat. A patient first treated in branch B and now in
+     * branch A was therefore refused (404) to the Perawat working in A.
+     *
+     * The exception is exactly that guard and nothing else:
+     *  - only when the anchor is outside the working branch (`allows()` false)
+     *    yet inside the clinical-document read scope, which already excludes the
+     *    front desk and the cashier (8B D1 (a)) and fails closed without a
+     *    working context;
+     *  - never for an account holding Doctor: the doctor clinical model and its
+     *    patient scope stay as they are (no Doctor widening);
+     *  - the read permission, the doctor room scope and the doctor patient scope
+     *    that the visit's `view` asks after its branch guard are still asked.
+     *
+     * It does not open the visit page, any mutation, finalization or print:
+     * those ask their own abilities, which keep the working-branch guard.
+     */
+    private function readsWorkspaceAcrossWorkingBranch(User $user, ClinicVisit $anchor): bool
+    {
+        $branchScope = app(RmeWorkingBranchScope::class);
+
+        if (! $this->canView($user)
+            || $user->hasRole('Doctor')
+            || ! $branchScope->isContextBound($user)
+            || $branchScope->allows($user, $anchor->branch_id)
+            || ! $this->mayReadDocumentAt($user, $anchor->branch_id)) {
+            return false;
+        }
+
+        return app(DoctorRoomScopeService::class)->authorizeActiveVisitRoom($user, $anchor) === true
+            && app(DoctorPatientScopeService::class)->authorizeVisitAccess($user, $anchor) === true;
+    }
+
     private function mayReadDocumentAt(User $user, ?int $branchId): bool
     {
         return app(RmeWorkingBranchScope::class)->allowsClinicalDocument($user, $branchId);

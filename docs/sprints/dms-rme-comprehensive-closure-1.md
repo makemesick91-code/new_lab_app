@@ -798,12 +798,18 @@ separate owner authorisation; nothing is deployed by it.
   allowlisted roles read another branch's medical record, handwriting image, prescription and odontogram pages; Front
   Office, Admin Klinik and Kasir are refused there and served in their own working branch (8B D1 (a)). It is selected by
   the existing `RmeClinicalDocumentReadScope` token and declared mandatory.
-- **F-M23-1 (OPEN, owner decision pending).** A Perawat working in branch A reads branch B's handwriting image,
-  prescription and odontogram pages, but its RM workspace page answers 404: `MedicalRecordController::show` authorizes
-  the patient's canonical anchor visit through `ClinicVisitPolicy::view`, whose working-branch guard pins a
-  context-bound Perawat. A patient first treated in branch B who is now in branch A is redirected to the branch B anchor
-  and refused. Case M23X-06 states the canonical expectation and is skipped, not inverted, until the owner decides;
-  skipped is not passed (CG-17).
+- **F-M23-1 — FIXED locally (owner decision FIX, 2026-12-02).** A Perawat working in branch A read branch B's
+  handwriting image, prescription and odontogram pages, but its RM workspace page answered 404:
+  `MedicalRecordController::show` authorizes the patient's canonical anchor visit through
+  `MedicalRecordPolicy::viewWorkspace`, which asked the anchor visit's `ClinicVisitPolicy::view`, whose working-branch
+  guard pins a context-bound Perawat. A patient first treated in branch B who is now in branch A was redirected to the
+  branch B anchor and refused. `viewWorkspace` now lets exactly that guard yield for a READ by a context-bound account
+  whose clinical-document read scope includes the anchor branch (rule 228 §5.2), that holds no Doctor role, and that
+  still passes the read permission, the doctor room scope and the doctor patient scope. `ClinicVisitPolicy` is
+  unchanged: the visit page stays 404 (M23X-08); update, finalize and store stay refused by the rule 228 clinical write
+  authority with nothing written, even while the branch B visit is in examination (M23X-09); the front desk and the
+  cashier stay refused on the realistic redirect (M23X-07); an account that also holds Doctor is not widened (M23X-10).
+  M23X-06 is no longer skipped and passes.
 
 Like REM-1, O-CI-1 and PB-7, M23-CI is **not** a CG-16 CI trigger class; it is released with the memo release
 candidate. Pinned in `tests/Feature/Cicd/CiTriggerRemovalGovernanceTest.php` and in
