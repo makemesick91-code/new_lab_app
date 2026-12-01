@@ -15,14 +15,19 @@
 # as_runtime, so no application code ever runs as root; rule 233), phpdotenv
 # itself from the release's vendor/ (the very parser and the very store the
 # application uses: the same file, the same byte-order-mark and encoding
-# handling) on the environment file in the current directory — or, exactly as
-# Laravel chooses, on .env.<APP_ENV> when APP_ENV is set and that file exists.
-# (Where the configuration is cached Laravel reads no environment file at all;
-# the check still runs there: stricter, never weaker.) The PHP side
+# handling) on EVERY environment file an artisan run of these flows can load:
+# .env itself always, plus .env.<APP_ENV> (the caller's APP_ENV, exported from
+# the file) and .env.production when each exists. Laravel loads .env.<APP_ENV>
+# INSTEAD of .env when that file exists, and the R6 migrator hop runs artisan
+# with APP_ENV=production (scripts/lib/r6-migrate.sh), so one caller's choice
+# is not every hop's choice (review 68bl, L-1). Any of them failing fails the
+# check. (Where the configuration is cached Laravel reads no environment file
+# at all; the check still runs there: stricter, never weaker.) The PHP side
 # prints ONE fixed token and never a value or a message; the shell side
 # accepts only an exact token and never prints what the probe printed. On
-# failure it prints one fixed line, at most with a line number, and returns 1.
-# On success it prints nothing: a clean file behaves exactly as before.
+# failure it prints one fixed line naming the file by its fixed role (never
+# by APP_ENV's value or any content), at most with a line number, and returns
+# 1. On success it prints nothing: a clean file behaves exactly as before.
 #
 # Sourced (never executed). The deploy and the rollback read it from the
 # immutable snapshot (config/deployment_entrypoint.php execution_closure); the
@@ -35,51 +40,63 @@
 _dms_env_parse_php() {
   cat <<'PHP'
 error_reporting(0);
-try {
-    require 'vendor/autoload.php';
-    // Laravel's choice (LoadEnvironmentVariables::checkForSpecificEnvironmentFile):
-    // with APP_ENV set (the scripts export the file's values) and a file named
-    // .env.<APP_ENV> present, that file is loaded INSTEAD of .env.
-    $name = '.env';
-    $appEnv = getenv('APP_ENV');
-    if (is_string($appEnv) && $appEnv !== '' && is_file(getcwd().'/.env.'.$appEnv)) {
-        $name = '.env.'.$appEnv;
-    }
-    $content = \Dotenv\Store\StoreBuilder::createWithNoNames()->addPath(getcwd())->addName($name)->shortCircuit()->make()->read();
-} catch (\Throwable $e) {
-    echo "\nenv_parse=unreadable\n";
-    exit(0);
+// [role, file name]; the role is fixed text, the only thing ever printed about a file.
+$files = [['main', '.env']];
+$appEnv = getenv('APP_ENV');
+// Laravel's own test (LoadEnvironmentVariables::checkForSpecificEnvironmentFile):
+// is_file() on the name it would load. A value that leads nowhere (a traversal
+// attempt included) selects nothing, and .env is checked regardless.
+if (is_string($appEnv) && $appEnv !== '' && strpos($appEnv, "\0") === false && is_file(getcwd().'/.env.'.$appEnv)) {
+    $files[] = ['appenv', '.env.'.$appEnv];
+}
+if (is_file(getcwd().'/.env.production')) {
+    $files[] = ['production', '.env.production'];
 }
 try {
-    (new \Dotenv\Parser\Parser())->parse($content);
-    echo "\nenv_parse=ok\n";
-    exit(0);
-} catch (\Dotenv\Exception\InvalidFileException $e) {
+    require 'vendor/autoload.php';
 } catch (\Throwable $e) {
     echo "\nenv_parse=unknown\n";
     exit(0);
 }
-$line = 0;
-try {
-    $lines = preg_split("/(\r\n|\n|\r)/", $content);
-    $ends = [];
-    $seen = 0;
-    for ($k = 1, $n = count($lines); $k <= $n; $k++) {
-        $now = count(\Dotenv\Parser\Lines::process(array_slice($lines, 0, $k)));
-        for (; $seen < $now; $seen++) {
-            $ends[$seen] = $k;
-        }
+foreach ($files as [$role, $name]) {
+    try {
+        $content = \Dotenv\Store\StoreBuilder::createWithNoNames()->addPath(getcwd())->addName($name)->shortCircuit()->make()->read();
+    } catch (\Throwable $e) {
+        echo "\nenv_parse=unreadable file=".$role."\n";
+        exit(0);
     }
-    foreach (\Dotenv\Parser\Lines::process($lines) as $i => $raw) {
-        if (\Dotenv\Parser\EntryParser::parse($raw)->error()->isDefined()) {
-            $line = $ends[$i] ?? 0;
-            break;
-        }
+    try {
+        (new \Dotenv\Parser\Parser())->parse($content);
+        continue;
+    } catch (\Dotenv\Exception\InvalidFileException $e) {
+    } catch (\Throwable $e) {
+        echo "\nenv_parse=unknown\n";
+        exit(0);
     }
-} catch (\Throwable $e) {
     $line = 0;
+    try {
+        $lines = preg_split("/(\r\n|\n|\r)/", $content);
+        $ends = [];
+        $seen = 0;
+        for ($k = 1, $n = count($lines); $k <= $n; $k++) {
+            $now = count(\Dotenv\Parser\Lines::process(array_slice($lines, 0, $k)));
+            for (; $seen < $now; $seen++) {
+                $ends[$seen] = $k;
+            }
+        }
+        foreach (\Dotenv\Parser\Lines::process($lines) as $i => $raw) {
+            if (\Dotenv\Parser\EntryParser::parse($raw)->error()->isDefined()) {
+                $line = $ends[$i] ?? 0;
+                break;
+            }
+        }
+    } catch (\Throwable $e) {
+        $line = 0;
+    }
+    echo $line > 0 ? "\nenv_parse=invalid file=".$role." line=".$line."\n" : "\nenv_parse=invalid file=".$role."\n";
+    exit(0);
 }
-echo $line > 0 ? "\nenv_parse=invalid line=".$line."\n" : "\nenv_parse=invalid\n";
+echo "\nenv_parse=ok\n";
 exit(0);
 PHP
 }
@@ -91,26 +108,24 @@ PHP
 # a missing autoloader, a probe that crashed or answered anything unexpected:
 # fail closed. The probe's output is captured and only compared, never shown.
 dms_env_parse_check() {
-  local out
+  local out role what line=""
   out="$("$@" php -d display_errors=0 -d log_errors=0 -r "$(_dms_env_parse_php)" 2>/dev/null | tail -n 1)" || out=""
-  case "$out" in
-    env_parse=ok)
-      return 0
-      ;;
-    env_parse=invalid)
-      echo "FATAL: the environment file (.env) could not be parsed by the application; its content is not shown. Aborting — NOT GO" >&2
-      ;;
-    env_parse=invalid\ line=*)
-      out="${out#env_parse=invalid line=}"
-      if [[ "$out" =~ ^[1-9][0-9]{0,6}$ ]]; then
-        echo "FATAL: the environment file (.env) could not be parsed by the application (line ${out}); its content is not shown. Aborting — NOT GO" >&2
-      else
-        echo "FATAL: the environment file (.env) could not be parsed by the application; its content is not shown. Aborting — NOT GO" >&2
-      fi
-      ;;
-    *)
-      echo "FATAL: the environment file (.env) could not be checked by the application's parser; its content is not shown. Aborting — NOT GO" >&2
-      ;;
-  esac
+  [ "$out" = env_parse=ok ] && return 0
+  if [[ "$out" =~ ^env_parse=(invalid|unreadable)\ file=(main|appenv|production)(\ line=([1-9][0-9]{0,6}))?$ ]]; then
+    case "${BASH_REMATCH[2]}" in
+      main) role="the environment file (.env)" ;;
+      appenv) role="the APP_ENV-specific environment file (.env.<APP_ENV>)" ;;
+      production) role="the production environment file (.env.production)" ;;
+    esac
+    if [ "${BASH_REMATCH[1]}" = unreadable ]; then
+      what="could not be read by the application's parser"
+    else
+      what="could not be parsed by the application"
+      [ -z "${BASH_REMATCH[4]}" ] || line=" (line ${BASH_REMATCH[4]})"
+    fi
+    echo "FATAL: ${role} ${what}${line}; its content is not shown. Aborting — NOT GO" >&2
+  else
+    echo "FATAL: the environment file (.env) could not be checked by the application's parser; its content is not shown. Aborting — NOT GO" >&2
+  fi
   return 1
 }

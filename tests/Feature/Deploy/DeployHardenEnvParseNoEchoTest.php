@@ -40,7 +40,9 @@ const EPNE_SECRET = 'sk_test_FAKE_epne_9Lw2';
 
 /** The fixed lines the check may print, and nothing else. */
 const EPNE_FATAL_LINE = '/\AFATAL: the environment file \(\.env\) could not be parsed by the application \(line (\d+)\); its content is not shown\. Aborting — NOT GO\z/';
-const EPNE_FATAL_ANY = '/\AFATAL: the environment file \(\.env\) could not (be parsed by the application( \(line \d+\))?|be checked by the application\'s parser); its content is not shown\. Aborting — NOT GO\z/';
+const EPNE_FATAL_ANY = '/\AFATAL: (the environment file \(\.env\)|the APP_ENV-specific environment file \(\.env\.<APP_ENV>\)|the production environment file \(\.env\.production\)) could not (be parsed by the application( \(line \d+\))?|be read by the application\'s parser|be checked by the application\'s parser); its content is not shown\. Aborting — NOT GO\z/';
+const EPNE_FATAL_APPENV_LINE = '/\AFATAL: the APP_ENV-specific environment file \(\.env\.<APP_ENV>\) could not be parsed by the application \(line (\d+)\); its content is not shown\. Aborting — NOT GO\z/';
+const EPNE_FATAL_PRODUCTION_LINE = '/\AFATAL: the production environment file \(\.env\.production\) could not be parsed by the application \(line (\d+)\); its content is not shown\. Aborting — NOT GO\z/';
 
 function epneTmp(bool $vendor = true): string
 {
@@ -241,7 +243,12 @@ it('fails closed with a fixed line when the probe cannot answer or answers anyth
         ->and($run['out'])->not->toContain(EPNE_SECRET)->and($run['log'])->not->toContain(EPNE_SECRET)
         ->and($run['out'])->not->toContain('CONTINUED')
         ->and(trim($run['out']))->toMatch(EPNE_FATAL_ANY);
-})->with([
+})->with(fn () => epneFailClosedCases());
+
+/** Probes that cannot answer, or answer anything but the exact token: [fake php body, vendor/?, environment file?]. */
+function epneFailClosedCases(): array
+{
+    return [
     'no environment file' => ['', true, false],
     'no autoloader (vendor/ missing)' => ['', false, true],
     'a probe that prints a credential before the token' => ['echo "'.EPNE_SECRET.' env_parse=ok"', true, true],
@@ -250,7 +257,37 @@ it('fails closed with a fixed line when the probe cannot answer or answers anyth
     'a probe whose line number is not a number' => ['echo "env_parse=invalid line='.EPNE_SECRET.'"', true, true],
     'a probe that prints nothing' => ['exit 0', true, true],
     'a probe that crashes with the secret on stderr' => ['echo "'.EPNE_SECRET.'" >&2; exit 255', true, true],
-]);
+    'a probe that answers ok with the secret on stderr' => ['echo "'.EPNE_SECRET.'" >&2; echo env_parse=ok; exit 1', true, true],
+    'a probe whose file role is not a fixed role' => ['echo "env_parse=invalid file='.EPNE_SECRET.' line=2"', true, true],
+    ];
+}
+
+it('fails closed with only the fixed line on stderr when called with no runner, as the backup calls it (review 68bl, L-2)', function (string $fakePhp, bool $vendor, bool $env) {
+    $dir = epneTmp($vendor);
+    if ($env) {
+        file_put_contents($dir.'/.env', "A=1\nDB_PASSWORD=".EPNE_SECRET."\n");
+    }
+    $prefix = '';
+    if ($fakePhp !== '') {
+        $prefix = epneTmp(false);
+        file_put_contents($prefix.'/php', "#!/usr/bin/env bash\n".$fakePhp."\n");
+        chmod($prefix.'/php', 0700);
+    }
+    $lib = escapeshellarg(base_path(EPNE_LIB));
+    $proc = proc_open(['bash', '-c', "set -euo pipefail\nsource {$lib}\ndms_env_parse_check\necho CONTINUED\n", 'epne'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $dir, ['PATH' => ($prefix !== '' ? $prefix.':' : '').(string) getenv('PATH')]);
+    $out = (string) stream_get_contents($pipes[1]);
+    $err = (string) stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    $code = proc_close($proc);
+
+    // Nothing on stdout, and on stderr exactly one fixed line: the probe's own stderr never passes through.
+    expect($code)->toBe(1, $out.$err)
+        ->and($out)->toBe('')
+        ->and($err)->not->toContain(EPNE_SECRET)
+        ->and(substr_count($err, "\n"))->toBe(1)
+        ->and(rtrim($err, "\n"))->toMatch(EPNE_FATAL_ANY);
+})->with(fn () => epneFailClosedCases());
 
 // ── A clean file behaves exactly as before ─────────────────────────────────
 
@@ -295,9 +332,69 @@ it('checks the file Laravel would load: .env.<APP_ENV> when APP_ENV is set and t
 
     expect($run['code'])->toBe(1, $run['out'])
         ->and($run['out'])->not->toContain(EPNE_SECRET)->and($run['log'])->not->toContain(EPNE_SECRET)
-        ->and(trim($run['out']))->toMatch(EPNE_FATAL_LINE);
+        ->and(trim($run['out']))->toMatch(EPNE_FATAL_APPENV_LINE);
 
     // Negative control: without the specific file, the clean .env passes.
     unlink($dir.'/.env.epnetest');
     expect(epneBash($dir, $body."dms_env_parse_check as_runtime\necho CONTINUED\n")['out'])->toBe("CONTINUED\n");
 });
+
+it('checks .env itself even when APP_ENV selects a clean .env.<APP_ENV>, because the migrator hop runs with APP_ENV=production (review 68bl, L-1)', function () {
+    $dir = epneTmp();
+    // The reviewer's reproduction: .env names a non-production APP_ENV and carries a broken line; .env.staging is clean.
+    file_put_contents($dir.'/.env', "APP_ENV=staging\nA=1\nDB_PASSWORD=".EPNE_SECRET."\\ x\n");
+    file_put_contents($dir.'/.env.staging', "A=1\nB=2\n");
+    $lib = escapeshellarg(base_path(EPNE_LIB));
+    $body = "as_runtime() { ( \"\$@\" ) 2>&1 | cat; return \"\${PIPESTATUS[0]}\"; }\nsource {$lib}\nset -a\nsource ./.env >/dev/null 2>&1\nset +a\n";
+
+    // Negative control: phpdotenv as the migrator hop would run it (no .env.production, so .env) refuses .env and quotes the secret.
+    [$parses, $leaks] = epneDotenv($dir);
+    expect($parses)->toBeFalse()->and($leaks)->toBeTrue();
+
+    $run = epneBash($dir, $body."dms_env_parse_check as_runtime\necho CONTINUED\n");
+    expect($run['code'])->toBe(1, $run['out'])
+        ->and($run['out'])->not->toContain(EPNE_SECRET)->and($run['log'])->not->toContain(EPNE_SECRET)
+        ->and($run['out'])->not->toContain('CONTINUED')
+        ->and(trim($run['out']))->toMatch(EPNE_FATAL_LINE);
+    preg_match(EPNE_FATAL_LINE, trim($run['out']), $m);
+    expect((int) $m[1])->toBe(3);
+
+    // Negative control: with .env repaired, the same layout passes silently.
+    file_put_contents($dir.'/.env', "APP_ENV=staging\nA=1\nDB_PASSWORD=fine\n");
+    expect(epneBash($dir, $body."dms_env_parse_check as_runtime\necho CONTINUED\n")['out'])->toBe("CONTINUED\n");
+});
+
+it('checks .env.production when it exists, whatever APP_ENV says (review 68bl, L-1)', function () {
+    $dir = epneTmp();
+    file_put_contents($dir.'/.env', "A=1\n");
+    file_put_contents($dir.'/.env.production', "A=1\nB=2\nDB_PASSWORD=".EPNE_SECRET."\\ x\n");
+    $run = epneCheck($dir);
+
+    expect($run['code'])->toBe(1, $run['out'])
+        ->and($run['out'])->not->toContain(EPNE_SECRET)->and($run['log'])->not->toContain(EPNE_SECRET)
+        ->and(trim($run['out']))->toMatch(EPNE_FATAL_PRODUCTION_LINE);
+    preg_match(EPNE_FATAL_PRODUCTION_LINE, trim($run['out']), $m);
+    expect((int) $m[1])->toBe(3);
+
+    unlink($dir.'/.env.production');
+    expect(epneCheck($dir)['out'])->toBe("CONTINUED\n");
+});
+
+it('selects nothing extra for an APP_ENV that leads nowhere (a traversal included) and still checks .env', function (string $appEnv, bool $bad) {
+    $dir = epneTmp();
+    file_put_contents($dir.'/.env', $bad ? 'A=1'."\nDB_PASSWORD=".EPNE_SECRET."\\ x\n" : "A=1\n");
+    $lib = escapeshellarg(base_path(EPNE_LIB));
+    $run = epneBash($dir, "as_runtime() { ( \"\$@\" ) 2>&1 | cat; return \"\${PIPESTATUS[0]}\"; }\nsource {$lib}\nexport APP_ENV=".escapeshellarg($appEnv)."\ndms_env_parse_check as_runtime\necho CONTINUED\n");
+
+    expect($run['out'])->not->toContain(EPNE_SECRET);
+    if ($bad) {
+        expect($run['code'])->toBe(1)->and(trim($run['out']))->toMatch(EPNE_FATAL_LINE);
+    } else {
+        expect($run['code'])->toBe(0)->and($run['out'])->toBe("CONTINUED\n");
+    }
+})->with([
+    'a traversal, clean .env' => ['../../../etc/passwd', false],
+    'a traversal, broken .env' => ['../../../etc/passwd', true],
+    'a name with no file, clean .env' => ['nowhere', false],
+    'a name with no file, broken .env' => ['nowhere', true],
+]);
