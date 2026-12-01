@@ -12,6 +12,7 @@ use App\Services\Foundation\FeatureFlagService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\Access\Response;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\Request;
@@ -597,9 +598,11 @@ class DoctorPatientScopeService
      * for model …" and a bare `abort(404)` an empty message, so a JSON 404 for an
      * id that does not exist could be told apart from one for an id that exists
      * out of scope. For that account both answer the same neutral 404 body
-     * ({@see neutralNotFound()}), byte for byte. Two status-code signals are not
-     * covered here (the online-context gate after route-model binding; validation
-     * before the policy): rule 243 §2.10 records them as an open owner question.
+     * ({@see neutralNotFound()}), byte for byte. The two status-code signals are
+     * closed elsewhere (rule 243 §2.10, confirmed by the owner (OD-243-M1, 2026-12-01)): the session
+     * gates run before route-model binding (bootstrap/app.php) and the encounter
+     * scope's 404 comes before validation
+     * (RefusesOutOfEncounterScopeBeforeValidation).
      * Unchanged for the flag OFF, the exempt roles, other accounts and a request
      * without an account. Asked by the exception map in bootstrap/app.php, the
      * only caller.
@@ -625,6 +628,42 @@ class DoctorPatientScopeService
         return $e->getMessage() === $text
             ? $e
             : new NotFoundHttpException($text, $e->getPrevious() ?? $e, 0, $e->getHeaders());
+    }
+
+    /**
+     * Rule 243 §2.10 (c) and (d), owner decisions of 2026-12-01 (FIX TO 404) —
+     * the refusal for an existing visit outside the account's working branch
+     * (ClinicVisitPolicy) or outside the clinical-photo upload scope (rule 242
+     * §2): a 404 that renders exactly as a visit id that does not exist renders
+     * for $viewer on the same route. A missing visit is route-model binding's
+     * ModelNotFoundException, which the exception map in bootstrap/app.php
+     * passes through {@see notFoundFor()}: the neutral "Not Found" while the
+     * encounter scope applies to $viewer, otherwise the framework's own text
+     * for the requested key. This answer carries the same text for the key the
+     * request named (route keys are canonical digits, rule 222), so status,
+     * body and headers match, JSON and HTML. Nothing else is decided here.
+     */
+    public function visitNotFound(?User $viewer, ClinicVisit $visit): Response
+    {
+        return $this->routeRecordNotFound($viewer, $visit);
+    }
+
+    /**
+     * {@see visitNotFound()} for the record the request's URL actually named
+     * (review 68bk F-2): on a route that binds a child record — `{odontogram}`
+     * on the odontogram update and finalize routes — and decides on its parent
+     * visit, the refusal must render as that CHILD id missing (its model and
+     * key), never name the parent visit or its key.
+     */
+    public function routeRecordNotFound(?User $viewer, Model $record): Response
+    {
+        if ($this->encounterScopeAppliesTo($viewer)) {
+            return Response::denyAsNotFound();
+        }
+
+        return Response::denyAsNotFound(
+            (new ModelNotFoundException)->setModel($record::class, [$record->getRouteKey()])->getMessage()
+        );
     }
 
     /**

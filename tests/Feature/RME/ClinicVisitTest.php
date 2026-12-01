@@ -317,7 +317,7 @@ it('prevents updating visits from a non-RME branch', function () {
         ->put(route('rme.visits.update', $visit), [
             'status' => ClinicVisit::STATUS_IN_PROGRESS,
         ])
-        ->assertForbidden();
+        ->assertNotFound(); // Rule 243 §2.10 (c), owner decision 2026-12-01: out of the working branch is the 404 of a missing visit (was 403).
 
     expect($visit->refresh()->status)->toBe(ClinicVisit::STATUS_REGISTERED);
 });
@@ -536,7 +536,7 @@ it('user cannot transition a visit from a non-RME branch', function () {
 
     $this->actingAs($this->manager)
         ->post(route('rme.visits.transition', $visit), ['status' => ClinicVisit::STATUS_WAITING])
-        ->assertForbidden();
+        ->assertNotFound(); // Rule 243 §2.10 (c), owner decision 2026-12-01: out of the working branch is the 404 of a missing visit (was 403).
 
     expect($visit->refresh()->status)->toBe(ClinicVisit::STATUS_REGISTERED);
 });
@@ -901,7 +901,7 @@ it('user cannot open the print view of a non-RME branch visit', function () {
 
     $this->actingAs($this->manager)
         ->get(route('rme.visits.print', $visit))
-        ->assertForbidden();
+        ->assertNotFound(); // Rule 243 §2.10 (c), owner decision 2026-12-01: out of the working branch is the 404 of a missing visit (was 403).
 });
 
 /*

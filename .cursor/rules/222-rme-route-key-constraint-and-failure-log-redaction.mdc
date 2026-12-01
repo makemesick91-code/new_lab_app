@@ -61,7 +61,13 @@ unchanged. Programs 3 and 4 EXTEND this rule (same contract, more parameters); n
    They are not model-bound: the controller takes `int $visit`. Under `whereNumber` a number beyond PHP's integer
    range failed the `int` conversion (TypeError, HTTP 500 plus ERROR), and `0<id>` cast to the real id, so a
    non-canonical URL opened — and audited — a real clinical record. 18 digits always fits a PHP integer.
-8. **Implicit binding runs BEFORE the route's permission middleware.** So the unconstrained defect was reachable by
+8. **REVISED IN PART by rule 243 §2.10 (a′), review M-1, confirmed by the owner (OD-243-M1, 2026-12-01; was
+   "pending owner confirmation"):** record-independent permission, role and applicable device-session checks run
+   before record lookup, and every check is preserved. The route's `permission:`,
+   `role:` and `role_or_permission:` middleware now run BEFORE implicit binding, so an account without the
+   permission gets 403 for a real record AND for a well-formed key naming no record (that 404 told which ids
+   exist); a non-key segment is still a 404 from the router, and `can:` still runs after binding. The text below is
+   the original record. **Implicit binding runs BEFORE the route's permission middleware.** So the unconstrained defect was reachable by
    any authenticated account, including one holding no permission, and a well-formed key that names no record is a
    404 from binding for everyone (the permission gate only ever sees a real record). The constraint keeps both
    orders intact: real record without permission → 403, no such record → 404, non-key segment → 404. Do not

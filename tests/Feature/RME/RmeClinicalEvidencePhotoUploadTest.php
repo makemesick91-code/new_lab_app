@@ -562,13 +562,16 @@ it('CPU-07 branch, room and patient scope: another branch, another room or an un
     // A Perawat working at another branch.
     $otherBranch = Branch::factory()->create(['code' => 'CPU2', 'is_active' => true, 'is_rme_enabled' => true]);
     $farPerawat = tap(userInRole('Perawat'), fn (User $u) => rmeMakePerawatActive($u, $otherBranch))->fresh();
-    rcpuPost($farPerawat, $visit, rcpuJpeg())->assertForbidden();
+    // Rule 243 §2.10 (d), owner decision 2026-12-01: out of the branch or the patient scope the upload
+    // answers the 404 of a missing visit (was 403 MESSAGE_UPLOAD_SCOPE); the refusal itself is unchanged.
+    rcpuPost($farPerawat, $visit, rcpuJpeg())->assertNotFound();
 
     // Another doctor, online in another room of the same branch, never on this patient.
     $otherRoom = ClinicRoom::factory()->create(['branch_id' => $this->branch->id, 'status' => ClinicRoom::STATUS_ACTIVE]);
     $otherDoctor = rmeMakeDoctorOnline(Doctor::factory()->withAllowedBranches([$this->branch])->create(), $this->branch, $otherRoom)->fresh();
-    rcpuPost($otherDoctor, $visit, rcpuJpeg())->assertForbidden();
+    rcpuPost($otherDoctor, $visit, rcpuJpeg())->assertNotFound();
     expect(rcpuRefusal(fn () => rcpuServiceUpload($visit, $otherDoctor))[0])->toBe(AuthorizationException::class);
+    expect(fn () => rcpuServiceUpload($visit, $otherDoctor))->toThrow(fn (AuthorizationException $e) => expect($e->status())->toBe(404));
 
     expect(RmeClinicalPhoto::query()->count())->toBe(0);
 
@@ -597,9 +600,11 @@ it('CPU-07b with the doctor encounter scope ON (rule 243 §2) only the visit\'s 
     $service = app(RmeClinicalPhotoService::class);
     expect($service->mayViewVisit($other, $visit->fresh()))->toBeFalse()
         ->and($service->uploadAccountRefusal($other, $visit->fresh()))->toBe(RmeClinicalPhotoService::MESSAGE_UPLOAD_SCOPE)
-        ->and(rcpuRefusal(fn () => rcpuServiceUpload($visit, $other)))
-        ->toBe([AuthorizationException::class, RmeClinicalPhotoService::MESSAGE_UPLOAD_SCOPE]);
-    rcpuPost($other, $visit, rcpuJpeg())->assertForbidden();
+        // Rule 243 §2.10 (d), owner decision 2026-12-01: the service answers the message-less 404
+        // of a missing visit (was 403 MESSAGE_UPLOAD_SCOPE), and so does the route.
+        ->and(rcpuRefusal(fn () => rcpuServiceUpload($visit, $other))[0])->toBe(AuthorizationException::class);
+    expect(fn () => rcpuServiceUpload($visit, $other))->toThrow(fn (AuthorizationException $e) => expect([$e->status(), $e->getMessage()])->toBe([404, 'This action is unauthorized.']));
+    rcpuPost($other, $visit, rcpuJpeg())->assertNotFound();
 
     // The visit's own doctor, in service, still uploads with the scope ON.
     rcpuPost($this->doctor, $visit, rcpuJpeg())->assertCreated();

@@ -7,6 +7,7 @@ use App\Modules\Branch\Services\BranchService;
 use App\Modules\ClinicVisit\Models\ClinicVisit;
 use App\Modules\ClinicVisit\Services\ActiveEncounterResolver;
 use App\Modules\MedicalRecord\Models\MedicalRecord;
+use App\Modules\RME\Services\DoctorPatientScopeService;
 use Closure;
 use Illuminate\Support\Collection;
 
@@ -74,6 +75,42 @@ class PatientRmWorkspaceResolver
             ->orderBy('visit_date')
             ->orderBy('id')
             ->first();
+    }
+
+    /**
+     * Where "Buat Halaman RM Pertama" / "Tambah Lembar RM"
+     * (`rme.visits.medical-record.store`) puts a new sheet, and the ability asked
+     * of it: one decision for MedicalRecordController::store() and for
+     * StoreMedicalRecordRequest::authorize(), which asks it before validation
+     * (rule 243 §2.10 (b)).
+     *
+     * Sprint 64.0.2 — the handwriting RM book starts on the canonical visit when
+     * the patient has zero sheets; per-visit "Tambah Lembar RM" (when sheets
+     * already exist) still creates on the submitted visit. Rule 243 §2.11 (PR A3)
+     * — the first sheet STARTS the book on the anchor (`startBook`, the
+     * patient-level `appendPage` rule, only while the encounter scope applies to
+     * the user; otherwise exactly `create`, as before); a later sheet is
+     * `create` on its visit.
+     *
+     * @return array{ability: string, visit: ClinicVisit, patientHasSheets: bool}
+     */
+    public function newSheetTarget(ClinicVisit $clinicVisit, ?User $user): array
+    {
+        $patientId = (int) $clinicVisit->patient_id;
+        $patientHasSheets = MedicalRecord::query()
+            ->where('patient_id', $patientId)
+            ->whereIn('branch_id', $this->rmeBranchIds())
+            ->exists();
+
+        return [
+            'ability' => $patientHasSheets
+                ? 'create'
+                : app(DoctorPatientScopeService::class)->abilityFor($user, 'startBook', 'create'),
+            'visit' => $patientHasSheets
+                ? $clinicVisit
+                : ($this->resolveCanonicalWorkspaceVisit($patientId) ?? $clinicVisit),
+            'patientHasSheets' => $patientHasSheets,
+        ];
     }
 
     /**

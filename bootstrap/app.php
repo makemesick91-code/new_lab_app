@@ -23,6 +23,7 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Support\Facades\Log;
 use Spatie\Permission\Middleware\PermissionMiddleware;
 use Spatie\Permission\Middleware\RoleMiddleware;
@@ -81,7 +82,11 @@ return Application::configure(basePath: dirname(__DIR__))
         // the authenticated user — but they run in the order written, and a
         // middleware that tears a session down must run BEFORE any middleware
         // that writes on the way past.
-        $middleware->web(append: [
+        //
+        // The first four entries are the session gates. They are named once,
+        // here, because the priority list below also raises them, as one block
+        // in this same order, above route-model binding (rule 243 §2.10 (a)).
+        $sessionGates = [
             // DOCTOR-ACCESS-SINGLE-SESSION-BRANCH-LOCK-1 — one active session
             // per doctor, and the branch that session was established under.
             // A NO-OP while its flag is off and on any session driver whose
@@ -110,6 +115,10 @@ return Application::configure(basePath: dirname(__DIR__))
             EnsureAccountIsActive::class,
             TouchOnlineContextLastSeen::class,
             EnsureRmeOnlineContext::class,
+        ];
+
+        $middleware->web(append: [
+            ...$sessionGates,
             // REVISION-DOCTOR-AUTO-DEVICE-APPROVAL-APP-ONLY-LOGIN-1 — session
             // to device binding. A NO-OP while enforcement is off: its first
             // line reads one config value and returns, so no protected route
@@ -146,6 +155,32 @@ return Application::configure(basePath: dirname(__DIR__))
             // Office clerk holds no doctor record.
             EnsureFrontOfficeDeviceSession::class,
         ]);
+
+        // Rule 243 §2.10 (Existence, status-code signals) — every gate that
+        // decides on the ACCOUNT alone answers BEFORE route-model binding.
+        // After SubstituteBindings, an account the gate refuses got 404 for an
+        // id that does not exist but the gate's own answer for one that exists
+        // (the context gate: 403 JSON / 302 to the selector; a missing route
+        // permission or role: 403), so the answer told which ids exist.
+        // Raised above SubstituteBindings in the priority list, in this order:
+        // (a) the four session gates ($sessionGates above), then the two device
+        // gates, then (M-1) Spatie's permission, role and role-or-permission
+        // middleware. Each keeps its order against every other middleware,
+        // `auth` included; the only change to any route's resolved order is
+        // that SubstituteBindings now runs after them. None reads a route-bound
+        // model: they read the account, the session and the route NAME, which
+        // exist before binding. `can:` (Authorize) asks a policy about the
+        // record, so it stays after binding.
+        foreach ([
+            ...$sessionGates,
+            EnsureDoctorDeviceSession::class,
+            EnsureFrontOfficeDeviceSession::class,
+            PermissionMiddleware::class,
+            RoleMiddleware::class,
+            RoleOrPermissionMiddleware::class,
+        ] as $accountGate) {
+            $middleware->prependToPriorityList(before: SubstituteBindings::class, prepend: $accountGate);
+        }
 
         $middleware->alias([
             'role' => RoleMiddleware::class,
@@ -224,8 +259,9 @@ return Application::configure(basePath: dirname(__DIR__))
         // to, a record missing from route-model binding ("No query results for
         // model …") and a bare abort(404) render the scope's own 404 text, "Not
         // Found", so the JSON 404 BODY for an id that does not exist cannot be told
-        // from one for an id that exists out of scope (two status-code signals stay
-        // recorded in the rule as an open owner question). The decision is
+        // from one for an id that exists out of scope (the two status-code signals
+        // are closed by the priority entries above and by
+        // RefusesOutOfEncounterScopeBeforeValidation). The decision is
         // DoctorPatientScopeService::notFoundFor(); every other account, the
         // exempt roles and the flag OFF keep the framework's body. A failure while
         // deciding never turns a 404 into a 500: it renders the neutral 404 and

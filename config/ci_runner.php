@@ -996,6 +996,35 @@ return [
         // scope's own 404 ("Not Found") byte for byte; flag OFF, the exempt roles
         // and the HTML page unchanged; never a 500. Same `DoctorPatientScope` token.
         'tests/Feature/RME/DoctorPatientScopeNotFoundBodyTest.php',
+        // Rule 243 §2.10 "Existence", status-code signal (a) — the online-context
+        // gate answers before route-model binding: a session without a context gets
+        // the same 403 (JSON) / 302 (HTML) for a missing and an existing id on every
+        // context-gated route that binds a record, flag ON and OFF; exempt roles and
+        // a live context unchanged; the four session gates one block before binding.
+        // Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeContextGateExistenceTest.php',
+        // Rule 243 §2.10 "Existence", status-code signal (b) — on the ten routes
+        // whose FormRequest validated before the policy, a scoped Doctor's invalid
+        // body gets the scope's 404 for an out-of-scope record, like a missing id
+        // (JSON and HTML, flag ON); flag OFF, the exempt roles, other accounts, the
+        // 403s and in-scope validation unchanged. Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeValidationExistenceTest.php',
+        // Rule 243 §2.10 "Existence", review M-1 and LOW-3 — the route permission /
+        // role middleware and the device-session gates answer before route-model
+        // binding: the seeded Doctor gets one 403 for a missing and an existing
+        // record on a route whose permission it lacks (consent, patient master
+        // data, cashier), flag ON and OFF; holders and exempt roles unchanged; an
+        // unbound device session one answer for both. Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeAccountGateExistenceTest.php',
+        // Rule 243 §2.10 (c) and (d), owner decisions 2026-12-01 (FIX TO 404) — a
+        // visit outside the account's working branch (ClinicVisitPolicy, the visit
+        // write requests, the room gate, the service re-assertion) and a
+        // clinical-photo upload outside the branch or the doctor-patient scope
+        // answer the 404 of a missing visit (status, body, headers; JSON and
+        // HTML), before validation, with nothing stored, written or queued;
+        // record-independent 403s and every legitimate branch workflow unchanged.
+        // Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeBranchPhotoExistenceTest.php',
         // PR A4 (rule 243 §2.13) — with the flag ON a doctor change on a queued
         // visit or a cancel ends the former doctor's auto_visit row (reason,
         // audited ids only) and an in_progress move only follows its own doctor
