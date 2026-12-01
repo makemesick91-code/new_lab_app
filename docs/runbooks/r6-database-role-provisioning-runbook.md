@@ -191,9 +191,10 @@ answered; no value is printed). Any difference is abort #11.
     hop, an answer it cannot read, and any unexpected exit status of the entry script (its EXIT trap maps every status
     other than 0, 1 and 2 to 2). Refusal reasons go to stderr and name no value. Before R6-D there is no switch file,
     so the answer is CANNOT VERIFY by design; CANNOT VERIFY is never a pass.
-  - **D-16 in V: as merged in #721, not part of V; since #726, part of V.** As merged in #721 (the text below): The D-16 refusal of a non-empty `DB_URL` lives in the deploy: the
-    preflight's `_dms_r6_db_url_guard` (the deploy's own environment, the environment file's text and the variable it
-    assigns, and the live compiled configuration; `scripts/lib/r6-migrate.sh:784-802,836@97d10c2c`), the migrate
+  - **D-16 in V: as merged in #721, not part of V; since #726, part of V.** As merged in #721 (the text below):
+    the D-16 refusal of a non-empty `DB_URL` lives in the deploy: the preflight's `_dms_r6_db_url_guard` (the
+    deploy's own environment, the environment file's text and the variable it assigns, and the live compiled
+    configuration; `scripts/lib/r6-migrate.sh:784-802,836@97d10c2c`), the migrate
     step's `_dms_r6_effective_url_check` (`foundation:db-privilege-check --url-state` as the runtime; `:805-821,875`),
     the strict split-state probe (`:563-573`) and the preflight's runtime-role probe (`:653-674`). V calls none of
     them. Its hop passes no `DB_URL` from root, but the application reads its own environment file, so a `DB_URL`
@@ -202,8 +203,10 @@ answered; no value is printed). Any difference is abort #11.
     probes reach. A URL check before V is therefore a checklist row (section 15).
   - **Since #726 (D-16 follow-up; line numbers not pinned here, re-verify at the merged base):** V refuses a database
     URL itself. After the switch file and the environment file's trust, and before the private directory exists, V
-    calls the deploy's own `_dms_r6_db_url_guard` (the process environment; every line of the environment file read
-    the way phpdotenv reads it, with a bare carriage return treated as a line break; the live compiled configuration);
+    calls the deploy's own `_dms_r6_db_url_guard` (the process environment; every line of the environment file
+    scanned for a `DB_URL` assignment in any form phpdotenv accepts, fail closed so that only a bare `DB_URL=`
+    passes, with a bare carriage return treated as a line break; the file sourced in a subshell with all output
+    discarded; the live compiled configuration);
     then, in the hop and before F-PB8-2, `foundation:db-privilege-check --url-state` must exit 0 with
     `url_state=empty` exactly. Any other answer is `R6 PRIVILEGE VERIFY: CANNOT VERIFY` (exit 2) with the check not
     run, and no value is printed. This closes, for V, the gap the paragraph above describes; it still proves only
@@ -832,7 +835,7 @@ pass today.
    | Preflight function (`scripts/lib/r6-migrate.sh@97d10c2c`) | Read-only proof | Expected |
    |---|---|---|
    | `dms_r6_switch_read` (`:185-190`) | the section 8 read-back, M1–M8 and M11 | as stated |
-   | `_dms_r6_db_url_guard` (D-16; `:784-802`) | none: it reads the environment file and the compiled configuration, which this runbook never reads or prints. Its authoritative run is the first deploy's preflight | — |
+   | `_dms_r6_db_url_guard` (D-16; `:784-802`) | none: it reads the environment file and the compiled configuration, which this runbook never reads or prints by hand. Its authoritative run is the first deploy's preflight; since #726 V runs the same guard (section 3 V), and V stays BLOCKED until it is released and rehearsed | — |
    | `_dms_r6_socket_check` (`:281-317`) | `readlink -f <PostgreSQL socket dir>`; `stat -c '%U %G %a %F' <PostgreSQL socket dir> <PostgreSQL socket dir>/.s.PGSQL.<port>`; `id -G <migration OS account>`; `id -G <runtime OS account>`; the P9 ancestry loop started at the socket directory's parent | as the section 8 socket row states |
    | `_dms_r6_no_migrator_process` (`:375-422`) | M9 | nothing |
    | `_dms_r6_migrator_isolated` (`:711-733`) | M10 | as stated |
