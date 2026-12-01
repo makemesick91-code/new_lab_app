@@ -21,8 +21,9 @@ in REL-1); and, merged but not released: `pgsql_migrate`, the per-deploy runtime
 `foundation:db-privilege-check`, and the deploy's migrator switch, OFF unless the host enables it (#712, #713, #715);
 the exact privilege surface (#716); the payment foreign keys restricted, and owner-rights key actions failing the
 check (#717); the standalone privilege verification with the runtime-identity and database-URL refusals (#721,
-#726); and the provisioning runbook (#725, #727), which authorises nothing. The role split (R6-D) is not authorised, and production privileges are NOT VERIFIED
-(Gate 1 R6-01, R6-02). Architecture: `docs/architecture/database-least-privilege-r6.md`.
+#726); and the provisioning runbook (#725, #727), which authorises nothing. The role split (R6-D) is not
+authorised, and production privileges are NOT VERIFIED (Gate 1 R6-01, R6-02). Architecture:
+`docs/architecture/database-least-privilege-r6.md`.
 
 ## Invariants
 
