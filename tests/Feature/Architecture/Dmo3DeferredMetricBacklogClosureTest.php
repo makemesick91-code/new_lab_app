@@ -16,11 +16,16 @@ use App\Modules\TreatmentCategory\Models\TreatmentCategory;
 use App\Services\Architecture\DmoMetricService;
 use App\Services\Architecture\FoundationGovernanceSummaryService;
 use Database\Seeders\BranchSeeder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 
 uses()->group('Architecture', 'Dmo3', 'Dmo', 'FoundationGovernance');
 
 beforeEach(function () {
+    // Pinned to the last day of a month (the day the unpinned test was seen failing on SQLite), so every test here
+    // runs against a month-end window instead of whatever today happens to be. The framework resets it on teardown.
+    Carbon::setTestNow(Carbon::parse('2026-11-30 10:00:00'));
+
     test()->seed(BranchSeeder::class);
     seedAccessControl();
 
@@ -55,6 +60,29 @@ function dmo3ItemPayload(array $overrides = []): array
         'unit_price' => 200000,
         'discount' => 0,
     ], $overrides);
+}
+
+function dmo3RmePayment(Branch $branch, float $amount, mixed $paidAt): void
+{
+    $invoice = RmeInvoice::factory()->unpaid()->create(['branch_id' => $branch->id]);
+    RmePayment::factory()->create([
+        'branch_id' => $branch->id,
+        'rme_invoice_id' => $invoice->id,
+        'clinic_visit_id' => $invoice->clinic_visit_id,
+        'patient_id' => $invoice->patient_id,
+        'amount' => $amount,
+        'paid_at' => $paidAt,
+    ]);
+}
+
+function dmo3LabPayment(Invoice $invoice, float $amount, string $paymentDate): void
+{
+    Payment::factory()->create([
+        'branch_id' => $invoice->branch_id,
+        'invoice_id' => $invoice->id,
+        'amount' => $amount,
+        'payment_date' => $paymentDate,
+    ]);
 }
 
 it('counts paid rme amount as net revenue without remaining receivable', function () {
@@ -126,6 +154,46 @@ it('keeps lab revenue separate from rme revenue', function () {
     expect($result['rme_collected_revenue'])->toBe(100000.0)
         ->and($result['lab_collected_revenue'])->toBe(50000.0)
         ->and($result['combined_collected_revenue'])->toBe(150000.0);
+});
+
+it('counts payments made on any day of the month window, including its last day', function (string $instant) {
+    Carbon::setTestNow(Carbon::parse($instant));
+
+    dmo3LabPayment(Invoice::factory()->issued()->create(['branch_id' => $this->branchA->id]), 50000, now()->toDateString());
+    dmo3RmePayment($this->branchA, 100000, now());
+
+    $result = $this->metrics->netRevenue($this->branchA->id, now()->startOfMonth(), now()->endOfMonth());
+
+    expect($result['lab_collected_revenue'])->toBe(50000.0)
+        ->and($result['rme_collected_revenue'])->toBe(100000.0)
+        ->and($result['combined_collected_revenue'])->toBe(150000.0);
+})->with([
+    'last day of a 30-day month' => '2026-11-30 10:00:00',
+    'last day of a 30-day month, late in the day' => '2026-11-30 23:30:00',
+    'first day of the month, at midnight' => '2026-11-01 00:00:00',
+    'mid-month' => '2026-11-15 12:00:00',
+    'last day of a 31-day month' => '2026-12-31 10:00:00',
+    'last day of a 31-day month, late in the day' => '2026-12-31 23:30:00',
+    'February 28 in a common year' => '2027-02-28 10:00:00',
+    'February 28 in a leap year' => '2028-02-28 10:00:00',
+    'February 29 in a leap year, late in the day' => '2028-02-29 23:30:00',
+]);
+
+it('excludes payments made the day before and the day after the month window', function () {
+    $invoice = Invoice::factory()->issued()->create(['branch_id' => $this->branchA->id]);
+    foreach (['2026-10-31' => 1000, '2026-11-01' => 20000, '2026-11-30' => 300000, '2026-12-01' => 4000000] as $date => $amount) {
+        dmo3LabPayment($invoice, $amount, $date);
+    }
+    foreach (['2026-10-31 23:59:59' => 1000, '2026-11-01 00:00:00' => 20000, '2026-11-30 23:59:59' => 300000, '2026-12-01 00:00:00' => 4000000] as $paidAt => $amount) {
+        dmo3RmePayment($this->branchA, $amount, $paidAt);
+    }
+
+    $result = $this->metrics->netRevenue($this->branchA->id, $this->from, $this->to);
+
+    expect($this->from->toDateString())->toBe('2026-11-01')
+        ->and($this->to->toDateString())->toBe('2026-11-30')
+        ->and($result['lab_collected_revenue'])->toBe(320000.0)
+        ->and($result['rme_collected_revenue'])->toBe(320000.0);
 });
 
 it('respects branch filter for net revenue', function () {

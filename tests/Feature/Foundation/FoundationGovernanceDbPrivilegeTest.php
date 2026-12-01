@@ -28,6 +28,7 @@ use App\Support\Database\RuntimePrivilegeSurface;
 use Illuminate\Database\Connectors\PostgresConnector;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\PostgresConnection;
+use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 
@@ -819,7 +820,7 @@ it('applies idempotently and its printed rollback restores the pre-state digest 
         ->and(fgdpDigest())->toBe($granted);
 })->skip($fgdpSkip, $fgdpSkipReason);
 
-it('matches once provisioned and granted, and notes the foreign-key actions an owner must decide (round 2, N5)', function () {
+it('matches once provisioned and granted, with every payment foreign key restricting (round 2, N5; OD-N5-1, OD-N5-3)', function () {
     fgdpUseCluster();
     fgdpMigrated();
     fgdpProvisionedAndGranted();
@@ -829,7 +830,8 @@ it('matches once provisioned and granted, and notes the foreign-key actions an o
     expect($code)->toBe(DatabasePrivilegeCheck::MATCH, $output)
         ->and($output)->toContain('DB PRIVILEGE CHECK: MATCH')
         ->and($output)->not->toContain('FAIL')
-        ->and($output)->toMatch('/NOTE  foreign key \\S+ on trx_rme_payments \\(not FULL_DML, no guard trigger\\)/');
+        ->and($output)->not->toContain('NOTE  foreign key')
+        ->and($output)->toContain('PASS  every foreign key of a table that is not FULL_DML and has no guard trigger is RESTRICT or NO ACTION on update and on delete (round 2, N5; OD-N5-3)');
 })->skip($fgdpSkip, $fgdpSkipReason);
 
 it('fails on each injected drift and matches again once it is undone', function (string $inject, string $undo, string $expected) {
@@ -964,6 +966,11 @@ it('fails on each injected drift and matches again once it is undone', function 
     'a text search configuration in public' => ['CREATE TEXT SEARCH CONFIGURATION public.fgdp_ts (COPY = pg_catalog.simple)', 'DROP TEXT SEARCH CONFIGURATION public.fgdp_ts', 'public holds text search configuration fgdp_ts'],
     'a statistics object in public' => ['CREATE STATISTICS public.fgdp_stx ON key, expiration FROM public.cache', 'DROP STATISTICS public.fgdp_stx', 'public holds statistics object fgdp_stx'],
     'an overload of a guard function name' => ['CREATE FUNCTION public.dms_append_only_guard(integer) RETURNS integer LANGUAGE sql AS $$ select 1 $$', 'DROP FUNCTION public.dms_append_only_guard(integer)', 'public holds function public.dms_append_only_guard(integer), which is not a pinned guard function'],
+    // Round 2, N5 (OD-N5-3): a foreign-key action that changes rows of a table that is
+    // not FULL_DML and has no guard trigger is DRIFT, on the payments and on any such table.
+    'a cascading key on the payments' => ['ALTER TABLE public.trx_rme_payments DROP CONSTRAINT trx_rme_payments_branch_id_foreign; ALTER TABLE public.trx_rme_payments ADD CONSTRAINT trx_rme_payments_branch_id_foreign FOREIGN KEY (branch_id) REFERENCES public.mst_branches (id) ON UPDATE CASCADE ON DELETE RESTRICT', 'ALTER TABLE public.trx_rme_payments DROP CONSTRAINT trx_rme_payments_branch_id_foreign; ALTER TABLE public.trx_rme_payments ADD CONSTRAINT trx_rme_payments_branch_id_foreign FOREIGN KEY (branch_id) REFERENCES public.mst_branches (id) ON UPDATE RESTRICT ON DELETE RESTRICT', 'foreign key trx_rme_payments_branch_id_foreign on trx_rme_payments (not FULL_DML, no guard trigger) has ON UPDATE c / ON DELETE r'],
+    'a SET NULL key on the payments' => ['ALTER TABLE public.trx_rme_payments DROP CONSTRAINT trx_rme_payments_payment_method_id_foreign; ALTER TABLE public.trx_rme_payments ADD CONSTRAINT trx_rme_payments_payment_method_id_foreign FOREIGN KEY (payment_method_id) REFERENCES public.mst_payment_methods (id) ON UPDATE RESTRICT ON DELETE SET NULL', 'ALTER TABLE public.trx_rme_payments DROP CONSTRAINT trx_rme_payments_payment_method_id_foreign; ALTER TABLE public.trx_rme_payments ADD CONSTRAINT trx_rme_payments_payment_method_id_foreign FOREIGN KEY (payment_method_id) REFERENCES public.mst_payment_methods (id) ON UPDATE RESTRICT ON DELETE RESTRICT', 'foreign key trx_rme_payments_payment_method_id_foreign on trx_rme_payments (not FULL_DML, no guard trigger) has ON UPDATE r / ON DELETE n'],
+    'a cascading key on another append-only table without a guard' => ['ALTER TABLE public.trx_rme_receipt_snapshots DROP CONSTRAINT trx_rme_receipt_snapshots_issued_by_foreign; ALTER TABLE public.trx_rme_receipt_snapshots ADD CONSTRAINT trx_rme_receipt_snapshots_issued_by_foreign FOREIGN KEY (issued_by) REFERENCES public.users (id) ON DELETE CASCADE', 'ALTER TABLE public.trx_rme_receipt_snapshots DROP CONSTRAINT trx_rme_receipt_snapshots_issued_by_foreign; ALTER TABLE public.trx_rme_receipt_snapshots ADD CONSTRAINT trx_rme_receipt_snapshots_issued_by_foreign FOREIGN KEY (issued_by) REFERENCES public.users (id) ON DELETE RESTRICT', 'foreign key trx_rme_receipt_snapshots_issued_by_foreign on trx_rme_receipt_snapshots (not FULL_DML, no guard trigger) has ON UPDATE a / ON DELETE c'],
     'a wide default privilege' => ['ALTER DEFAULT PRIVILEGES FOR ROLE ":owner" IN SCHEMA public GRANT ALL ON TABLES TO ":runtime"', 'ALTER DEFAULT PRIVILEGES FOR ROLE ":owner" IN SCHEMA public REVOKE ALL ON TABLES FROM ":runtime"; ALTER DEFAULT PRIVILEGES FOR ROLE ":owner" IN SCHEMA public GRANT SELECT ON TABLES TO ":runtime"', 'a default privilege gives the runtime INSERT on new objects of type r'],
 ])->skip($fgdpSkip, $fgdpSkipReason);
 
@@ -1867,3 +1874,493 @@ it('never prints a role name: not in the surface lines, the JSON or the capped t
         }
     }
 })->skip($fgdpSkip, $fgdpSkipReason);
+
+// ── F-PB8-2 (OD-R6-2 v11 §4.2 item 16; R6-B4 follow-up): the switch file's runtime role must be the
+// application's ACTUAL database login acting as itself before any grant ──────────────────────────────
+
+it('prints the session-identity digest of the login acting as itself, a different one under SET ROLE or a role default, and no value (F-PB8-2)', function () {
+    fgdpUseCluster();
+    $runtime = (string) fgdpEnv('RUNTIME');
+
+    [$codeR, $outR] = fgdpRun('foundation:db-privilege-check', ['--database' => 'fgdp_runtime', '--session-identity' => true]);
+    expect($codeR)->toBe(0, $outR)
+        ->and(trim($outR))->toBe('session_identity='.DatabasePrivilegeCheck::sessionIdentityDigest($runtime, $runtime))
+        ->and($outR)->not->toContain($runtime);
+
+    // The migration connection logs in as the migration login and acts as the owner role (SET ROLE at connection start).
+    [$codeM, $outM] = fgdpRun('foundation:db-privilege-check', ['--database' => 'pgsql_migrate', '--session-identity' => true]);
+    expect($codeM)->toBe(0, $outM)
+        ->and(trim($outM))->toBe('session_identity='.DatabasePrivilegeCheck::sessionIdentityDigest((string) fgdpEnv('MIGRATOR'), (string) fgdpEnv('OWNER')))
+        ->and(trim($outM))->not->toBe('session_identity='.DatabasePrivilegeCheck::sessionIdentityDigest((string) fgdpEnv('OWNER'), (string) fgdpEnv('OWNER')));
+
+    // A per-role `role` default: the runtime login silently acts as another role.
+    $super = fgdpSuper();
+    $other = 'fgdp_actas_'.bin2hex(random_bytes(3));
+    $super->exec("CREATE ROLE {$other} NOLOGIN");
+    try {
+        $super->exec(fgdpSql("GRANT {$other} TO \":runtime\" WITH INHERIT FALSE, SET TRUE; ALTER ROLE \":runtime\" SET role = '{$other}'"));
+        DB::purge('fgdp_runtime');
+        [$codeA, $outA] = fgdpRun('foundation:db-privilege-check', ['--database' => 'fgdp_runtime', '--session-identity' => true]);
+        expect($codeA)->toBe(0, $outA)
+            ->and(trim($outA))->toBe('session_identity='.DatabasePrivilegeCheck::sessionIdentityDigest($runtime, $other))
+            ->and(trim($outA))->not->toBe(trim($outR));
+    } finally {
+        DB::purge('fgdp_runtime');
+        $super->exec(fgdpSql("ALTER ROLE \":runtime\" RESET role; REVOKE {$other} FROM \":runtime\"; DROP ROLE {$other}"));
+    }
+})->skip($fgdpSkip, $fgdpSkipReason);
+
+it('reports only whether the effective configuration gives the database connection a URL, never the value (D-16)', function (?string $connection, ?string $url, string $line, int $exit) {
+    // Only URL values change; the default connection stays what the test run uses (SQLite, or PostgreSQL in PB-7).
+    config(['database.connections.pgsql.url' => null, 'database.connections.'.config('database.default').'.url' => null]);
+    if ($connection !== null) {
+        config(['database.connections.'.($connection === 'default' ? config('database.default') : $connection).'.url' => $url]);
+    }
+    [$code, $output] = fgdpRun('foundation:db-privilege-check', ['--url-state' => true]);
+
+    expect($code)->toBe($exit)->and(trim($output))->toBe($line)
+        ->and($output)->not->toContain('fgdp-url-secret');
+})->with([
+    'no URL (an ordinary release)' => [null, null, 'url_state=empty', DatabasePrivilegeCheck::MATCH],
+    'an empty URL' => ['pgsql', '', 'url_state=empty', DatabasePrivilegeCheck::MATCH],
+    'a pgsql URL' => ['pgsql', 'pgsql://u:fgdp-url-secret@h/d', 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+    'the default connection\'s URL' => ['default', 'pgsql://u:fgdp-url-secret@h/d', 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+    'a separate read replica URL is not this connection\'s' => ['pgsql_read', 'pgsql://u:fgdp-url-secret@h/d', 'url_state=empty', DatabasePrivilegeCheck::MATCH],
+]);
+
+it('reads DB_URL through a real environment file into --url-state, as the deploy\'s config step resolves it (D-16, review LOW-3)', function (string $line, array $processEnv, string $expected, int $exit) {
+    // The real application in a shadow directory; its compiled configuration is redirected (the planted live
+    // one throws), so the answer is the uncached resolution: the process environment, then phpdotenv.
+    $s1 = fgdpS1App();
+    try {
+        $env = (string) file_get_contents($s1['app'].'/.env');
+        file_put_contents($s1['app'].'/.env', str_starts_with($line, "\xEF\xBB\xBF") ? $line.$env : $env.$line);
+        $proc = proc_open(['php', 'artisan', 'foundation:db-privilege-check', '--url-state'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $s1['app'], $processEnv + [
+            'PATH' => (string) getenv('PATH'), 'HOME' => '/nonexistent', 'LOG_CHANNEL' => 'stderr',
+            'APP_CONFIG_CACHE' => $s1['dir'].'/e2e-config.php', 'APP_SERVICES_CACHE' => $s1['dir'].'/e2e-services.php', 'APP_PACKAGES_CACHE' => $s1['dir'].'/e2e-packages.php',
+        ]);
+        $out = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+
+        expect(proc_close($proc))->toBe($exit, $out)->and(trim($out))->toBe($expected)
+            ->and($out)->not->toContain('fgdp-url-secret')
+            ->and(file_exists($s1['dir'].'/live-cache-loaded'))->toBeFalse();
+    } finally {
+        (new Filesystem)->deleteDirectory($s1['dir']);
+    }
+})->with([
+    'no DB_URL (an ordinary release)' => ['', [], 'url_state=empty', DatabasePrivilegeCheck::MATCH],
+    'a bare empty DB_URL=' => ["DB_URL=\n", [], 'url_state=empty', DatabasePrivilegeCheck::MATCH],
+    'a plain DB_URL line' => ["DB_URL=pgsql://u:fgdp-url-secret@h/d\n", [], 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+    'spaces around =' => ["DB_URL = pgsql://u:fgdp-url-secret@h/d\n", [], 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+    'a double-quoted name' => ["\"DB_URL\"=pgsql://u:fgdp-url-secret@h/d\n", [], 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+    'a single-quoted name' => ["'DB_URL'=pgsql://u:fgdp-url-secret@h/d\n", [], 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+    'DB_URL in the process environment' => ['', ['DB_URL' => 'pgsql://u:fgdp-url-secret@h/d'], 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+    'a byte-order mark before DB_URL on line 1' => ["\xEF\xBB\xBFDB_URL=pgsql://u:fgdp-url-secret@h/d\n", [], 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+    'a quote mismatch the shell sources cleanly' => ["APP_NAME=it's\n\"DB_URL\"=pgsql://u:fgdp-url-secret@h/d\nAPP_TAG=v1'\n", [], 'url_state=set', DatabasePrivilegeCheck::DRIFT],
+]);
+
+it('answers session_identity=unknown with exit 2 when it cannot tell (F-PB8-2)', function () {
+    config(['database.connections.fgdp_nowhere' => ['driver' => 'pgsql', 'host' => '/nonexistent-r6-socket', 'port' => '1', 'database' => 'x', 'username' => 'x', 'password' => '']]);
+    [$code, $output] = fgdpRun('foundation:db-privilege-check', ['--database' => 'fgdp_nowhere', '--session-identity' => true]);
+
+    expect($code)->toBe(DatabasePrivilegeCheck::CANNOT_VERIFY)->and(trim($output))->toBe('session_identity=unknown');
+});
+
+/**
+ * The deploy's real migrate step (scripts/lib/r6-migrate.sh dms_r6_migrate, switch 1) against the role-test
+ * cluster: the runtime is this OS user, running the real `php artisan` as the runtime login; the migration
+ * account's hop runs the real `php artisan` directly with only its allowlist (peer authentication maps this OS
+ * user to the migration login; runuser needs root). Only the OS-account checks are stood in for.
+ *
+ * @return array{0: int, 1: string}
+ */
+function fgdpDeployMigrateStep(string $switchRuntimeRole): array
+{
+    $cache = sys_get_temp_dir().'/fgdp-r6-'.bin2hex(random_bytes(4));
+    mkdir($cache, 0700);
+    $q = fn (?string $v) => escapeshellarg((string) $v);
+    $script = implode("\n", [
+        'set -euo pipefail',
+        '. '.$q(base_path('scripts/lib/runtime-privsep.sh')),
+        '. '.$q(base_path('scripts/lib/r6-migrate.sh')),
+        '_dms_r6_cache_root() { printf "%s\n" '.$q($cache).'; }',
+        'dms_r6_switch_read() { DMS_R6_MIGRATOR=1; DMS_R6_MIGRATION_OS_USER="$(id -un)"; DMS_MIGRATE_SOCKET_DIR='.$q(fgdpEnv('SOCKET_DIR')).'; DMS_MIGRATE_PORT='.$q(fgdpEnv('PORT')).';',
+        '  DMS_MIGRATE_DATABASE='.$q(fgdpEnv('DATABASE')).'; DMS_MIGRATE_USERNAME='.$q(fgdpEnv('MIGRATOR')).'; DMS_MIGRATE_OWNER_ROLE='.$q(fgdpEnv('OWNER')).'; DMS_PRIVILEGE_RUNTIME_ROLE='.$q($switchRuntimeRole).'; }',
+        '_dms_r6_socket_check() { return 0; }',
+        '_dms_r6_migrator_isolated() { return 0; }',
+        '_dms_r6_no_migrator_process() { return 0; }',
+        'chown() { :; }',
+        '_dms_r6_as_migrator() { shift; ( cd '.$q(base_path()).' && exec env -i "${_DMS_R6_ALLOW[@]}" "$@" ) </dev/null 2>&1 | cat; return "${PIPESTATUS[0]}"; }',
+        'rc=0; dms_r6_migrate "$(id -un)" "$(id -gn)" "" "" php artisan migrate --force || rc=$?; echo "EXIT=$rc"',
+    ]);
+    // The runtime's own environment: its login, through the default connection, uncached.
+    $env = [
+        'PATH' => (string) getenv('PATH'), 'HOME' => (string) getenv('HOME'), 'APP_ENV' => 'testing', 'APP_KEY' => 'base64:'.base64_encode(random_bytes(32)),
+        'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'QUEUE_CONNECTION' => 'sync', 'LOG_CHANNEL' => 'stderr',
+        'DB_CONNECTION' => 'pgsql', 'DB_HOST' => (string) fgdpEnv('SOCKET_DIR'), 'DB_PORT' => (string) fgdpEnv('PORT'), 'DB_DATABASE' => (string) fgdpEnv('DATABASE'),
+        'DB_USERNAME' => (string) fgdpEnv('RUNTIME'), 'DB_PASSWORD' => (string) fgdpEnv('RUNTIME_PASSWORD'),
+        'APP_CONFIG_CACHE' => $cache.'/rt-config.php', 'APP_SERVICES_CACHE' => $cache.'/rt-services.php', 'APP_PACKAGES_CACHE' => $cache.'/rt-packages.php',
+        'APP_ROUTES_CACHE' => $cache.'/rt-routes.php', 'APP_EVENTS_CACHE' => $cache.'/rt-events.php',
+    ];
+    try {
+        $proc = proc_open(['bash', '-c', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, base_path(), $env);
+        $out = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($proc);
+    } finally {
+        (new Filesystem)->deleteDirectory($cache);
+    }
+    preg_match('/EXIT=(\d+)/', (string) $out, $m);
+
+    return [isset($m[1]) ? (int) $m[1] : -1, (string) $out];
+}
+
+it('stops the real switch-1 migrate step before migrating and before any grant when the switch file names a wrong but plain runtime role: zero grants (F-PB8-2)', function () {
+    fgdpUseCluster();
+    fgdpMigrated();
+    fgdpUngranted();
+    $super = fgdpSuper();
+    // A wrong but plain, existing, login-capable role that is not a superuser and cannot reach the owner:
+    // exactly what foundation:db-privilege-apply's own guard would accept as a grantee.
+    $wrong = 'fgdp_wrong_'.bin2hex(random_bytes(3));
+    $super->exec("CREATE ROLE {$wrong} LOGIN");
+    try {
+        $before = fgdpDigest();
+        [$code, $out] = fgdpDeployMigrateStep($wrong);
+
+        expect($code)->toBe(1, $out)
+            ->and($out)->toContain('the switch file\'s runtime role (DMS_PRIVILEGE_RUNTIME_ROLE) is not the application\'s actual database login acting as itself')
+            ->and($out)->toContain('refused before migrating and before any grant')
+            ->and($out)->not->toContain('== R6-B4 migrate')->and($out)->not->toContain('== R6-B4 runtime grants')
+            ->and($out)->not->toContain($wrong)->and($out)->not->toContain((string) fgdpEnv('RUNTIME_PASSWORD'))
+            // Zero grants and zero migrations: the catalog digest (ownership, every ACL, memberships) is unchanged,
+            // and the wrong role holds nothing on any public table.
+            ->and(fgdpDigest())->toBe($before)
+            ->and((int) $super->query("select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace, aclexplode(c.relacl) a where n.nspname = 'public' and a.grantee = '{$wrong}'::regrole")->fetchColumn())->toBe(0);
+
+        // Control: with the switch file naming the actual login, the same step passes the identity gate and grants.
+        [$code, $out] = fgdpDeployMigrateStep((string) fgdpEnv('RUNTIME'));
+        expect($out)->toContain('== R6-B4 migrate')->and($out)->toContain('== R6-B4 runtime grants')
+            ->and($out)->not->toContain('is not the application\'s actual database login')
+            ->and(fgdpDigest())->not->toBe($before);
+    } finally {
+        $super->exec("DROP ROLE IF EXISTS {$wrong}");
+        fgdpUngranted();
+    }
+})->skip($fgdpSkip, $fgdpSkipReason);
+
+// ── F-PB8-1 design S1 §4 (review M-1): the standalone verification, end to end, on the role-test cluster ──
+
+/**
+ * A shadow application directory for scripts/r6-privilege-verify.sh's library function: real copies of
+ * artisan and bootstrap/*.php (so Laravel's base path is the shadow), the code symlinked, its own storage, a
+ * temporary environment file the runtime reads itself (the runtime login of the cluster), and a planted LIVE
+ * bootstrap/cache/config.php that throws if it is ever loaded.
+ *
+ * @return array{dir: string, app: string, live: string, cacheRoot: string, switch: string}
+ */
+function fgdpS1App(): array
+{
+    $dir = sys_get_temp_dir().'/fgdp-s1-'.bin2hex(random_bytes(4));
+    $app = $dir.'/app';
+    mkdir($app.'/bootstrap/cache', 0755, true);
+    chmod($dir, 0700);
+    chmod($app, 0755);
+    copy(base_path('artisan'), $app.'/artisan');
+    copy(base_path('bootstrap/app.php'), $app.'/bootstrap/app.php');
+    copy(base_path('bootstrap/providers.php'), $app.'/bootstrap/providers.php');
+    // The deployed tree is a full checkout: with R6-B3c the check also reads its PostgreSQL 16 baseline
+    // fixtures from tests/Fixtures/r6 through the base path, so the shadow carries tests/ too.
+    foreach (['app', 'config', 'database', 'lang', 'public', 'resources', 'routes', 'tests', 'vendor', 'composer.json', 'composer.lock', 'package.json'] as $entry) {
+        if (file_exists(base_path($entry))) {
+            symlink(base_path($entry), $app.'/'.$entry);
+        }
+    }
+    foreach (['app', 'framework/cache/data', 'framework/sessions', 'framework/views', 'framework/testing', 'logs'] as $sub) {
+        mkdir($app.'/storage/'.$sub, 0700, true);
+    }
+    file_put_contents($app.'/.env', implode("\n", [
+        'APP_NAME=fgdp-s1', 'APP_ENV=production', 'APP_DEBUG=false', 'APP_KEY=base64:'.base64_encode(random_bytes(32)),
+        'LOG_CHANNEL=single', 'CACHE_STORE=array', 'SESSION_DRIVER=array', 'QUEUE_CONNECTION=sync',
+        'DB_CONNECTION=pgsql', 'DB_HOST='.fgdpEnv('SOCKET_DIR'), 'DB_PORT='.fgdpEnv('PORT'), 'DB_DATABASE='.fgdpEnv('DATABASE'),
+        'DB_USERNAME='.fgdpEnv('RUNTIME'), 'DB_PASSWORD='.fgdpEnv('RUNTIME_PASSWORD'),
+    ])."\n");
+    chmod($app.'/.env', 0640);
+    $live = $app.'/bootstrap/cache/config.php';
+    // Loading it leaves a marker outside the cache, then fails: the marker is the proof either way.
+    // Loaded by the APPLICATION (artisan defines LARAVEL_START) it leaves a marker and fails. Read by the
+    // D-16 guard's inline reader (no LARAVEL_START) it is a configuration without a database URL.
+    file_put_contents($live, "<?php\nif (defined('LARAVEL_START') || class_exists('Illuminate\\Foundation\\Application', false)) {\n    file_put_contents(".var_export($dir.'/live-cache-loaded', true).", '1');\n    throw new RuntimeException('fgdp-s1: the live configuration cache was loaded');\n}\nreturn ['database' => ['default' => 'pgsql', 'connections' => ['pgsql' => ['url' => null]]]];\n");
+    touch($live, 1700000000);
+    mkdir($dir.'/cacheroot', 0700);
+
+    return ['dir' => $dir, 'app' => $app, 'live' => $live, 'cacheRoot' => $dir.'/cacheroot', 'switch' => $dir.'/migrator.conf'];
+}
+
+/** The switch file as R6-D's provisioning writes it (root's in production; the test user's here). */
+function fgdpS1Switch(array $s1, ?string $runtimeRole, ?string $ownerRole = null): void
+{
+    if ($runtimeRole === null) {
+        @unlink($s1['switch']);
+
+        return;
+    }
+    file_put_contents($s1['switch'], implode("\n", [
+        'DMS_R6_MIGRATOR=1', 'DMS_R6_MIGRATION_OS_USER=fgdp-mig', 'DMS_MIGRATE_SOCKET_DIR=/run/fgdp-socket', 'DMS_MIGRATE_PORT=5432',
+        'DMS_MIGRATE_DATABASE='.(fgdpEnv('DATABASE') ?? 'fgdp_s1_db'), 'DMS_MIGRATE_USERNAME='.(fgdpEnv('MIGRATOR') ?? 'fgdp_s1_migrator'), 'DMS_MIGRATE_OWNER_ROLE='.($ownerRole ?? fgdpEnv('OWNER')),
+        'DMS_PRIVILEGE_RUNTIME_ROLE='.$runtimeRole,
+    ])."\n");
+    chmod($s1['switch'], 0600);
+}
+
+/**
+ * The REAL dms_r6_privilege_verify (scripts/lib/r6-migrate.sh) with the real Laravel application as the
+ * runtime. Root's uid switch needs root, so the runtime hop is an `env -i` stand-in that passes exactly the
+ * function's allowlist (PATH, HOME, the five cache paths, the two role names) to this OS user; the application
+ * reads the shadow's environment file itself. The fixed values point at the shadow, the switch file and the
+ * cache root.
+ *
+ * @return array{0: int, 1: string}
+ */
+function fgdpS1Verify(array $s1): array
+{
+    $q = fn (string $v) => escapeshellarg($v);
+    $script = implode("\n", [
+        'set -euo pipefail',
+        '. '.$q(base_path('scripts/lib/runtime-privsep.sh')),
+        '. '.$q(base_path('scripts/lib/r6-migrate.sh')),
+        '_dms_r6_trusted_uid() { id -u; }',
+        '_dms_r6_switch_file() { printf "%s\n" '.$q($s1['switch']).'; }',
+        '_dms_r6_cache_root() { printf "%s\n" '.$q($s1['cacheRoot']).'; }',
+        '_dms_r6_as_migrator() { shift; ( exec env -i "${_DMS_R6_ALLOW[@]}" "$@" ) </dev/null 2>&1 | cat; return "${PIPESTATUS[0]}"; }',
+        'dms_r6_lock_constants',
+        'rc=0; dms_r6_privilege_verify "$(id -un)" || rc=$?; echo "EXIT=$rc"',
+    ]);
+    $proc = proc_open(['bash', '-c', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $s1['app'], ['PATH' => (string) getenv('PATH')]);
+    $out = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($proc);
+    preg_match('/EXIT=(\d+)/', (string) $out, $m);
+
+    return [isset($m[1]) ? (int) $m[1] : -1, (string) $out];
+}
+
+it('verifies with the real application outside a deploy: MATCH, DRIFT, CANNOT VERIFY, a wrong role and a role default, never loading or touching the live cache (F-PB8-1 S1 §4; review M-1)', function () {
+    fgdpUseCluster();
+    fgdpMigrated();
+    fgdpProvisionedAndGranted();
+    $super = fgdpSuper();
+    $s1 = fgdpS1App();
+    $runtime = (string) fgdpEnv('RUNTIME');
+    $liveBefore = [hash_file('sha256', $s1['live']), filemtime($s1['live'])];
+    $other = 'fgdp_s1_'.bin2hex(random_bytes(3));
+    $super->exec("CREATE ROLE {$other} NOLOGIN");
+    $after = function (string $out) use ($s1, &$liveBefore, $runtime) {
+        // The live compiled configuration is neither loaded (it throws) nor modified; nothing else lands
+        // in the live cache; the private directory is gone; no role name or credential is printed.
+        expect([hash_file('sha256', $s1['live']), filemtime($s1['live'])])->toBe($liveBefore)
+            ->and(glob($s1['app'].'/bootstrap/cache/*'))->toBe([$s1['live']])
+            ->and(glob($s1['cacheRoot'].'/*'))->toBe([])
+            ->and(file_exists($s1['dir'].'/live-cache-loaded'))->toBeFalse()
+            ->and($out)->not->toContain('the live configuration cache was loaded')
+            ->and($out)->not->toContain($runtime)->and($out)->not->toContain((string) fgdpEnv('OWNER'))
+            ->and($out)->not->toContain((string) fgdpEnv('RUNTIME_PASSWORD'));
+    };
+
+    try {
+        // Control: the planted file IS the shadow's live cache — without the private path it would be loaded.
+        $proc = proc_open(['php', 'artisan', 'foundation:db-privilege-check', '--session-identity'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $s1['app'], ['PATH' => (string) getenv('PATH'), 'HOME' => '/nonexistent']);
+        $control = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        expect(proc_close($proc))->not->toBe(0, $control)->and(file_exists($s1['dir'].'/live-cache-loaded'))->toBeTrue();
+        unlink($s1['dir'].'/live-cache-loaded');
+        touch($s1['live'], 1700000000);
+        $liveBefore = [hash_file('sha256', $s1['live']), filemtime($s1['live'])];
+
+        // MATCH on the split, provisioned and granted database: exit 0.
+        fgdpS1Switch($s1, $runtime);
+        [$code, $out] = fgdpS1Verify($s1);
+        expect($code)->toBe(0, $out)->and($out)->toContain('RUNTIME IDENTITY: MATCH')
+            ->and($out)->toContain('DB PRIVILEGE CHECK: MATCH')->and($out)->toContain('R6 PRIVILEGE VERIFY: MATCH');
+        $after($out);
+
+        // DRIFT after an injected grant: exit 1.
+        $super->exec(fgdpSql('GRANT TRUNCATE ON public.users TO ":runtime"'));
+        try {
+            [$code, $out] = fgdpS1Verify($s1);
+            expect($code)->toBe(1, $out)->and($out)->toContain('FAIL  table users (FULL_DML): the runtime holds TRUNCATE')
+                ->and($out)->toContain('R6 PRIVILEGE VERIFY: DRIFT');
+            $after($out);
+        } finally {
+            $super->exec(fgdpSql('REVOKE TRUNCATE ON public.users FROM ":runtime"'));
+        }
+
+        // CANNOT VERIFY with the switch file absent: exit 2, no hop.
+        fgdpS1Switch($s1, null);
+        [$code, $out] = fgdpS1Verify($s1);
+        expect($code)->toBe(2, $out)->and($out)->toContain('CANNOT VERIFY: the migrator switch file is absent')
+            ->and($out)->not->toContain('RUNTIME IDENTITY')->and($out)->toContain('R6 PRIVILEGE VERIFY: CANNOT VERIFY');
+        $after($out);
+
+        // A wrong but plain role in the switch file: exit 2, the check is not run.
+        fgdpS1Switch($s1, $other);
+        [$code, $out] = fgdpS1Verify($s1);
+        expect($code)->toBe(2, $out)->and($out)->toContain('RUNTIME IDENTITY: MISMATCH')
+            ->and($out)->not->toContain('DB PRIVILEGE CHECK')->and($out)->toContain('R6 PRIVILEGE VERIFY: CANNOT VERIFY')
+            ->and($out)->not->toContain($other);
+        $after($out);
+
+        // The right name, but the login acts as another role through a role default: exit 2.
+        fgdpS1Switch($s1, $runtime);
+        $super->exec(fgdpSql("GRANT {$other} TO \":runtime\" WITH INHERIT FALSE, SET TRUE; ALTER ROLE \":runtime\" SET role = '{$other}'"));
+        try {
+            [$code, $out] = fgdpS1Verify($s1);
+            expect($code)->toBe(2, $out)->and($out)->toContain('RUNTIME IDENTITY: MISMATCH')
+                ->and($out)->not->toContain('DB PRIVILEGE CHECK')->and($out)->toContain('R6 PRIVILEGE VERIFY: CANNOT VERIFY');
+            $after($out);
+        } finally {
+            $super->exec(fgdpSql("ALTER ROLE \":runtime\" RESET role; REVOKE {$other} FROM \":runtime\""));
+        }
+    } finally {
+        $super->exec("DROP ROLE IF EXISTS {$other}");
+        (new Filesystem)->deleteDirectory($s1['dir']);
+    }
+})->skip($fgdpSkip, $fgdpSkipReason);
+
+it('writes nothing to the live storage/logs when an exception reaches Laravel\'s handler during the verification, and answers CANNOT VERIFY (owner decision D-15)', function () {
+    // No database is needed: the shadow application fails while booting, before any connection.
+    $s1 = fgdpS1App();
+    $bootstrap = $s1['app'].'/bootstrap/app.php';
+    $src = (string) file_get_contents($bootstrap);
+    $src = str_replace('return Application::configure(', '$fgdpS1App = Application::configure(', $src);
+    $src = (string) preg_replace('/\)->create\(\);\s*\z/', ")->create();\n\$fgdpS1App->booted(function () {\n    throw new RuntimeException('fgdp-s1 boot failure (D-15 test)');\n});\n\nreturn \$fgdpS1App;\n", $src);
+    file_put_contents($bootstrap, $src);
+    $logs = $s1['app'].'/storage/logs';
+    fgdpS1Switch($s1, 'fgdp_d15_runtime', 'fgdp_d15_owner');
+
+    try {
+        // Control: without the pin, the shadow's own channel (single) writes the report to storage/logs.
+        $proc = proc_open(['php', 'artisan', 'foundation:db-privilege-check', '--session-identity'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $s1['app'],
+            ['PATH' => (string) getenv('PATH'), 'HOME' => '/nonexistent', 'APP_CONFIG_CACHE' => $s1['dir'].'/ctl-config.php', 'APP_SERVICES_CACHE' => $s1['dir'].'/ctl-services.php', 'APP_PACKAGES_CACHE' => $s1['dir'].'/ctl-packages.php']);
+        $control = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        expect(proc_close($proc))->not->toBe(0, $control)
+            ->and(glob($logs.'/*'))->not->toBe([])
+            ->and((string) file_get_contents($logs.'/laravel.log'))->toContain('fgdp-s1 boot failure');
+        (new Filesystem)->cleanDirectory($logs);
+
+        // The verification: the same exception reaches the handler in its hop; nothing lands in storage/logs.
+        [$code, $out] = fgdpS1Verify($s1);
+        // The first hop (D-16's --url-state) already fails while booting: CANNOT VERIFY, no check — and the
+        // live compiled configuration was never loaded by it (a second M-1 detector; verify review, INFO 3).
+        expect($code)->toBe(2, $out)->and($out)->toContain('cannot be determined (D-16); the check is not run')
+            ->and(file_exists($s1['dir'].'/live-cache-loaded'))->toBeFalse()
+            ->and($out)->toContain('R6 PRIVILEGE VERIFY: CANNOT VERIFY')
+            ->and(glob($logs.'/*'))->toBe([])
+            // The report went to the hop's stderr, which the verification withholds.
+            ->and($out)->not->toContain('fgdp-s1 boot failure')
+            ->and(glob($s1['cacheRoot'].'/*'))->toBe([]);
+    } finally {
+        (new Filesystem)->deleteDirectory($s1['dir']);
+    }
+});
+
+it('compares the runtime role in SQL on the real preflight probe: only the runtime login acting as itself passes, a newline login is refused (review L-1)', function (string $case, bool $passes) {
+    fgdpUseCluster();
+    $dir = sys_get_temp_dir().'/fgdp-nl-'.bin2hex(random_bytes(4));
+    mkdir($dir.'/bin', 0700, true);
+    $runtime = (string) fgdpEnv('RUNTIME');
+    $quote = fn (string $role) => '"'.str_replace('"', '""', $role).'"';
+    $login = "{$runtime}\nX";
+    $other = 'fgdp_l1_'.bin2hex(random_bytes(3));
+    $super = fgdpSuper();
+    $super->exec('CREATE ROLE '.$quote($login).' LOGIN');
+    $super->exec("CREATE ROLE {$other} NOLOGIN");
+    try {
+        $super->exec(fgdpSql('GRANT ":runtime" TO '.$quote($login)."; GRANT {$other} TO \":runtime\""));
+        // The root-run probe connects as the cluster's superuser (peer) with the environment file's values; the
+        // pinned-client stand-in first becomes the session the case describes (what a login, a role default or
+        // SET ROLE would give), then runs the probe's own script unchanged.
+        $prelude = match ($case) {
+            'a login whose name holds a newline, acting as the runtime role' => 'SET SESSION AUTHORIZATION '.$quote($login).'; SET ROLE '.$quote($runtime).';',
+            'another plain login, acting as itself' => 'SET SESSION AUTHORIZATION '.$quote((string) fgdpEnv('MIGRATOR')).';',
+            'the runtime login, acting as another role' => 'SET SESSION AUTHORIZATION '.$quote($runtime)."; SET ROLE {$other};",
+            'the runtime login, acting as itself' => 'SET SESSION AUTHORIZATION '.$quote($runtime).';',
+        };
+        file_put_contents($dir.'/bin/psql', "#!/bin/bash\n{ printf '%s\\n' ".escapeshellarg($prelude)."; cat; } | /usr/lib/postgresql/16/bin/psql \"\$@\"\n");
+        chmod($dir.'/bin/psql', 0755);
+        file_put_contents($dir.'/.env', 'DB_HOST='.fgdpEnv('SOCKET_DIR')."\nDB_PORT=".fgdpEnv('PORT')."\nDB_DATABASE=".fgdpEnv('DATABASE')."\nDB_USERNAME=".fgdpEnv('SUPERUSER')."\nDB_PASSWORD=\n");
+        chmod($dir.'/.env', 0640);
+        $q = fn (string $v) => escapeshellarg($v);
+        $script = implode("\n", [
+            'set -uo pipefail',
+            '. '.$q(base_path('scripts/lib/runtime-privsep.sh')),
+            '. '.$q(base_path('scripts/lib/r6-migrate.sh')),
+            '_dms_r6_trusted_uid() { id -u; }',
+            '_dms_r6_pg_bindir() { printf "%s\n" '.$q($dir.'/bin').'; }',
+            'DMS_PRIVILEGE_RUNTIME_ROLE='.$q($runtime),
+            // What the earlier shell-side parse saw: the first line of the identity row.
+            'IFS="|" read -r _ _ _ c s <<<"$(_dms_r6_root_psql "$(_dms_r6_identity_sql)")"; echo "OLD_PARSE=$([ "$s" = "$DMS_PRIVILEGE_RUNTIME_ROLE" ] && [ "$c" = "$s" ] && echo pass || echo refuse)"',
+            'rc=0; _dms_r6_runtime_role_check || rc=$?; echo "EXIT=$rc"',
+        ]);
+        $proc = proc_open(['bash', '-c', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $dir, ['PATH' => (string) getenv('PATH')]);
+        $out = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($proc);
+
+        if ($passes) {
+            expect($out)->toContain('EXIT=0');
+        } else {
+            expect($out)->toContain('EXIT=1')->and($out)->toContain('is not the runtime\'s actual database login acting as itself')
+                ->and($out)->not->toContain($runtime);
+        }
+        if ($case === 'a login whose name holds a newline, acting as the runtime role') {
+            // The attack is real: the earlier shell-side parse would have passed it.
+            expect($out)->toContain('OLD_PARSE=pass');
+        }
+    } finally {
+        $super->exec(fgdpSql("REVOKE {$other} FROM \":runtime\""));
+        $super->exec('DROP ROLE IF EXISTS '.$quote($login));
+        $super->exec("DROP ROLE IF EXISTS {$other}");
+        (new Filesystem)->deleteDirectory($dir);
+    }
+})->with([
+    'a login whose name holds a newline, acting as the runtime role' => ['a login whose name holds a newline, acting as the runtime role', false],
+    'another plain login, acting as itself' => ['another plain login, acting as itself', false],
+    'the runtime login, acting as another role' => ['the runtime login, acting as another role', false],
+    'the runtime login, acting as itself' => ['the runtime login, acting as itself', true],
+])->skip($fgdpSkip, $fgdpSkipReason);
+
+it('refuses, before any check runs, a DB_URL in the environment file that points the application at another database (D-16, verify path)', function (string $line) {
+    fgdpUseCluster();
+    fgdpMigrated();
+    fgdpProvisionedAndGranted();
+    $s1 = fgdpS1App();
+    try {
+        fgdpS1Switch($s1, (string) fgdpEnv('RUNTIME'));
+        // The same login, but another database of the cluster: F-PB8-2 alone would pass the login.
+        $url = 'pgsql://'.fgdpEnv('RUNTIME').':'.fgdpEnv('RUNTIME_PASSWORD').'@localhost/postgres?host='.fgdpEnv('SOCKET_DIR').'&port='.fgdpEnv('PORT');
+        file_put_contents($s1['app'].'/.env', (string) file_get_contents($s1['app'].'/.env').sprintf($line, $url)."\n");
+        [$code, $out] = fgdpS1Verify($s1);
+
+        expect($code)->toBe(2, $out)->and($out)->toContain('CANNOT VERIFY: a database URL is set (D-16); the check is not run')
+            ->and($out)->not->toContain('DB PRIVILEGE CHECK')->and($out)->not->toContain('RUNTIME IDENTITY')
+            ->and($out)->not->toContain((string) fgdpEnv('RUNTIME_PASSWORD'))->and($out)->not->toContain('postgres?host')
+            ->and(glob($s1['cacheRoot'].'/*'))->toBe([])
+            ->and(file_exists($s1['dir'].'/live-cache-loaded'))->toBeFalse();
+
+        // Control: the same shadow without the line verifies MATCH.
+        file_put_contents($s1['app'].'/.env', str_replace(sprintf($line, $url)."\n", '', (string) file_get_contents($s1['app'].'/.env')));
+        [$code, $out] = fgdpS1Verify($s1);
+        expect($code)->toBe(0, $out)->and($out)->toContain('R6 PRIVILEGE VERIFY: MATCH');
+    } finally {
+        (new Filesystem)->deleteDirectory($s1['dir']);
+    }
+})->with(['a plain line' => ['DB_URL=%s'], 'a quoted name with spaces' => ['"DB_URL" = %s']])->skip($fgdpSkip, $fgdpSkipReason);

@@ -385,9 +385,24 @@ dms_privsep_as_runtime_fn "$RUNTIME_USER" "$DUMP_HELPERS" dms_prepare_private_ba
 # shellcheck source=lib/private-paths.sh
 source "${DEPLOY_TOOLS_DIR}/scripts/lib/private-paths.sh"
 
+# The environment file is loaded with the shell's own output discarded: for a
+# malformed line bash echoes the whole line, credentials included, into this
+# script's output (the root-only deploy log). A line that fails still stops the
+# script (errexit, exactly as before); the EXIT trap, armed only while the file
+# is read, then names the file and never its content. Its message goes to a
+# copy of stderr taken first, because a fatal error inside the file exits while
+# the discarding redirection is still in place. An `exit 0` inside the file
+# would end the script with success: the trap turns it into exit 1. No EXIT
+# trap may be set before this block (`trap - EXIT` clears it; a test pins it).
+exec {DMS_ENV_ERR_FD}>&2
+readonly DMS_ENV_ERR_FD
+# shellcheck disable=SC2154 # dms_env_rc is assigned inside the trap itself
+trap 'dms_env_rc=$?; echo "FATAL: the environment file (.env) stopped the script while it was read (exit ${dms_env_rc}); its content is not shown. Aborting — NOT GO" >&"$DMS_ENV_ERR_FD"; [ "$dms_env_rc" != 0 ] || exit 1' EXIT
 set -a
-source .env
+source .env >/dev/null 2>&1
 set +a
+trap - EXIT
+exec {DMS_ENV_ERR_FD}>&-
 
 BACKUP="storage/app/backups/deploy/pre_auto_deploy_${STAMP}.sql"
 

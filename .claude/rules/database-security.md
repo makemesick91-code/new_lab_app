@@ -55,7 +55,12 @@ authorised, and production privileges are NOT VERIFIED (Gate 1 R6-01, R6-02). Ar
 | `.cursor/rules/176-private-database-dump-creation.mdc` | Dumps private from creation |
 | `.cursor/rules/232-bk2-manual-only-not-a-deploy-gate.mdc` | BK-2 manual-only; timers unchanged |
 
+Runbook: `docs/runbooks/r6-database-role-provisioning-runbook.md` — R6 role provisioning steps and read-only proofs;
+NOT AUTHORISED; the approved OD-R6-2 checklist governs.
+
 ## History
 
 - 2026-11-20 — created by RME-LAB-FEE-APPROVAL-1 (`docs/sprints/rme-lab-fee-approval-1.md`), owner decisions A-15 and
   A-21.
+- 2026-12-01 — PB-8 runbook merged (#725), D-16 follow-up (#726); index line above
+  (`docs/sprints/dms-spn4-ready-pilot-1.md` §13.19).

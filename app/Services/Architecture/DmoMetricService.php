@@ -36,8 +36,13 @@ class DmoMetricService
         $rme = (float) $this->rmePaymentQuery($branchIds)
             ->whereBetween('paid_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
             ->sum('amount');
+        // payment_date is a DATE column, but Eloquent's date cast writes it as 'Y-m-d 00:00:00'. SQLite keeps that
+        // text and compares it lexically, so a raw BETWEEN against date-only bounds dropped every payment dated on
+        // the last day of the window. Comparing calendar dates (the ReportingRepository::dateRange pattern) includes
+        // the whole first and last day on every driver; on PostgreSQL the ::date cast of a date column is a no-op.
         $lab = (float) $this->labPaymentQuery($branchIds)
-            ->whereBetween('payment_date', [$from->copy()->startOfDay()->toDateString(), $to->copy()->endOfDay()->toDateString()])
+            ->whereDate('payment_date', '>=', $from->toDateString())
+            ->whereDate('payment_date', '<=', $to->toDateString())
             ->sum('amount');
 
         return [
