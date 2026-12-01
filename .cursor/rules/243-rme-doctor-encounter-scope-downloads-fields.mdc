@@ -445,9 +445,11 @@ added by their own PRs.
       cookies and body with a missing id (JSON and HTML), plus positive controls, the kept 403s and the side-effect
       proof (no photo row, no object, no audit row, no job, no decode; for (c) a refused valid write changes no
       visit column and writes no audit row or job; no performed-treatment, declaration or audit row), and an account without the route permission answering one 403
-      for an existing and a missing id (visit routes and the upload). Eight earlier route assertions that pinned
+      for an existing and a missing id (visit routes and the upload). Fifteen earlier route assertions that pinned
       the 403 now expect 404 (`ClinicVisitTest` x3, `FixClinicOpsWorkingBranchContextTest`,
-      `DoctorPatientScopePostServiceWorkspaceTest`, `RmeClinicalEvidencePhotoUploadTest` CPU-07 x2 and CPU-07b).
+      `DoctorPatientScopePostServiceWorkspaceTest`, `RmeClinicalEvidencePhotoUploadTest` CPU-07 x2 and CPU-07b,
+      `RmeExamConsentOdontogramHistoryTest` (which now also pins the in-branch 403), `RmePdfPrintHardeningTest` x2,
+      `RmePilotDataEntryHardeningTest` x2, `RmePrintPatientVisitDuplicateRemovalTest` x2).
       **Not covered, recorded (named residuals):**
       - `can:` (`Authorize`) still runs after binding: an account refused by it gets 404 for a missing id but 403 for
         an existing one on the 20 SATUSEHAT record routes behind `can:satusehat.access` (Super Admin only).
