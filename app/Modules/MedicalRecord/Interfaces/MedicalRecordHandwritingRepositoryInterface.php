@@ -96,13 +96,16 @@ interface MedicalRecordHandwritingRepositoryInterface
     public function findAmendmentPage(int $amendmentId): ?MedicalRecordHandwritingPage;
 
     /**
-     * Rule 243 §2.8 (doctor encounter scope) — the authoring encounters of a
-     * record's pages (rule 240 §4.4, `authored_clinic_visit_id`), keyed by page
-     * number: page 1 from every legacy row of the record, page N from its pages
-     * row. Unstamped rows (written before rule 240) name nothing, so a page with
-     * no stamped row is absent. Two queries, whatever the page count.
+     * Rule 243 §2.8 / §2.12 (b) (doctor encounter scope) — the authoring
+     * encounters of the pages of the given records (rule 240 §4.4,
+     * `authored_clinic_visit_id`), keyed by record id, then page number: page 1
+     * from every legacy row of the record, page N from its pages row. Unstamped
+     * rows (written before rule 240) name nothing, so a page with no stamped row
+     * is absent, and so is a record with none. Two queries, whatever the number
+     * of records and pages.
      *
-     * @return array<int, list<int>>
+     * @param  list<int>  $medicalRecordIds
+     * @return array<int, array<int, list<int>>>
      */
-    public function pageAuthors(int $medicalRecordId): array;
+    public function pageAuthorsFor(array $medicalRecordIds): array;
 }

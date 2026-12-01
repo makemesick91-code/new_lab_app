@@ -80,44 +80,66 @@ class MedicalRecordPolicy
 
     /**
      * Rule 243 §2.11 (PR A3, review HIGH-1) — the ANCHOR-BOUND content of a
-     * readable sheet: its typed SOAP fields, its diagnoses and their rollout
+     * sheet: its typed SOAP fields, its diagnoses and their rollout
      * state, its status and recorded/finalized metadata, and its own visit
      * (number, doctor, notes, performed treatments). All of it belongs to the
      * sheet's own visit (item 5's anchor rule), so with the encounter scope ON a
      * scoped Doctor reads it only when that visit is readable
-     * (DoctorPatientScopeService::listsVisitFor()). This only ever differs from
-     * `view` for the BOOK, which is read patient-level: on an anchor the doctor
-     * may not read (another doctor's pre-exam visit) only its handwriting pages
-     * remain. With the flag OFF, and for every other account: exactly `view`.
+     * (DoctorPatientScopeService::listsVisitFor()). A per-visit sheet's `view`
+     * already follows its own visit, so for it this is exactly `view`. The BOOK
+     * is read patient-level, but its anchor content is decided on its ANCHOR
+     * visit (rule 243 §2.12 precondition (a)): the read permission, the
+     * clinical-document scope of the sheet's branch, an existing anchor visit and
+     * patient (404 otherwise; `view` refused a gone patient too), the
+     * working-branch scope of
+     * the anchor's branch (as viewWorkspace asks at the same anchor, review
+     * LOW-1) and then the anchor visit through the scope
+     * (DoctorPatientScopeService::authorizeVisitAccess(), the same predicate as
+     * listsVisitFor(): 404 out of scope, an unlinked doctor account's 403 kept) —
+     * never the patient-level `view` first, which needs read mode HISTORY and so
+     * locked the doctor whose own visit anchors the book out of its versions and
+     * amendments once out of service. On an anchor the doctor may not read
+     * (another doctor's pre-exam visit) only its handwriting pages remain. With
+     * the flag OFF, and for every other account: exactly `view`.
      */
     public function viewAnchorContent(User $user, MedicalRecord $medicalRecord): Response|bool
     {
-        $view = $this->view($user, $medicalRecord);
-
-        if ($view instanceof Response ? $view->denied() : ! $view) {
-            return $view;
-        }
-
         $scope = app(DoctorPatientScopeService::class);
 
-        if (! $scope->encounterScopeAppliesTo($user)) {
-            return $view;
+        if (! $scope->encounterScopeAppliesTo($user) || $this->sheetFollowsItsVisit($medicalRecord)) {
+            return $this->view($user, $medicalRecord);
         }
 
-        $visit = $medicalRecord->clinicVisit;
+        if (! $this->canView($user) || ! $this->mayReadDocumentAt($user, $medicalRecord->branch_id)) {
+            return false;
+        }
 
-        return $visit !== null && $scope->listsVisitFor($user, $visit) ? true : Response::denyAsNotFound();
+        $anchor = $medicalRecord->clinicVisit;
+
+        // Never wider than `view`: the book's patient-level `view` refused a
+        // sheet whose patient is gone (soft-deleted, with a 403); the anchor
+        // path refuses it too, as not found (the scope's existence rule).
+        if ($anchor === null || $medicalRecord->patient === null) {
+            return Response::denyAsNotFound();
+        }
+
+        if (! app(RmeWorkingBranchScope::class)->allows($user, $anchor->branch_id)) {
+            return false;
+        }
+
+        return $scope->authorizeVisitAccess($user, $anchor);
     }
 
     /**
-     * Rule 243 §2.8 (closed once M3.3 is in the base) — ONE stored handwriting
-     * page of a readable sheet, written by $authoredVisitId (rule 240 §4.4's
-     * author stamp; null for a page written before rule 240). With the
-     * encounter scope applying to a Doctor, a stamped page of the patient's BOOK
-     * is served only when its authoring visit is one the viewer may read
-     * (MedicalRecordSheetWriteScope::bookPageReadable(), the twin of the page
+     * Rule 243 §2.8 (closed once M3.3 is in the base), widened by §2.12
+     * precondition (b) — ONE stored handwriting page of a readable sheet,
+     * written by $authoredVisitId (rule 240 §4.4's author stamp; null for a page
+     * written before rule 240). With the encounter scope applying to a Doctor, a
+     * stamped page — of the patient's BOOK or of a per-visit sheet — is served
+     * only when its authoring visit is one the viewer may read
+     * (MedicalRecordSheetWriteScope::pageReadable(), the twin of the page
      * sequence's filter), else 404 like a missing page. With the flag OFF, for
-     * every other account and for every other page: exactly `view`.
+     * every other account and for an unstamped page: exactly `view`.
      */
     public function viewHandwritingPage(User $user, MedicalRecord $medicalRecord, ?int $authoredVisitId = null): Response|bool
     {
@@ -127,7 +149,7 @@ class MedicalRecordPolicy
             return $view;
         }
 
-        return app(MedicalRecordSheetWriteScope::class)->bookPageReadable($user, $medicalRecord, $authoredVisitId)
+        return app(MedicalRecordSheetWriteScope::class)->pageReadable($user, $authoredVisitId)
             ? $view
             : Response::denyAsNotFound();
     }

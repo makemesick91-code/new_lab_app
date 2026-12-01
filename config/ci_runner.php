@@ -977,6 +977,25 @@ return [
         // requester included), the PTM banner never describing another doctor's
         // encounter; flag OFF parity. Same `DoctorPatientScope` token.
         'tests/Feature/RME/DoctorPatientScopeAmendmentSurfacesTest.php',
+        // Rule 243 §2.12 precondition (b) for ON — the author-stamp filter on
+        // EVERY sheet: a per-visit sheet's page written during another doctor's
+        // live encounter is neither listed nor served (sequence, both image
+        // routes, version page, print; bookless patient, own mode), the writer
+        // and the exempt roles unchanged, the stamps resolved in a constant
+        // number of queries; flag OFF parity. Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeSheetPageAuthorTest.php',
+        // Rule 243 §2.12 precondition (a) for ON — the book's anchor content
+        // decided on its anchor visit: the doctor of record keeps the book's
+        // versions, the amendment, cancel and a new request after the service
+        // (WITA boundary); another doctor (own/none), a non-anchor finalizer, a
+        // soft-deleted anchor and a context-bound dual role refused, the unlinked
+        // 403 kept, Supervisor RME and flag OFF parity. Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeBookAnchorContentTest.php',
+        // Rule 243 §2.10 "Existence" (precondition for ON) — for a scoped Doctor a
+        // missing route-bound visit, sheet or page and a bare abort(404) render the
+        // scope's own 404 ("Not Found") byte for byte; flag OFF, the exempt roles
+        // and the HTML page unchanged; never a 500. Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeNotFoundBodyTest.php',
         // PR A4 (rule 243 §2.13) — with the flag ON a doctor change on a queued
         // visit or a cancel ends the former doctor's auto_visit row (reason,
         // audited ids only) and an in_progress move only follows its own doctor

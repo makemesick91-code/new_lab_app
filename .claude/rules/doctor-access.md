@@ -216,10 +216,13 @@ ceremonies and the login gate's proof mechanics belong to the sibling `.claude/r
   rule (`readableSheets()`), the consent banner and an unreadable book anchor are never named nor its content shown
   (`viewAnchorContent`), and `startBook` is the `appendPage` rule (R7-1 selector unchanged); A3b: unified RM pages
   and prescription history carry the visit scope's SQL twin, follow-up/odontogram parent links `listsVisitFor()`
-  (arrows: CC1-ADJ-1); §2.12: the book's pages follow M3.3's author stamp (sequence, page routes via
+  (arrows: CC1-ADJ-1); §2.12: every sheet's pages (book and per-visit) follow M3.3's author stamp (sequence, page routes via
   `viewHandwritingPage`, version pages, print), a sheet's versions and amendments ask `viewAnchorContent`
-  (`RmeRecordVersionService::readAbility()`; the requester too), the PTM banner describes only a readable
-  encounter. ON needs A4 and M3.3 released first. Source:
+  (`RmeRecordVersionService::readAbility()`; the requester too; the book's decided on its anchor visit, so its
+  own doctor keeps them after the service), the PTM banner describes only a readable
+  encounter; a missing record's JSON 404 body reads like the scope's ("Not Found", `notFoundFor()`), while two
+  status-code existence signals (the online-context gate, validation before the policy) stay an open owner
+  question in §2.10. ON needs A4 and M3.3 released first. Source:
   `.cursor/rules/243-rme-doctor-encounter-scope-downloads-fields.mdc` §2.
 - **AIR-DAC-44** A4, flag ON only (OFF = today): `assignRoom` moves an `in_progress` visit only into the room its own
   doctor is online in, keeping the doctor (else refused; Super Admin bound in the service); a doctor change on a queued visit or a cancel ends the former
