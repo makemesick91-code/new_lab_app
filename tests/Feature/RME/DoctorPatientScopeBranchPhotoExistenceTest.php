@@ -183,6 +183,8 @@ function dpbpRoute(string $route, ClinicVisit|int $visit): array
         'transition' => ['POST', route('rme.visits.transition', $visit), ['status' => 'not-a-status']],
         'assign room' => ['PATCH', route('rme.visits.assign-room', $visit), ['clinic_room_id' => 'x']],
         'medical record (room gate)' => ['GET', route('rme.visits.medical-record.show', $visit), []],
+        // The same URL on a placed visit that anchors its patient's book: MedicalRecordPolicy::viewWorkspace.
+        'medical record (workspace)' => ['GET', route('rme.visits.medical-record.show', $visit), []],
     };
 }
 
@@ -231,7 +233,7 @@ it('C-02 a Doctor who also holds Perawat answers another branch\'s visit as a mi
     $visit = $route === 'medical record (room gate)' ? test()->dpbpRoomlessB : test()->dpbpVisitB;
     dpbpAssertLikeMissing(dpbpDualRole(), $route, $visit);
 })->with(['flag ON' => [true], 'flag OFF' => [false]])
-    ->with(['show', 'update', 'transition', 'medical record (room gate)']);
+    ->with(['show', 'update', 'transition', 'medical record (room gate)', 'medical record (workspace)']);
 
 it('C-03 a visit of a branch that is not RME-enabled answers Owner and Supervisor RME as a missing visit', function (string $role, string $route) {
     dpbpAssertLikeMissing(userInRole($role), $route, test()->dpbpVisitN);
@@ -262,6 +264,14 @@ it('C-04 keeps every legitimate branch workflow: own branch, governance cross-br
     dpbpSend(test()->dpbpPerawat, 'PUT', route('rme.visits.update', test()->dpbpVisitA), true, ['chief_complaint' => ['x']])
         ->assertStatus(422);
 });
+
+it('C-04b a Doctor who also holds Perawat still opens the workspace and the visit of its working branch', function (bool $on) {
+    dpbpFlag(DoctorPatientScopeService::ENCOUNTER_SCOPE_FLAG, $on);
+    $dual = dpbpDualRole();
+
+    dpbpSend($dual, 'GET', route('rme.visits.show', test()->dpbpVisitA), false)->assertOk();
+    dpbpSend($dual, 'GET', route('rme.visits.medical-record.show', test()->dpbpVisitA), false)->assertOk();
+})->with(['flag ON' => [true], 'flag OFF' => [false]]);
 
 it('C-05 a record-independent refusal keeps its 403: the policy permission is asked before the branch', function () {
     // Kasir holds view_clinic_visits only: `update` is refused for its permission, in and out of its branch.

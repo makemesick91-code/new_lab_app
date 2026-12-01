@@ -69,9 +69,19 @@ class MedicalRecordPolicy
         // scope the anchor visit's own `view` asked (RmeWorkingBranchScope::allows():
         // a context-bound dual-role Doctor reads only their working branch), on
         // top of the clinical-document read scope.
-        if (! $this->canView($user)
-            || ! app(RmeWorkingBranchScope::class)->allows($user, $anchor->branch_id)
-            || ! $this->mayReadDocumentAt($user, $anchor->branch_id)) {
+        if (! $this->canView($user)) {
+            return false;
+        }
+
+        // Rule 243 §2.10 (c), owner decision 2026-12-01 (FIX TO 404) — after the
+        // record-independent permission (403 above), an anchor visit outside the
+        // working branch answers the 404 of a missing visit, exactly as the
+        // anchor's own `view` answers with the flag OFF (ClinicVisitPolicy).
+        if (! app(RmeWorkingBranchScope::class)->allows($user, $anchor->branch_id)) {
+            return $scope->visitNotFound($user, $anchor);
+        }
+
+        if (! $this->mayReadDocumentAt($user, $anchor->branch_id)) {
             return false;
         }
 
