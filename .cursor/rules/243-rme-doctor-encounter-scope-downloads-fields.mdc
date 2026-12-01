@@ -413,9 +413,13 @@ added by their own PRs.
       visit renders for the same account on the same route (the neutral "Not Found" while the encounter scope
       applies to it, otherwise the framework's "No query results for model [ClinicVisit] <key>" for the key the
       request named), so status, body and headers match, JSON and HTML. The same 404 is answered before validation
-      on `rme.visits.update`, `.transition` and `.assign-room` (`RefusesOutOfEncounterScopeBeforeValidation::
-      refuseOutOfVisitScope()`, every account), by the room gate (`EnsureVisitRoomAssigned` answers the policy's
-      `view` 404 instead of its redirect) and by the service re-assertion (`ClinicVisitService::assertVisitActor()`
+      on `rme.visits.update`, `.transition`, `.assign-room` and the three performed-treatment routes (`.store`,
+      `.declaration`, `.void`, after their unchanged flag/pilot admission 404; review 68bk F-1)
+      (`RefusesOutOfEncounterScopeBeforeValidation::refuseOutOfVisitScope()`, every account), by the room gate
+      (`EnsureVisitRoomAssigned` answers the policy's `view` 404 instead of its redirect; on the `{odontogram}`
+      routes `rme.odontograms.update` and `.finalize` it answers as that odontogram id missing,
+      `DoctorPatientScopeService::routeRecordNotFound()`, never naming the visit or its key; review 68bk F-2) and by
+      the service re-assertion (`ClinicVisitService::assertVisitActor()`
       through `ClinicVisitActorGuard::notFoundForVisit()`). With the encounter scope applying (flag ON), the RM
       workspace anchor's `MedicalRecordPolicy::viewWorkspace()` asks its permission first (403) and then answers an
       anchor visit outside the working branch with the same `visitNotFound()`, as the anchor's own `view` already
@@ -440,7 +444,7 @@ added by their own PRs.
       `DoctorPatientScope`, declared in `critical_gate_mandatory_suites`): every case compares status, headers,
       cookies and body with a missing id (JSON and HTML), plus positive controls, the kept 403s and the side-effect
       proof (no photo row, no object, no audit row, no job, no decode; for (c) a refused valid write changes no
-      visit column and writes no audit row or job), and an account without the route permission answering one 403
+      visit column and writes no audit row or job; no performed-treatment, declaration or audit row), and an account without the route permission answering one 403
       for an existing and a missing id (visit routes and the upload). Eight earlier route assertions that pinned
       the 403 now expect 404 (`ClinicVisitTest` x3, `FixClinicOpsWorkingBranchContextTest`,
       `DoctorPatientScopePostServiceWorkspaceTest`, `RmeClinicalEvidencePhotoUploadTest` CPU-07 x2 and CPU-07b).
@@ -467,6 +471,16 @@ added by their own PRs.
         permission through `*`, with 403 for an existing visit and 404 for a missing one (Super Admin reads every
         visit anyway). Branch-scope refusals in other policies (consent, invoice, medical record, odontogram,
         prescription) were not part of (c).
+      - Feature admission 404s (review 68bk, measured 2026-12-01): a bare `abort(404)` answers JSON
+        `{"message":""}` for an existing visit, while a missing id answers "No query results for model
+        [ClinicVisit] <key>", for an account the encounter scope does not apply to (with it applying both are the
+        neutral "Not Found"). Measured on the performed-treatment routes with `rme.doctor_performed_treatments` OFF
+        (the default) and for a visit outside its pilot; other flag-gated routes using the same pattern were not
+        measured. Status and HTML match; present at `e7b0540b`; not part of (c) or (d).
+      - `rme.visits.performed-treatments.void` also binds `{performedTreatment}`: on an existing, allowed visit a
+        missing child id answers that model's own 404 (binding, not a branch answer).
+      - The test comparisons mask only the key each request named, so a 404 naming another record or key fails
+        (review 68bk F-3).
       - The unlinked-doctor 403 and the two 403s of item 4 still answer for existing ids only, by design;
         FormRequests outside the four modules of (b) were not part of the question.
       Follow-up owner question (review LOW-1, LOW-2), recorded (CG-22): "Two more existence signals remain by

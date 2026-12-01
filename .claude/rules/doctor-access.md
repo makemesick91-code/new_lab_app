@@ -223,10 +223,11 @@ ceremonies and the login gate's proof mechanics belong to the sibling `.claude/r
   encounter; existence (§2.10, owner OD-243-M1 and gaps (c), (d), 2026-12-01): a missing record's 404 body reads
   like the scope's (`notFoundFor()`); the session and device gates and route `permission:`/`role:` run before
   binding (one 403 for a missing and an existing id; revises rule 222 §1.8 in part); the scope's 404 comes before
-  validation on ten write routes; a visit outside the working branch (visit and workspace policies, write requests,
-  room gate, service) and a photo upload outside the branch or patient scope (rule 242 §2: before validation,
-  nothing stored or queued) answer the 404 of a missing visit (`visitNotFound()`), flag ON and OFF; `can:` and
-  policy permissions asked after binding stay residuals. ON needs A4 and M3.3 released first. Source:
+  validation on ten write routes; a visit outside the working branch (visit and workspace policies, visit and
+  performed-treatment write requests, room gate, service) and a photo upload outside the branch or patient scope
+  (rule 242 §2: before validation, nothing stored or queued) answer the 404 of a missing visit (`visitNotFound()`;
+  on the odontogram routes of a missing odontogram), flag ON and OFF; `can:`, policy permissions asked after
+  binding and bare feature-admission 404 bodies stay residuals. ON needs A4 and M3.3 released first. Source:
   `.cursor/rules/243-rme-doctor-encounter-scope-downloads-fields.mdc` §2.
 - **AIR-DAC-44** A4, flag ON only (OFF = today): `assignRoom` moves an `in_progress` visit only into the room its own
   doctor is online in, keeping the doctor (else refused; Super Admin bound in the service); a doctor change on a queued visit or a cancel ends the former
