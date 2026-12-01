@@ -122,8 +122,8 @@ status column for progress reporting under rule 251 (`docs/governance/mandatory-
 | M1.1 | yes | rule 241, #663–#665 | yes / yes | PASS (items 7, 9) | yes |
 | M1.2 | yes | rule 241 | yes / yes | PASS (items 6, 8; front-office role) | yes |
 | M1.3 | yes | rule 241 | yes / yes | PASS (items 7, 9). Limit: the odontogram page itself was not opened; the gate message names both | yes |
-| M2.1 | **partial** | rule 243 §2, #668, #671. Two code changes that rule 243 lists as "Preconditions for ON" are still open: (a) a book amendment's requester is locked out once out of service, because `MedicalRecordPolicy::viewAnchorContent` still starts from the patient-level `view`; (b) the author-stamp filter covers only the book | no (partial) / **no** (encounter-scope flag OFF) | NOT RUN: doctor UAT is a precondition of turning the flag on | no |
-| M2.2 | **partial** | rule 243 §2; the same two open preconditions | no (partial) / **no** (same flag) | NOT RUN | no |
+| M2.1 | **partial** | rule 243 §2, #668, #671. Three code changes that rule 243 lists as preconditions for ON are still open: (a) a book amendment's requester is locked out once out of service, because `MedicalRecordPolicy::viewAnchorContent` still starts from the patient-level `view`; (b) the author-stamp filter covers only the book; (c) a visit or sheet missing from route-model binding answers JSON "No query results for model …" rather than the scope's "Not Found" (rated LOW by the 2026-11-27 gap analysis; rule 243 §2 "Known limit") | no (partial) / **no** (encounter-scope flag OFF) | NOT RUN: doctor UAT is a precondition of turning the flag on | no |
+| M2.2 | **partial** | rule 243 §2; the same three open preconditions | no (partial) / **no** (same flag) | NOT RUN | no |
 | M2.3 | yes | rules 227, 228 §5.2; the front-office single-branch part is ACCEPTED BY DESIGN, with owner confirmation not recorded | yes / yes | NOT RUN | no |
 | M2.4 | yes | rule 243 §1, #660 (not flag-gated) | yes / yes | NOT RUN | no |
 | M2.5 | yes | rule 238, #655 | yes / yes | NOT RUN | no |
@@ -155,13 +155,15 @@ status column for progress reporting under rule 251 (`docs/governance/mandatory-
 M2.2 as implemented. That gave implementation and deployment 15/20 (75.0 %) and the historical rise +65.0 pp. A
 code-level check found the two rule 243 "Preconditions for ON" still open, so both are partial. The corrected figures
 are 13/20 (65.0 %) and +55.0 pp. Active production (12/20), user acceptance (3/20) and closure (3/20) are unchanged.
-This is a correction of the count, not a regression. The owner's acknowledgement of the corrected figures is
-pending.
+This is a correction of the count, not a regression. The owner accepted the corrected figures (13/20, 13/20, active
+12/20, UAT 3/20, closure 3/20; +55.0 pp) on 2026-11-27, in the directive "PACK 59 ACCEPTANCE AND NEXT ENGINEERING
+SPRINT", recorded in Evidence Pack 60.
 
 **Remaining dependencies:**
 - **Re-runs and Phase 2:** re-test UAT items 1, 2, 4 and 5 with the front-office role; run Phase 2 (items 12–14).
 - **Missing UAT:** items for M2.3, M2.4, M2.5, M3.2 and M4.3, and the missing parts of M3.1.
-- **M2.1 and M2.2:** the two open rule 243 "Preconditions for ON", each with its test, before any flag decision.
+- **M2.1 and M2.2:** the three open rule 243 preconditions for ON, each with its test, before any flag decision. The third, (c), has been in rule 243 since #668 (2026-11-18); the ERRATUM missed it and the 2026-11-27 gap
+  analysis identified it. It does not change the counts.
 - **Flags:** separate owner decisions to enable the encounter scope (M2.1, M2.2; after the preconditions, a reviewed
   dry run and doctor UAT, rule 243 §2) and clinical photos (M4.4). A disabled feature is never counted as
   user-accepted.
