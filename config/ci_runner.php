@@ -1594,6 +1594,16 @@ return [
         // hold for a non-owner runtime. Selected by the `FoundationGovernance`
         // token in BOTH critical variants; declared so a rename cannot drop it.
         'tests/Feature/Foundation/FoundationGovernanceAuditAppendOnlyTest.php',
+        // DMS-SPN4-READY-PILOT-1 R6-B3 follow-up N5 (owner decisions OD-N5-1,
+        // OD-N5-3): the six foreign keys of trx_rme_payments restrict on update
+        // and on delete, so re-keying or hard-deleting a parent can never rewrite
+        // or erase a payment's branch, invoice, visit, patient, cashier or method
+        // with the owner's rights, also for a non-owner runtime; the migration is
+        // idempotent, drift-refusing and reverses exactly. A regression is silent:
+        // the parent change succeeds and the payment moves. Selected by the
+        // `FoundationGovernance` token in BOTH critical variants; declared so a
+        // rename cannot drop it.
+        'tests/Feature/Foundation/FoundationGovernancePaymentForeignKeyActionsTest.php',
 
         // CICD-COMPOSER-CACHE-RELEASE-GATES-1 — every GitHub-hosted job that
         // runs `composer install` restores Composer's download cache first, keyed
@@ -2059,6 +2069,16 @@ return [
         // variants; declared so it stays enforced.
         'tests/Feature/Deploy/DeployHardenR6MigratorSwitchTest.php',
 
+        // DMS-SPN4-READY-PILOT-1 R6-B4 follow-ups F-PB8-1 (design S1, owner
+        // decision D-13) and F-PB8-2: the standalone, read-only privilege
+        // verification outside a deploy (scripts/r6-privilege-verify.sh) —
+        // fail closed to CANNOT VERIFY, the runtime's empty-environment hop,
+        // a private configuration path that never touches the live cache, and
+        // the switch file's runtime role proven to be the application's actual
+        // login before any check. Selected by the `DeployHarden` token in BOTH
+        // critical variants; declared so it stays enforced.
+        'tests/Feature/Deploy/DeployHardenR6PrivilegeVerifyTest.php',
+
         // DMS-BK2-BACKUP-RELIABILITY-WSL2-RECOVERY-1 (rule 230): the BK-2
         // workstation contract the deploy preflight relies on (HDD identity
         // states, result semantics that never claim the off-server copy from
@@ -2155,6 +2175,15 @@ return [
         // digest and the read-only production collector. Selected by the `RestoreDrill` token in BOTH critical
         // variants; declared so a rename cannot drop it (needs ssh-keygen only, no PostgreSQL binary).
         'tests/Feature/Foundation/RestoreDrillEnvContractTest.php',
+        // Owner-approved (2026-12-01): the five scripts that source the environment file
+        // (deploy-vps, rollback-vps, backup-vps, restore-rehearsal, rollout-restore-drill) do
+        // it with the shell's own output discarded (a malformed line would be echoed whole,
+        // credentials included, into the root-only deploy log), still failing closed with a
+        // message that names the file, never its content; r6-migrate.sh's root probe via #721
+        // (asserted once #721 is in the base). Every sourcing line under scripts/ is
+        // inventoried. Selected by the `DeployHarden` token in BOTH critical variants;
+        // declared so it stays enforced.
+        'tests/Feature/Deploy/DeployHardenEnvSourceNoEchoTest.php',
     ],
 
     /*

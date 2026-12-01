@@ -20,18 +20,33 @@
 | variants (CG-19); declared in config/ci_runner.php critical_gate_mandatory_suites.
 */
 
+use App\Support\Database\DatabasePrivilegeCheck;
 use App\Support\Deploy\DeploymentRollbackScanner;
+use Illuminate\Filesystem\Filesystem;
 
 const R6M_LIB = 'scripts/lib/r6-migrate.sh';
 
+/** Every temporary directory a test makes is registered; afterEach removes them (CG-20; review N-4). */
 function r6mTmp(): string
 {
     $dir = sys_get_temp_dir().'/r6m-'.bin2hex(random_bytes(5));
     mkdir($dir, 0700, true);
     chmod($dir, 0700);
+    $GLOBALS['r6mTmpDirs'][] = $dir;
 
     return $dir;
 }
+
+afterEach(function () {
+    foreach ($GLOBALS['r6mTmpDirs'] ?? [] as $dir) {
+        if (is_dir($dir) && ! is_link($dir)) {
+            // A test may leave a directory without owner permissions; restore them first.
+            exec('chmod -R u+rwx '.escapeshellarg($dir).' 2>/dev/null');
+            (new Filesystem)->deleteDirectory($dir);
+        }
+    }
+    $GLOBALS['r6mTmpDirs'] = [];
+});
 
 function r6mUid(): string
 {
@@ -473,6 +488,17 @@ it('locks its fixed values against a later file that redefines them (round 3, R3
     expect($out)->toBe('/etc/dms-r6/migrator.conf');
 });
 
+it('locks the F-PB8-2 comparison functions too (review L-6)', function (string $function) {
+    $proc = proc_open(['bash', '-c', '. '.escapeshellarg(base_path('scripts/lib/runtime-privsep.sh')).'; . '.escapeshellarg(base_path(R6M_LIB)).'; dms_r6_lock_constants; eval "'.$function.'() { return 0; }" 2>/dev/null && echo REDEFINED || echo LOCKED'],
+        [1 => ['pipe', 'w']], $pipes, base_path(), ['PATH' => (string) getenv('PATH')]);
+    $out = trim((string) stream_get_contents($pipes[1]));
+    fclose($pipes[1]);
+    proc_close($proc);
+
+    expect($out)->toBe('LOCKED');
+})->with(['_dms_r6_session_identity_expected', '_dms_r6_session_identity_agrees', '_dms_r6_runtime_role_sql',
+    '_dms_r6_cached_db_url_php', '_dms_r6_cached_db_url_state', '_dms_r6_db_url_guard', '_dms_r6_effective_url_check']);
+
 // ── The migrate step ─────────────────────────────────────────────────────────
 
 const R6M_PRIVATE = 'storage/app/private';
@@ -481,17 +507,22 @@ const R6M_PRIVATE = 'storage/app/private';
 function r6mStubs(string $log, array $o = []): string
 {
     $id = 'identity='.str_repeat('a', 64);
-    $o += ['split' => 'auto', 'idMig' => $id, 'idRt' => $id, 'migrate' => 0, 'apply' => 0, 'pending' => 0, 'check' => 0,
+    $o += ['split' => 'auto', 'idMig' => $id, 'idRt' => $id, 'sessRt' => r6mSession('r6m_app_login'), 'urlState' => 'url_state=empty', 'cachedUrl' => 'cached_url=absent', 'migrate' => 0, 'apply' => 0, 'pending' => 0, 'check' => 0,
         'readEnv' => 1, 'readPrivate' => 1, 'readCode' => 0, 'socket' => 0, 'proc' => 0,
         'migIdent' => '7712|r6m_app_db|1700000000|r6m_owner|r6m_migrator'];
     $l = escapeshellarg($log);
     $split = escapeshellarg((string) $o['split']);
 
     return implode("\n", [
-        'dms_privsep_as_runtime() { local u="$1"; shift; printf "AS %s: %s\n" "$u" "$*" >> '.$l.';',
+        'dms_privsep_as_runtime() { local u="$1" a; shift; a="$*"; case "$a" in "php -r "*) a="php -r <cached-url-reader>" ;; esac; printf "AS %s: %s\n" "$u" "$a" >> '.$l.';',
         '  case "$*" in',
+        '    "php -r "*) echo '.escapeshellarg((string) $o['cachedUrl']).'; return 0 ;;',
+        '    *--url-state*) echo '.escapeshellarg((string) $o['urlState']).'; return '.($o['urlStateExit'] ?? match ($o['urlState']) {
+            'url_state=empty' => 0, 'url_state=set' => 1, default => 2
+        }).' ;;',
         '    *--split-state*) if [ '.$split.' = auto ]; then echo "split=${DMS_R6_MIGRATOR:-0}"; else echo split='.$split.'; fi; return 0 ;;',
         '    *--identity*) echo '.escapeshellarg((string) $o['idRt']).'; return 0 ;;',
+        '    *--session-identity*) echo '.escapeshellarg((string) $o['sessRt']).'; return 0 ;;',
         '    *migrate:status*) return '.$o['pending'].' ;;',
         '    *db-privilege-check*) printf "ENV owner=%s runtime=%s\n" "${DB_MIGRATE_OWNER_ROLE:-}" "${DB_PRIVILEGE_RUNTIME_ROLE:-}" >> '.$l.'; return '.$o['check'].' ;;',
         '  esac; return 0; }',
@@ -512,10 +543,16 @@ function r6mStubs(string $log, array $o = []): string
     ]);
 }
 
-function r6mSwitchOn(string $switch = '1'): string
+/** The line `foundation:db-privilege-check --session-identity` prints for a login acting as a role (F-PB8-2). */
+function r6mSession(string $login, ?string $acting = null): string
+{
+    return 'session_identity='.hash('sha256', 'r6-session-identity|'.$login.'|'.($acting ?? $login));
+}
+
+function r6mSwitchOn(string $switch = '1', string $runtimeRole = 'r6m_app_login'): string
 {
     return 'dms_r6_switch_read() { DMS_R6_MIGRATOR='.$switch.'; DMS_R6_MIGRATION_OS_USER=r6m-mig; DMS_MIGRATE_SOCKET_DIR=/run/r6m-socket; DMS_MIGRATE_PORT=5432;
-  DMS_MIGRATE_DATABASE=r6m_db; DMS_MIGRATE_USERNAME=r6m_migrator; DMS_MIGRATE_OWNER_ROLE=r6m_owner; DMS_PRIVILEGE_RUNTIME_ROLE=r6m_runtime; }';
+  DMS_MIGRATE_DATABASE=r6m_db; DMS_MIGRATE_USERNAME=r6m_migrator; DMS_MIGRATE_OWNER_ROLE=r6m_owner; DMS_PRIVILEGE_RUNTIME_ROLE='.$runtimeRole.'; }';
 }
 
 function r6mCalls(string $log): array
@@ -539,7 +576,8 @@ it('runs the caller\'s runtime migrate as the runtime user when the switch is of
     [$code, $out] = r6mRun(r6mStubs($log)."\ndms_r6_migrate rt rtgroup '' '".R6M_PRIVATE."' dms_privsep_as_runtime rt php artisan migrate --force", ['DMS_R6_SWITCH_FILE' => $dir.'/absent.conf']);
 
     expect($code)->toBe(0, $out)->and($out)->toContain('R6 migrator switch: 0')
-        ->and(r6mCalls($log))->toBe(['AS rt: php artisan foundation:db-privilege-check --split-state', 'AS rt: php artisan migrate --force']);
+        // D-16: the effective configuration's database URL is checked first; then everything as before.
+        ->and(r6mCalls($log))->toBe(['AS rt: php artisan foundation:db-privilege-check --url-state', 'AS rt: php artisan foundation:db-privilege-check --split-state', 'AS rt: php artisan migrate --force']);
 });
 
 it('proves the database identity, migrates as the migration account with only the allowlist, applies the grants, then checks as the runtime', function () {
@@ -550,13 +588,14 @@ it('proves the database identity, migrates as the migration account with only th
     $commands = r6mCommands($log);
 
     expect($code)->toBe(0, $out)->and($out)->toContain('R6 migrator switch: 1')->and($out)->toContain('GO')
-        ->and(array_slice($commands, 0, 2))->toBe(['AS rt: php artisan foundation:db-privilege-check --split-state', 'SOCKET'])
-        ->and(array_slice($commands, 2, 7))->toBe(R6M_ISOLATION)
-        ->and($commands[9])->toBe('NOPROC')
-        ->and($commands[10])->toStartWith('CHOWN -h -- r6m-mig '.$dir.'/dms-r6-migrate.')
-        ->and(array_slice($commands, 11))->toBe([
+        ->and(array_slice($commands, 0, 3))->toBe(['AS rt: php artisan foundation:db-privilege-check --url-state', 'AS rt: php artisan foundation:db-privilege-check --split-state', 'SOCKET'])
+        ->and(array_slice($commands, 3, 7))->toBe(R6M_ISOLATION)
+        ->and($commands[10])->toBe('NOPROC')
+        ->and($commands[11])->toStartWith('CHOWN -h -- r6m-mig '.$dir.'/dms-r6-migrate.')
+        ->and(array_slice($commands, 12))->toBe([
             'MIG r6m-mig: php artisan foundation:db-privilege-check --identity --database=pgsql_migrate',
             'AS rt: php artisan foundation:db-privilege-check --identity',
+            'AS rt: php artisan foundation:db-privilege-check --session-identity',
             'NOPROC',
             'MIG r6m-mig: php artisan migrate --database=pgsql_migrate --force',
             'NOPROC',
@@ -564,7 +603,7 @@ it('proves the database identity, migrates as the migration account with only th
             'NOPROC',
             'AS rt: php artisan migrate:status --pending=1',
             'AS rt: php artisan foundation:db-privilege-check',
-            'ENV owner=r6m_owner runtime=r6m_runtime',
+            'ENV owner=r6m_owner runtime=r6m_app_login',
         ]);
 
     // The migration process sees exactly the allowlist: no secret, every cache path redirected, the array store.
@@ -598,8 +637,8 @@ it('stops the deploy before smoke on every failure of the migrate step, and leav
     'the migration fails' => [['migrate' => 1], 'failed (exit 1)', 'NOPROC'],
     'the grants fail' => [['apply' => 1], 'failed (exit 1)', 'NOPROC'],
     'a migration still pending for the runtime' => [['pending' => 1], 'still has pending migrations', 'AS rt: php artisan migrate:status --pending=1'],
-    'drift (exit 1)' => [['check' => 1], 'does not match the role separation', 'ENV owner=r6m_owner runtime=r6m_runtime'],
-    'cannot verify (exit 2)' => [['check' => 2], 'does not match the role separation', 'ENV owner=r6m_owner runtime=r6m_runtime'],
+    'drift (exit 1)' => [['check' => 1], 'does not match the role separation', 'ENV owner=r6m_owner runtime=r6m_app_login'],
+    'cannot verify (exit 2)' => [['check' => 2], 'does not match the role separation', 'ENV owner=r6m_owner runtime=r6m_app_login'],
 ]);
 
 it('refuses before migrating when the switch disagrees with the database (OD-R6-2 v5 A4)', function (string $switch, string $split, string $reason) {
@@ -608,7 +647,8 @@ it('refuses before migrating when the switch disagrees with the database (OD-R6-
     [$code, $out] = r6mRun(r6mStubs($log, ['split' => $split])."\n".r6mSwitchOn($switch)."\ndms_r6_migrate rt rtgroup '' '".R6M_PRIVATE."' php artisan migrate --force", ['DMS_R6_CACHE_ROOT' => $dir]);
 
     expect($code)->toBe(1, $out)->and($out)->toContain($reason)->and($out)->toContain('NOT GO')
-        ->and(r6mCalls($log))->toBe(['AS rt: php artisan foundation:db-privilege-check --split-state']);
+        // D-16's effective-URL check comes first, then the split probe refuses.
+        ->and(r6mCalls($log))->toBe(['AS rt: php artisan foundation:db-privilege-check --url-state', 'AS rt: php artisan foundation:db-privilege-check --split-state']);
 })->with([
     'switch off, database split' => ['0', '1', 'the migrator switch is off but the database is already split'],
     'switch on, database not split' => ['1', '0', 'the migrator switch is on but the database is not split yet'],
@@ -623,7 +663,7 @@ it('refuses before migrating when the switch disagrees with the database (OD-R6-
  * with $identity and anything else with $answer (exit $exit); and an environment
  * file in $envDir (default $dir) with the runtime's synthetic database identity.
  */
-function r6mPsql(string $dir, string $answer, int $exit = 0, ?string $envDir = null, string $identity = '7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', string $sessions = '0'): string
+function r6mPsql(string $dir, string $answer, int $exit = 0, ?string $envDir = null, string $identity = '7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', string $sessions = '0', string $role = 'true', string $envExtra = ''): string
 {
     // Returned: the pinned client directory (DMS_R6_PG_BINDIR); the client is never found through PATH (rule 235).
     @mkdir($dir.'/bin', 0700);
@@ -635,6 +675,7 @@ function r6mPsql(string $dir, string $answer, int $exit = 0, ?string $envDir = n
         'sql="$(cat)"',
         'printf \'%s\\n\' "$sql" >> '.escapeshellarg($dir.'/psql-sql.log'),
         'case "$sql" in',
+        '  *r6-runtime-role*) printf \'%s\\n\' '.escapeshellarg($role).' ;;',
         '  *pg_control_system*) printf \'%s\\n\' '.escapeshellarg($identity).' ;;',
         '  *pg_stat_activity*) printf \'%s\\n\' '.escapeshellarg($sessions).' ;;',
         '  *) printf \'%s\\n\' '.escapeshellarg($answer).' ;;',
@@ -642,7 +683,10 @@ function r6mPsql(string $dir, string $answer, int $exit = 0, ?string $envDir = n
         'exit '.$exit,
     ])."\n");
     chmod($dir.'/bin/psql', 0755);
-    file_put_contents(($envDir ?? $dir).'/.env', "DB_HOST=127.0.0.1\nDB_PORT=5432\nDB_DATABASE=r6m_app_db\nDB_USERNAME=r6m_app_login\nDB_PASSWORD=r6m-secret-password\nPGSSLMODE=require\n");
+    $env = "DB_HOST=127.0.0.1\nDB_PORT=5432\nDB_DATABASE=r6m_app_db\nDB_USERNAME=r6m_app_login\nDB_PASSWORD=r6m-secret-password\nPGSSLMODE=require\n";
+    // A UTF-8 byte-order mark only means something on line 1.
+    $env = str_starts_with($envExtra, "\xEF\xBB\xBF") ? $envExtra.$env : $env.$envExtra;
+    file_put_contents(($envDir ?? $dir).'/.env', $env);
     chmod(($envDir ?? $dir).'/.env', 0640);
 
     return $dir.'/bin';
@@ -663,7 +707,8 @@ it('probes the split state read-only before the first mutation without applicati
         ->and($env)->not->toContain('PGSSLMODE')
         ->and($argv)->not->toContain('r6m_app')->and($argv)->not->toContain('r6m-secret')
         // No application code ran: nothing went through the runtime stand-in.
-        ->and(array_filter(r6mCalls($log), fn (string $c) => str_starts_with($c, 'AS ')))->toBe([]);
+        // (the D-16 cached-configuration reader is inline PHP, not application code)
+        ->and(array_filter(r6mCalls($log), fn (string $c) => str_starts_with($c, 'AS ') && $c !== 'AS rt: php -r <cached-url-reader>'))->toBe([]);
     if ($reason === null) {
         expect($code)->toBe(0, $out)->and($out)->toContain('the database state agrees');
     } else {
@@ -701,12 +746,13 @@ it('checks the migration connection itself in the preflight: same instance and d
     [$code, $out] = r6mRun(r6mStubs($log, ['migIdent' => $migIdent])."\n".r6mSwitchOn()."\ndms_r6_preflight rt rtgroup '' '".R6M_PRIVATE."'", ['DMS_R6_PG_BINDIR' => $path], $dir);
     $commands = r6mCommands($log);
 
-    expect(array_slice($commands, 0, 2))->toBe(['SOCKET', 'NOPROC'])
-        ->and(array_slice($commands, 2, 7))->toBe(R6M_ISOLATION)
-        ->and($commands[9])->toStartWith('MIG r6m-mig: '.$path.'/psql -X -A -t -q -v ON_ERROR_STOP=1 -c ')
+    // D-16: the live compiled configuration's URL is read first (inline PHP as the runtime), then as before.
+    expect(array_slice($commands, 0, 3))->toBe(['AS rt: php -r <cached-url-reader>', 'SOCKET', 'NOPROC'])
+        ->and(array_slice($commands, 3, 7))->toBe(R6M_ISOLATION)
+        ->and($commands[10])->toStartWith('MIG r6m-mig: '.$path.'/psql -X -A -t -q -v ON_ERROR_STOP=1 -c ')
         // The connection values travel in the environment, never on psql's command line.
-        ->and(explode(' | ', r6mCalls($log)[9])[1])->toBe('PATH PGHOST PGPORT PGDATABASE PGUSER PGCONNECT_TIMEOUT PGOPTIONS')
-        ->and($commands[9])->not->toContain('r6m_owner')->and($commands[9])->not->toContain('r6m_migrator')
+        ->and(explode(' | ', r6mCalls($log)[10])[1])->toBe('PATH PGHOST PGPORT PGDATABASE PGUSER PGCONNECT_TIMEOUT PGOPTIONS')
+        ->and($commands[10])->not->toContain('r6m_owner')->and($commands[10])->not->toContain('r6m_migrator')
         // …and they say what pgsql_migrate will do: log in as the migration login, act as the owner role, read-only.
         ->and((string) file_get_contents($log.'.allow'))->toContain('PGUSER=r6m_migrator')
         ->and((string) file_get_contents($log.'.allow'))->toContain('PGOPTIONS=-c role=r6m_owner -c default_transaction_read_only=on');
@@ -745,7 +791,8 @@ it('never runs an environment file it must not trust: the trust check comes befo
     chmod($dir.'/.env', 0666);
     [$code, $out] = r6mRun(r6mStubs($log)."\n".r6mSwitchOn('0')."\ndms_r6_preflight rt rtgroup '' ''", ['DMS_R6_PG_BINDIR' => $path], $dir);
 
-    expect($code)->toBe(1, $out)->and($out)->toContain('root will not source it')->and($out)->toContain('cannot be determined')
+    // D-16: the guard's trusted read comes first now and refuses before any probe.
+    expect($code)->toBe(1, $out)->and($out)->toContain('root will not source it')->and($out)->toContain('cannot be checked for DB_URL')
         ->and(is_file($dir.'/pwned'))->toBeFalse()->and(is_file($dir.'/psql-env.log'))->toBeFalse();
 });
 
@@ -1355,4 +1402,216 @@ it('passes a clean cache tree and refuses a symlinked one in the preflight (F-1,
 })->with([
     'deploy' => ['scripts/deploy-vps.sh', 1],
     'rollback' => ['scripts/rollback-vps.sh', 2],
+]);
+
+// ── F-PB8-2 (OD-R6-2 v11 §4.2 item 16): the switch file's runtime role must be the runtime's ACTUAL login ──
+
+it('refuses in the migrate step, before migrating and before any grant, when the switch file\'s runtime role is not the application\'s login acting as itself (F-PB8-2)', function (string $session, string $reason) {
+    $dir = r6mTmp();
+    $log = $dir.'/calls.log';
+    [$code, $out] = r6mRun(r6mStubs($log, ['sessRt' => $session])."\n".r6mSwitchOn()."\ndms_r6_migrate rt rtgroup '' '".R6M_PRIVATE."' php artisan migrate --force", ['DMS_R6_CACHE_ROOT' => $dir]);
+    $commands = r6mCommands($log);
+
+    expect($code)->toBe(1, $out)->and($out)->toContain($reason)
+        ->and($out)->toContain('refused before migrating and before any grant')->and($out)->toContain('NOT GO')
+        // No value crosses into the log or the output.
+        ->and($out)->not->toContain('r6m_')
+        ->and(end($commands))->toBe('AS rt: php artisan foundation:db-privilege-check --session-identity')
+        // Nothing migrated, nothing granted, no cache directory left.
+        ->and(array_filter($commands, fn (string $c) => str_contains($c, 'migrate --database=pgsql_migrate') || str_contains($c, 'db-privilege-apply')))->toBe([])
+        ->and(glob($dir.'/dms-r6-migrate.*'))->toBe([]);
+})->with([
+    'another login (a wrong but plain role name in the switch file)' => [r6mSession('r6m_other_login'), 'is not the application\'s actual database login acting as itself'],
+    'the right login acting under SET ROLE (a per-role `role` default)' => [r6mSession('r6m_app_login', 'r6m_owner'), 'is not the application\'s actual database login acting as itself'],
+    'the switch role, reached only through SET ROLE from another login' => [r6mSession('r6m_other_login', 'r6m_app_login'), 'is not the application\'s actual database login acting as itself'],
+    'no answer' => ['session_identity=unknown', 'cannot be determined'],
+    'an error line instead of an answer' => ['SQLSTATE[08006] connection to server failed', 'cannot be determined'],
+    'nothing at all' => ['', 'cannot be determined'],
+]);
+
+it('proves the runtime role in the preflight without application code, in SQL, before the migration connection is checked (F-PB8-2; review L-1, L-2)', function (string $role, string $envExtra, string $runtimeRole, ?string $reason, bool $probed) {
+    $dir = r6mTmp();
+    $log = $dir.'/calls.log';
+    $path = r6mPsql($dir, '1', 0, null, '7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', '0', $role, $envExtra);
+    [$code, $out] = r6mRun(r6mStubs($log)."\n".r6mSwitchOn('1', $runtimeRole)."\ndms_r6_preflight rt rtgroup '' '".R6M_PRIVATE."'", ['DMS_R6_PG_BINDIR' => $path], $dir);
+    $commands = r6mCommands($log);
+    $migPsql = array_filter($commands, fn (string $c) => str_starts_with($c, 'MIG r6m-mig: '.$path.'/psql'));
+    $sql = is_file($dir.'/psql-sql.log') ? (string) file_get_contents($dir.'/psql-sql.log') : '';
+
+    // No application code ran.
+    expect(array_filter($commands, fn (string $c) => str_starts_with($c, 'AS ') && $c !== 'AS rt: php -r <cached-url-reader>'))->toBe([]);
+    if ($probed) {
+        // The root-run, read-only runtime probe: the environment file's login; the expected name travels
+        // on stdin as a psql variable, never on a command line, and the comparison is one SQL boolean.
+        expect((string) file_get_contents($dir.'/psql-env.log'))->toContain('PGUSER=r6m_app_login')->toContain('default_transaction_read_only=on')
+            ->and((string) file_get_contents($dir.'/psql-argv.log'))->not->toContain('r6m_app_login')
+            ->and($sql)->toContain("\\set r6_expected 'r6m_app_login'")
+            ->and($sql)->toContain("session_user::text = :'r6_expected'");
+    } else {
+        expect($sql)->not->toContain('r6-runtime-role');
+    }
+    if ($reason === null) {
+        expect($code)->toBe(0, $out)->and($migPsql)->not->toBe([]);
+    } else {
+        expect($code)->toBe(1, $out)->and($out)->toContain($reason)->and($out)->toContain('refused before the first mutation')
+            ->and($out)->not->toContain('r6m_')->and($out)->not->toContain('r6m-url-secret')
+            // Refused before the migration connection check and the split probe.
+            ->and($migPsql)->toBe([])->and($out)->not->toContain('the database state agrees');
+    }
+})->with([
+    'true: the switch role is the login, acting as itself' => ['true', '', 'r6m_app_login', null, true],
+    'false: another login, a role default or SET ROLE' => ['false', '', 'r6m_app_login', 'is not the runtime\'s actual database login acting as itself', true],
+    'a second line (a forged answer)' => ["true\nfalse", '', 'r6m_app_login', 'cannot be determined', true],
+    'a non-boolean answer' => ['7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', '', 'r6m_app_login', 'cannot be determined', true],
+    'no answer' => ['', '', 'r6m_app_login', 'cannot be determined', true],
+    'the environment file sets DB_URL (L-2)' => ['true', "DB_URL=pgsql://r6m_other:r6m-url-secret@127.0.0.1/r6m_app_db\n", 'r6m_app_login', 'has a DB_URL line that is not a bare empty assignment', false],
+    'DB_URL with spaces around =, which the shell does not assign but phpdotenv does (N-1)' => ['true', "DB_URL = pgsql://r6m_other:r6m-url-secret@127.0.0.1/r6m_app_db\n", 'r6m_app_login', 'has a DB_URL line that is not a bare empty assignment', false],
+    'an exported, indented DB_URL with spaces (N-1)' => ['true', "  export DB_URL  =\tpgsql://r6m_other:r6m-url-secret@127.0.0.1/r6m_app_db\n", 'r6m_app_login', 'has a DB_URL line that is not a bare empty assignment', false],
+    'an empty DB_URL passes (N-1)' => ['true', "DB_URL=\n", 'r6m_app_login', null, true],
+    'an empty DB_URL with spaces passes (N-1)' => ['true', "DB_URL =  \n", 'r6m_app_login', null, true],
+    'environment-file keys named like the probe\'s locals change nothing (N-5)' => ['true', "mode=off\npsql_bin=/bin/true\nsql=\"select 'true'\"\nfd=0\n", 'r6m_app_login', null, true],
+    'an environment-file key that would overwrite the probe\'s read-only copies refuses (N-5, fail closed)' => ['true', "_r6_mode=off\n", 'r6m_app_login', 'cannot be checked for DB_URL', false],
+    'a switch role that is not a plain role name' => ['true', '', 'R6M.App-Login', 'is not a plain role name', false],
+]);
+
+it('refuses an answer of true when the probe itself failed (review N-3)', function (int $exit) {
+    $dir = r6mTmp();
+    $log = $dir.'/calls.log';
+    $path = r6mPsql($dir, '1', $exit);
+    [$code, $out] = r6mRun(r6mStubs($log)."\n".r6mSwitchOn()."\ndms_r6_preflight rt rtgroup '' '".R6M_PRIVATE."'", ['DMS_R6_PG_BINDIR' => $path], $dir);
+
+    expect($code)->toBe(1, $out)->and($out)->toContain('the runtime\'s database login cannot be determined')
+        ->and($out)->toContain('refused before the first mutation')->and($out)->not->toContain('the database state agrees');
+})->with(['exit 1' => [1], 'exit 2' => [2], 'exit 3 (no connection)' => [3]]);
+
+it('computes the same session digest in the shell as the application prints (F-PB8-2)', function () {
+    [$code, $out] = r6mRun('_dms_r6_session_identity_expected r6m_app_login');
+
+    expect($code)->toBe(0, $out)
+        ->and('session_identity='.trim($out))->toBe(r6mSession('r6m_app_login'))
+        ->and(trim($out))->toBe(DatabasePrivilegeCheck::sessionIdentityDigest('r6m_app_login', 'r6m_app_login'));
+});
+
+// ── D-16 (owner-approved, 2026-11-30): no database URL in the routine deploy, whatever the switch ──
+
+it('refuses a database URL before the first mutation, whatever the switch, without printing it (D-16)', function (string $switch, string $envExtra, string $rootEnv, string $cached, ?string $reason) {
+    $dir = r6mTmp();
+    $log = $dir.'/calls.log';
+    $path = r6mPsql($dir, $switch === '1' ? '1' : '0', 0, null, '7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', '0', 'true', $envExtra);
+    [$code, $out] = r6mRun($rootEnv.r6mStubs($log, ['cachedUrl' => $cached])."\n".r6mSwitchOn($switch)."\ndms_r6_preflight rt rtgroup '' '".R6M_PRIVATE."'", ['DMS_R6_PG_BINDIR' => $path], $dir);
+    $sql = is_file($dir.'/psql-sql.log') ? (string) file_get_contents($dir.'/psql-sql.log') : '';
+
+    // Never a value: not the URL, not its password.
+    expect($out)->not->toContain('r6m-url-secret')->and($out)->not->toContain('pgsql://');
+    if ($reason === null) {
+        expect($code)->toBe(0, $out)->and($out)->toContain('the database state agrees');
+    } else {
+        expect($code)->toBe(1, $out)->and($out)->toContain($reason)->and($out)->toContain('(D-16) — refused before the first mutation — NOT GO')
+            // Refused before anything is probed: no query ran.
+            ->and($sql)->toBe('');
+    }
+})->with(function () {
+    $url = 'pgsql://r6m_other:r6m-url-secret@127.0.0.1/r6m_app_db';
+    $rows = [];
+    foreach (['0', '1'] as $sw) {
+        $rows += [
+            "switch {$sw}: a plain DB_URL line" => [$sw, "DB_URL={$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: spaces around = (phpdotenv reads it, the shell does not)" => [$sw, "DB_URL = {$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: an exported, indented line" => [$sw, "  export DB_URL={$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a double-quoted value" => [$sw, "DB_URL=\"{$url}\"\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a single-quoted value" => [$sw, "DB_URL='{$url}'\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: DB_URL in the deploy's own process environment" => [$sw, '', "export DB_URL='{$url}'\n", 'cached_url=absent', 'the deploy\'s own environment sets DB_URL'],
+            "switch {$sw}: a live compiled configuration carrying a URL" => [$sw, '', '', 'cached_url=set', 'the live compiled configuration carries a database URL'],
+            "switch {$sw}: a live compiled configuration that cannot be read" => [$sw, '', '', 'cached_url=unknown', 'the live compiled configuration cannot be checked for a database URL'],
+            "switch {$sw}: a double-quoted name" => [$sw, "\"DB_URL\"={$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a single-quoted name" => [$sw, "'DB_URL'={$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: an indented, double-quoted name with spaces" => [$sw, "  \"DB_URL\" = {$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a byte-order mark before DB_URL on line 1 (C locale)" => [$sw, "\xEF\xBB\xBFDB_URL={$url}\n", "export LC_ALL=C\n", 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a byte-order mark before DB_URL on line 1 (UTF-8 locale)" => [$sw, "\xEF\xBB\xBFDB_URL={$url}\n", "export LC_ALL=C.UTF-8\n", 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a quote mismatch the shell sources cleanly while phpdotenv sets DB_URL" => [$sw, "APP_NAME=it's\n\"DB_URL\"={$url}\nAPP_TAG=v1'\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a shell-only assignment after another (FOO=1 DB_URL=…)" => [$sw, "FOO=1 DB_URL={$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment, or sets DB_URL'],
+            "switch {$sw}: a shell-only declare -x" => [$sw, "declare -x DB_URL={$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment, or sets DB_URL'],
+            "switch {$sw}: a quoted empty value refuses (fail closed)" => [$sw, "DB_URL=\"\"\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a single-quoted empty value refuses (fail closed)" => [$sw, "DB_URL=''\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a comment after = refuses (fail closed)" => [$sw, "DB_URL= # none\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: null refuses (fail closed)" => [$sw, "DB_URL=null\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a CRLF empty line refuses (the shell assigns a carriage return)" => [$sw, "DB_URL=\r\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment, or sets DB_URL'],
+            "switch {$sw}: a malformed line the shell would echo whole is never printed (it sets no DB_URL: passes)" => [$sw, "APP_X=a)r6m-url-secret\n", '', 'cached_url=absent', null],
+            "switch {$sw}: a DB_URL after a bare carriage return (phpdotenv breaks lines there)" => [$sw, "APP_X=1\rDB_URL={$url}\n", '', 'cached_url=absent', 'has a DB_URL line that is not a bare empty assignment'],
+            "switch {$sw}: a value that runs a command never prints it (it sets no DB_URL: passes)" => [$sw, "APP_X=1 echo r6m-url-secret\n", '', 'cached_url=absent', null],
+            "switch {$sw}: a bare empty DB_URL with spaces passes" => [$sw, "DB_URL =   \n", '', 'cached_url=empty', null],
+            "switch {$sw}: an empty DB_URL= passes" => [$sw, "DB_URL=\n", '', 'cached_url=empty', null],
+            "switch {$sw}: no DB_URL at all (an ordinary release) passes" => [$sw, '', '', 'cached_url=absent', null],
+            "switch {$sw}: no DB_URL, a compiled configuration without a URL passes" => [$sw, '', '', 'cached_url=empty', null],
+        ];
+    }
+
+    return $rows;
+});
+
+it('refuses a database URL in the effective configuration in the migrate step, before migrating, whatever the switch (D-16)', function (string $switch, string $rootEnv, string $urlState, string $reason) {
+    $dir = r6mTmp();
+    $log = $dir.'/calls.log';
+    // `answer|exit` overrides the stand-in's exit code (otherwise 0 empty, 1 set, 2 anything else).
+    [$answer, $exit] = array_pad(explode('|', $urlState, 2), 2, null);
+    $o = ['urlState' => $answer] + ($exit === null ? [] : ['urlStateExit' => (int) $exit]);
+    [$code, $out] = r6mRun($rootEnv.r6mStubs($log, $o)."\n".r6mSwitchOn($switch)."\ndms_r6_migrate rt rtgroup '' '".R6M_PRIVATE."' dms_privsep_as_runtime rt php artisan migrate --force", ['DMS_R6_CACHE_ROOT' => $dir]);
+    $commands = r6mCommands($log);
+
+    expect($code)->toBe(1, $out)->and($out)->toContain($reason)->and($out)->toContain('(D-16) — refused before migrating — NOT GO')
+        ->and($out)->not->toContain('r6m-url-secret')
+        // Nothing after the check ran: no split probe, no migration, no grant.
+        ->and(array_filter($commands, fn (string $c) => str_contains($c, 'split-state') || str_contains($c, 'migrate') && ! str_contains($c, 'url-state') || str_contains($c, 'db-privilege-apply')))->toBe([])
+        ->and(glob($dir.'/dms-r6-migrate.*'))->toBe([]);
+})->with([
+    'switch 0: the effective configuration has a URL' => ['0', '', 'url_state=set', 'the application\'s effective configuration carries a database URL'],
+    'switch 1: the effective configuration has a URL' => ['1', '', 'url_state=set', 'the application\'s effective configuration carries a database URL'],
+    'switch 0: no answer' => ['0', '', 'url_state=unknown', 'the application\'s effective database URL cannot be determined'],
+    'switch 0: an empty answer from a failed command (exit 2) refuses' => ['0', '', 'url_state=empty|2', 'the application\'s effective database URL cannot be determined'],
+    'switch 0: an error instead of an answer' => ['0', '', 'In Connection.php line 1:', 'the application\'s effective database URL cannot be determined'],
+    'switch 0: DB_URL in the shell after the environment file is read' => ['0', "export DB_URL='pgsql://x:r6m-url-secret@h/d'\n", 'url_state=empty', 'the deploy\'s environment sets DB_URL after the environment file is read'],
+]);
+
+it('reads the live compiled configuration as the runtime with inline PHP and never prints the URL (D-16)', function (string $config, string $expected) {
+    $dir = r6mTmp();
+    mkdir($dir.'/bootstrap/cache', 0700, true);
+    if ($config !== '') {
+        file_put_contents($dir.'/bootstrap/cache/config.php', $config);
+    }
+    // The runtime is this test user: the real hop runs the reader directly (no uid switch).
+    [$code, $out] = r6mRun('_dms_r6_cached_db_url_state "$(id -un)"', [], $dir);
+
+    expect($code)->toBe(0, $out)->and(trim($out))->toBe($expected)->and($out)->not->toContain('r6m-url-secret');
+})->with([
+    'absent' => ['', 'cached_url=absent'],
+    'a null url' => ["<?php return ['database' => ['default' => 'pgsql', 'connections' => ['pgsql' => ['url' => null]]]];", 'cached_url=empty'],
+    'an empty url' => ["<?php return ['database' => ['default' => 'pgsql', 'connections' => ['pgsql' => ['url' => '']]]];", 'cached_url=empty'],
+    'a pgsql url' => ["<?php return ['database' => ['default' => 'pgsql', 'connections' => ['pgsql' => ['url' => 'pgsql://u:r6m-url-secret@h/d']]]];", 'cached_url=set'],
+    'the default connection\'s url' => ["<?php return ['database' => ['default' => 'other', 'connections' => ['pgsql' => ['url' => null], 'other' => ['url' => 'x://r6m-url-secret']]]];", 'cached_url=set'],
+    'a pgsql url while another connection is the default' => ["<?php return ['database' => ['default' => 'sqlite', 'connections' => ['sqlite' => ['url' => null], 'pgsql' => ['url' => 'pgsql://u:r6m-url-secret@h/d']]]];", 'cached_url=set'],
+    'a file that throws' => ["<?php throw new RuntimeException('r6m-url-secret');", 'cached_url=unknown'],
+    'a file that does not parse' => ['<?php this is not php', 'cached_url=unknown'],
+    'not a configuration array' => ['<?php return 5;', 'cached_url=unknown'],
+]);
+
+it('refuses a rollback below R6-B4 that would need the split probe while the environment file sets DB_URL (D-16)', function () {
+    [$repo, $old] = r6mRepo();
+    $dir = r6mTmp();
+    $path = r6mPsql($dir, '0', 0, $repo, '7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', '0', 'true', "DB_URL = pgsql://x:r6m-url-secret@h/d\n");
+    [$code, $out] = r6mRun('dms_r6_rollback_guard '.escapeshellarg($old).' rt', ['DMS_R6_PG_BINDIR' => $path, 'DMS_R6_SWITCH_FILE' => $dir.'/absent.conf'], $repo);
+
+    expect($code)->toBe(1, $out)->and($out)->toContain('the environment has a DB_URL line that is not a bare empty assignment, or sets DB_URL, so the split-state probe cannot prove the application\'s login (D-16)')
+        ->and($out)->toContain('cannot be determined')->and($out)->not->toContain('r6m-url-secret')
+        ->and(is_file($dir.'/psql-sql.log'))->toBeFalse();
+});
+
+it('ends each guard refusal with the caller\'s context: NOT GO in the deploy, CANNOT VERIFY in the verification (verify review, LOW-3)', function (?string $ctx, string $expected, string $absent) {
+    $dir = r6mTmp();
+    r6mPsql($dir, '0', 0, null, '7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', '0', 'true', "DB_URL=pgsql://x:r6m-url-secret@h/d\n");
+    [$code, $out] = r6mRun('_dms_r6_db_url_guard rt'.($ctx === null ? '' : ' '.escapeshellarg($ctx)), [], $dir);
+
+    expect($code)->toBe(1, $out)->and($out)->toContain($expected)->and($out)->not->toContain($absent)->and($out)->not->toContain('r6m-url-secret');
+})->with([
+    'the deploy (default)' => [null, '(D-16) — refused before the first mutation — NOT GO', 'CANNOT VERIFY'],
+    'the verification' => ['the verification is not run — CANNOT VERIFY', '(D-16) — the verification is not run — CANNOT VERIFY', 'NOT GO'],
 ]);
