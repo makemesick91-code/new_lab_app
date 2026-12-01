@@ -663,8 +663,10 @@ final class RmeAmendmentService
     /**
      * May this account read the record at all (MedicalRecordPolicy / OdontogramPolicy
      * `view`)? Rule 243 §2.11 — its CONTENT (RmeRecordVersionService::readAbility()):
-     * under the doctor encounter scope a book anchored to a visit the doctor may
-     * not read is "not found" here; exactly `view` otherwise.
+     * under the doctor encounter scope the book is decided on its anchor visit
+     * (rule 243 §2.12 (a)): a book anchored to a visit the doctor may not read is
+     * "not found" here, and the doctor whose own visit anchors it still sees it
+     * after the service; exactly `view` otherwise.
      */
     public function maySeeSubject(User $user, MedicalRecord|Odontogram $subject): bool
     {
@@ -1082,10 +1084,15 @@ final class RmeAmendmentService
      * page of the patient's book, §5.5), the ones $user may open: while the
      * encounter scope applies to the reader, a page is kept only when its own
      * route would serve it (MedicalRecordPolicy::viewHandwritingPage: the page's
-     * sheet readable, and a book page's authoring encounter readable), so the
+     * sheet readable, and a stamped page's authoring encounter readable, on the
+     * book and on a per-visit sheet alike — §2.12 (b)), so the
      * version page never lists a page another doctor wrote during an encounter
-     * the reader may not read. Every page, unchanged, otherwise. One lookup per
-     * distinct sheet.
+     * the reader may not read. Every page, unchanged, otherwise. Each row is
+     * decided by its own stamp, as its image route decides it (viewHandwritingPage
+     * = the sheet's `view` and pageReadable() of the row's author): one lookup and
+     * one `view` per distinct sheet, and ONE visit query for every stamped row
+     * (MedicalRecordSheetWriteScope::unreadableAuthors(), the readable-visit
+     * lookup unreadablePages() uses), whatever the page count.
      *
      * @param  list<array<string, mixed>>  $pages
      * @return list<array<string, mixed>>
@@ -1096,15 +1103,24 @@ final class RmeAmendmentService
             return $pages;
         }
 
+        $authorOf = static fn (array $page): ?int => isset($page['authored_clinic_visit_id']) ? (int) $page['authored_clinic_visit_id'] : null;
+        $unreadable = array_flip(app(MedicalRecordSheetWriteScope::class)->unreadableAuthors(
+            $user,
+            array_values(array_filter(array_map($authorOf, $pages), static fn (?int $id): bool => $id !== null)),
+        ));
         $sheets = [];
 
-        return array_values(array_filter($pages, function (array $page) use ($user, &$sheets): bool {
+        return array_values(array_filter($pages, function (array $page) use ($user, &$sheets, $authorOf, $unreadable): bool {
             $sheetId = (int) ($page['medical_record_id'] ?? 0);
-            $sheets[$sheetId] ??= $this->amendments->findSubject(RmeRecordVersion::SUBJECT_MEDICAL_RECORD, $sheetId) ?? false;
-            $author = isset($page['authored_clinic_visit_id']) ? (int) $page['authored_clinic_visit_id'] : null;
 
-            return $sheets[$sheetId] instanceof MedicalRecord
-                && Gate::forUser($user)->allows('viewHandwritingPage', [$sheets[$sheetId], $author]);
+            if (! array_key_exists($sheetId, $sheets)) {
+                $sheet = $this->amendments->findSubject(RmeRecordVersion::SUBJECT_MEDICAL_RECORD, $sheetId);
+                $sheets[$sheetId] = $sheet instanceof MedicalRecord && Gate::forUser($user)->allows('view', $sheet);
+            }
+
+            $author = $authorOf($page);
+
+            return $sheets[$sheetId] && ($author === null || ! isset($unreadable[$author]));
         }));
     }
 
@@ -1190,10 +1206,10 @@ final class RmeAmendmentService
      * Rule 240 §9.5 — a sheet's RM pages as the RME print ($embedBinary) or the
      * cashier's clinical summary shows them, with its correction pointers, both
      * as this viewer may read their labels. The views print these as given.
-     * Rule 243 §2.8 — under the doctor encounter scope, a page of the BOOK that
+     * Rule 243 §2.8 and §2.12 (b) — under the doctor encounter scope, a page that
      * another doctor wrote during an encounter the viewer may not read is not
-     * printed (MedicalRecordSheetWriteScope::readableBookPages(); unchanged with
-     * the flag OFF).
+     * printed, on the book and on a per-visit sheet alike
+     * (MedicalRecordSheetWriteScope::readablePages(); unchanged with the flag OFF).
      *
      * @return array{rmPagesForReader: Collection<int|string, array<string, mixed>>, correctionPointersForReader: list<string>}
      */
@@ -1204,8 +1220,7 @@ final class RmeAmendmentService
         }
 
         $pages = $sheet->orderedHandwritingPages($embedBinary)->filter(fn (array $page): bool => (bool) $page['has_content']);
-        $sheetScope = app(MedicalRecordSheetWriteScope::class);
-        $pages = $sheetScope->readableBookPages($viewer, $sheet, $pages, $sheetScope->scopedBookId($viewer, (int) $sheet->patient_id));
+        $pages = app(MedicalRecordSheetWriteScope::class)->readablePages($viewer, $sheet, $pages);
 
         return [
             'rmPagesForReader' => $this->correctionPagesFor($viewer, $pages),

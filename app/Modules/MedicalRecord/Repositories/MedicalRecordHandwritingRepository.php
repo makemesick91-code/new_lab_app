@@ -208,22 +208,28 @@ class MedicalRecordHandwritingRepository implements MedicalRecordHandwritingRepo
         return MedicalRecordHandwritingPage::query()->where('rme_amendment_id', $amendmentId)->first();
     }
 
-    public function pageAuthors(int $medicalRecordId): array
+    public function pageAuthorsFor(array $medicalRecordIds): array
     {
+        $ids = array_values(array_unique(array_map('intval', $medicalRecordIds)));
+
+        if ($ids === []) {
+            return [];
+        }
+
         $authors = [];
 
         foreach (MedicalRecordHandwriting::query()
-            ->where('medical_record_id', $medicalRecordId)
+            ->whereIn('medical_record_id', $ids)
             ->whereNotNull('authored_clinic_visit_id')
-            ->pluck('authored_clinic_visit_id') as $visitId) {
-            $authors[1][] = (int) $visitId;
+            ->get(['medical_record_id', 'authored_clinic_visit_id']) as $row) {
+            $authors[(int) $row->medical_record_id][1][] = (int) $row->authored_clinic_visit_id;
         }
 
         foreach (MedicalRecordHandwritingPage::query()
-            ->where('medical_record_id', $medicalRecordId)
+            ->whereIn('medical_record_id', $ids)
             ->whereNotNull('authored_clinic_visit_id')
-            ->get(['page_number', 'authored_clinic_visit_id']) as $row) {
-            $authors[(int) $row->page_number][] = (int) $row->authored_clinic_visit_id;
+            ->get(['medical_record_id', 'page_number', 'authored_clinic_visit_id']) as $row) {
+            $authors[(int) $row->medical_record_id][(int) $row->page_number][] = (int) $row->authored_clinic_visit_id;
         }
 
         return $authors;

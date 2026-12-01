@@ -2,15 +2,30 @@
 
 namespace App\Modules\Odontogram\Requests;
 
+use App\Modules\Odontogram\Models\Odontogram;
 use App\Modules\Odontogram\Support\FdiToothNumbers;
+use App\Modules\RME\Requests\Concerns\RefusesOutOfEncounterScopeBeforeValidation;
+use Illuminate\Auth\Access\Response;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateOdontogramPlaceholderRequest extends FormRequest
 {
-    public function authorize(): bool
+    use RefusesOutOfEncounterScopeBeforeValidation;
+
+    /**
+     * Rule 243 §2.10 (b) — OdontogramController::update asks `update` on the
+     * chart and ::store asks `author` on the visit; a record out of the doctor
+     * encounter scope is refused with 404 before validation, like an id that
+     * does not exist.
+     */
+    public function authorize(): Response|bool
     {
-        return true;
+        $odontogram = $this->route('odontogram');
+
+        return $odontogram !== null
+            ? $this->refuseOutOfEncounterScope('update', [$odontogram])
+            : $this->refuseOutOfEncounterScope('author', [Odontogram::class, $this->route('clinicVisit')]);
     }
 
     protected function prepareForValidation(): void

@@ -20,16 +20,18 @@ class RmeClinicalPhotoPolicy
         private readonly RmeClinicalPhotoService $photos,
     ) {}
 
-    /** The account side of the upload authority (403); state is the service's (422). */
+    /**
+     * The account side of the upload authority (403; out of the branch or the
+     * patient scope the 404 of a missing visit, rule 243 §2.10 (d)); state is
+     * the service's (422).
+     */
     public function upload(User $user, ClinicVisit $clinicVisit): Response
     {
         if (! $this->photos->enabled()) {
             return Response::denyAsNotFound();
         }
 
-        $refusal = $this->photos->uploadAccountRefusal($user, $clinicVisit);
-
-        return $refusal === null ? Response::allow() : Response::deny($refusal);
+        return $this->photos->uploadAuthorization($user, $clinicVisit);
     }
 
     /** Out of scope reads exactly like a missing photo (404). */
