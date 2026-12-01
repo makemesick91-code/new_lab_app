@@ -1049,6 +1049,13 @@ return [
         // (pixel checks), other roles the stored bytes, the stored object never
         // written, a page it cannot redact never served. Same token.
         'tests/Feature/RME/DoctorPatientScopePageOneRedactionTest.php',
+        // OD-AGE-1 (owner decision 2026-12-01) — the visit page's "Umur" counts
+        // to the clinical (WITA) day through PatientIdentityPresenter, never
+        // Patient::age() on the UTC day: 00:00–08:00 WITA birthday, month-end,
+        // year-end and 29 February boundaries; parity with the medical-record
+        // page. Selected by the existing `ClinicalClock` token in BOTH critical
+        // variants.
+        'tests/Feature/RME/ClinicalClockVisitPageAgeTest.php',
         // PR A2 (rule 243 §2.10) — the published legacy RME and legacy odontogram
         // archives under the encounter scope: read only inside an own in-service
         // encounter (read mode `history`), 404 outside (rule 99 §1/§2/§11 and
