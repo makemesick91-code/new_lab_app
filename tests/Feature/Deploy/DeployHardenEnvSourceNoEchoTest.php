@@ -125,15 +125,17 @@ it('loads the environment file only through the hardened block, in every deploy,
     $src = (string) file_get_contents(base_path($script));
     $block = evneBlock($script);
 
-    expect(substr_count($src, 'source .env'))->toBe(1)
+    expect(substr_count($src, 'source ./.env'))->toBe(1)
+        // OD-ENVECHO-2 LOW-4: never the slash-free name, which `source` looks up on PATH first.
+        ->and(substr_count($src, 'source .env'))->toBe(0)
         ->and($block)->toContain("set -a\n")
-        ->and($block)->toMatch('/^source \.env >\/dev\/null 2>&1$/m')
+        ->and($block)->toMatch('/^source \.\/\.env >\/dev\/null 2>&1$/m')
         ->and($block)->toContain("readonly DMS_ENV_ERR_FD\n")
         ->and($block)->toContain("trap 'dms_env_rc=\$?; echo \"FATAL: the environment file (.env) stopped the script while it was read (exit \${dms_env_rc}); its content is not shown. Aborting — NOT GO\" >&\"\$DMS_ENV_ERR_FD\"; [ \"\$dms_env_rc\" != 0 ] || exit 1' EXIT\n")
         // Armed only while the file is read, then disarmed and the copy closed.
-        ->and($block)->toMatch("/source \\.env >\\/dev\\/null 2>&1\n(# [^\n]*\n)?set \\+a\ntrap - EXIT\nexec \\{DMS_ENV_ERR_FD\\}>&-\n\\z/")
+        ->and($block)->toMatch("/source \\.\\/\\.env >\\/dev\\/null 2>&1\n(# [^\n]*\n)?set \\+a\ntrap - EXIT\nexec \\{DMS_ENV_ERR_FD\\}>&-\n\\z/")
         // The existing order contracts still read the same literal (one script keeps its shellcheck note between).
-        ->and($src)->toMatch('/set -a\n(# shellcheck [^\n]*\n)?source \.env/');
+        ->and($src)->toMatch('/set -a\n(# shellcheck [^\n]*\n)?source \.\/\.env/');
 })->with(EVNE_SCRIPTS);
 
 it('detects every form of sourcing the environment file (review LOW-2)', function (string $line, bool $sources) {
@@ -170,7 +172,7 @@ it('sources the environment file in exactly six places under scripts/: the five 
         ->and(array_keys($where))->toEqualCanonicalizing(array_merge(EVNE_SCRIPTS, ['scripts/lib/r6-migrate.sh']));
     // Each of the five: one line, discarding both stdout and stderr (a partial redirect fails here).
     foreach ($five as $script => $lines) {
-        expect(array_values($lines))->toBe(['source .env >/dev/null 2>&1'], $script);
+        expect(array_values($lines))->toBe(['source ./.env >/dev/null 2>&1'], $script);
     }
     // r6-migrate.sh: only its root probe's /proc descriptor.
     expect(array_values($where['scripts/lib/r6-migrate.sh']))->toHaveCount(1)
@@ -276,3 +278,41 @@ exit 7
 
     return $rows;
 });
+
+// ── OD-ENVECHO-2 LOW-4: the environment file is never looked up on PATH ─────
+
+it('names the environment file with a slash wherever it is sourced, so `source` never searches PATH (OD-ENVECHO-2, LOW-4)', function () {
+    $bare = [];
+    $files = array_merge(glob(base_path('scripts/*.sh')) ?: [], glob(base_path('scripts/*/*.sh')) ?: []);
+    foreach ($files as $file) {
+        foreach (evneSourcingLines((string) file_get_contents($file)) as $n => $line) {
+            // The argument of every `source`/`.` that names the file must contain a slash.
+            if (preg_match('/(^|[;&|{(]|\s)(source|\.)\s+"?([^\s;&|"]*\.env)\b/', $line, $m) && ! str_contains($m[3], '/')) {
+                $bare[] = substr($file, strlen(base_path()) + 1).':'.$n;
+            }
+        }
+    }
+
+    expect($bare)->toBe([]);
+});
+
+it('loads the environment file of the working directory even when PATH holds another one (OD-ENVECHO-2, LOW-4)', function (string $script) {
+    $planted = evneTmp();
+    file_put_contents($planted.'/.env', "A=planted\nB=planted\n");
+    $dir = evneTmp();
+    file_put_contents($dir.'/.env', "A=1\nB=2\n");
+    $run = function (string $block) use ($planted, $dir): string {
+        $proc = proc_open(['bash', '-c', "set -euo pipefail\n".$block."echo \"LOADED A=\${A:-} B=\${B:-}\"\n", 'evne'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $dir, ['PATH' => $planted.':'.(string) getenv('PATH')]);
+        $out = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($proc);
+
+        return trim((string) $out);
+    };
+
+    // Negative control: the slash-free form takes the PATH copy.
+    expect($run("set -a\nsource .env >/dev/null 2>&1\nset +a\n"))->toBe('LOADED A=planted B=planted')
+        // The committed block takes the working directory's file.
+        ->and($run(evneBlock($script)))->toBe('LOADED A=1 B=2');
+})->with(EVNE_SCRIPTS);

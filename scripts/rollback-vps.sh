@@ -337,6 +337,9 @@ echo "== Backup DB before rollback =="
 # deploy does; root never opens a path there.
 # shellcheck source=lib/private-db-dump.sh
 source "${DEPLOY_TOOLS_DIR}/scripts/lib/private-db-dump.sh"
+# OD-ENVECHO-2: the application-parser check of the environment file.
+# shellcheck source=lib/env-parse-check.sh
+source "${DEPLOY_TOOLS_DIR}/scripts/lib/env-parse-check.sh"
 DUMP_HELPERS="_dms_dump_err _dms_dump_assert_no_default_acl"
 dms_privsep_as_runtime_fn "$RUNTIME_USER" "$DUMP_HELPERS" dms_prepare_private_backup_dir storage/app/backups
 dms_privsep_as_runtime_fn "$RUNTIME_USER" "$DUMP_HELPERS" dms_prepare_private_backup_dir storage/app/backups/deploy
@@ -350,12 +353,14 @@ dms_privsep_as_runtime_fn "$RUNTIME_USER" "$DUMP_HELPERS" dms_prepare_private_ba
 # the discarding redirection is still in place. An `exit 0` inside the file
 # would end the script with success: the trap turns it into exit 1. No EXIT
 # trap may be set before this block (`trap - EXIT` clears it; a test pins it).
+# The path is `./.env`, never a bare name: `source` looks a slash-free name up
+# on PATH first (OD-ENVECHO-2, LOW-4).
 exec {DMS_ENV_ERR_FD}>&2
 readonly DMS_ENV_ERR_FD
 # shellcheck disable=SC2154 # dms_env_rc is assigned inside the trap itself
 trap 'dms_env_rc=$?; echo "FATAL: the environment file (.env) stopped the script while it was read (exit ${dms_env_rc}); its content is not shown. Aborting — NOT GO" >&"$DMS_ENV_ERR_FD"; [ "$dms_env_rc" != 0 ] || exit 1' EXIT
 set -a
-source .env >/dev/null 2>&1
+source ./.env >/dev/null 2>&1
 set +a
 trap - EXIT
 exec {DMS_ENV_ERR_FD}>&-
@@ -448,6 +453,11 @@ echo "== Composer install (build identity, rule 235) =="
 dms_build_handover "$BUILD_USER" "$BUILD_GROUP" vendor
 dms_build_run "$BUILD_USER" "$BUILD_HOME" "$APP_DIR" "${APP_DIR}/vendor" "$BUILD_MASKS" composer install --no-dev --optimize-autoloader --no-scripts --no-interaction
 dms_build_claim "$BUILD_USER" vendor
+
+# OD-ENVECHO-2: the application must be able to parse the environment file
+# before its first artisan run, whose parse error would quote the offending
+# line (credentials included) into this output. Silent when it parses.
+dms_env_parse_check as_runtime || exit 1
 
 echo "== Composer post-autoload-dump (as the runtime user, rule 233) =="
 as_runtime rm -f -- bootstrap/cache/config.php bootstrap/cache/services.php bootstrap/cache/packages.php

@@ -96,7 +96,7 @@ cd "$APP_DIR"
 
 # Rule 235: root sources the environment file and loads two libraries; refuse any
 # of them (or a library's directory) that another identity could have written.
-for node in .env scripts/lib scripts/lib/trusted-path.sh scripts/lib/restore-integrity.sh; do
+for node in .env scripts/lib scripts/lib/trusted-path.sh scripts/lib/restore-integrity.sh scripts/lib/env-parse-check.sh; do
   if [ -L "$node" ] || [ "$(stat -c '%u' -- "$node")" != 0 ] || [ $(( 8#$(stat -c '%a' -- "$node") & 8#022 )) -ne 0 ]; then
     echo "FATAL: ${node} is a symlink, not root's, or writable by another identity — refusing to use it"
     exit 1
@@ -106,6 +106,8 @@ done
 . scripts/lib/trusted-path.sh
 # shellcheck source=lib/restore-integrity.sh
 . scripts/lib/restore-integrity.sh
+# shellcheck source=lib/env-parse-check.sh
+. scripts/lib/env-parse-check.sh
 
 # The environment file is loaded with the shell's own output discarded: for a
 # malformed line bash echoes the whole line, credentials included, into this
@@ -116,12 +118,14 @@ done
 # the discarding redirection is still in place. An `exit 0` inside the file
 # would end the script with success: the trap turns it into exit 1. No EXIT
 # trap may be set before this block (`trap - EXIT` clears it; a test pins it).
+# The path is `./.env`, never a bare name: `source` looks a slash-free name up
+# on PATH first (OD-ENVECHO-2, LOW-4).
 exec {DMS_ENV_ERR_FD}>&2
 readonly DMS_ENV_ERR_FD
 # shellcheck disable=SC2154 # dms_env_rc is assigned inside the trap itself
 trap 'dms_env_rc=$?; echo "FATAL: the environment file (.env) stopped the script while it was read (exit ${dms_env_rc}); its content is not shown. Aborting — NOT GO" >&"$DMS_ENV_ERR_FD"; [ "$dms_env_rc" != 0 ] || exit 1' EXIT
 set -a
-source .env >/dev/null 2>&1
+source ./.env >/dev/null 2>&1
 set +a
 trap - EXIT
 exec {DMS_ENV_ERR_FD}>&-
@@ -235,6 +239,11 @@ case "$RUNTIME_GATE_STATUS" in
   1) echo "FATAL: ${RUNTIME_GATE} Nothing was created."; exit 1 ;;
   *) echo "FATAL: could not decide the runtime ownership gate as the superuser; nothing was created."; exit 1 ;;
 esac
+
+# OD-ENVECHO-2: the application must be able to parse the environment file
+# before its first artisan run, whose parse error would quote the offending
+# line (credentials included) into this output. Silent when it parses.
+dms_env_parse_check as_runtime || exit 1
 
 echo "== Verify backup (NSF-10) =="
 as_runtime php artisan foundation:backup-verify --path="$BACKUP_FILE"

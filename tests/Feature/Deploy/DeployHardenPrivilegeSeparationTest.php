@@ -758,7 +758,7 @@ it('never lets root source an environment file another identity could have writt
 it('checks the environment file before root sources it and repairs ownership right after the checkout', function (string $script, string $headMarker) {
     $code = psCode($script);
     $trusted = strpos($code, 'dms_privsep_assert_trusted_file 0 .env');
-    $source = strpos($code, "set -a\nsource .env");
+    $source = strpos($code, "set -a\nsource ./.env");
     $harden = strpos($code, 'harden-secret-permissions.sh" apply');
     $head = strpos($code, $headMarker);
     $repair = strpos($code, 'dms_privsep_repair_runtime_ownership "$RUNTIME_USER" "$RUNTIME_GROUP" storage bootstrap/cache', (int) $head);
