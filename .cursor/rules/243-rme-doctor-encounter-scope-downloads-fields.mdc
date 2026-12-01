@@ -323,7 +323,7 @@ added by their own PRs.
       decides on whether `view` allowed (`Response::allowed()`), never on `=== true`. The former known limit, a
       precondition for ON — a native visit/sheet missing from route-model binding answered JSON "No query results
       for model …", unlike the scope's "Not Found" — is **closed for the response body** (the two status-code
-      signals are remediated below, pending owner confirmation): for an account the encounter scope applies to
+      signals are remediated below, confirmed by the owner (OD-243-M1, 2026-12-01)): for an account the encounter scope applies to
       (`encounterScopeAppliesTo()`), `bootstrap/app.php` maps a `ModelNotFoundException` and a
       `NotFoundHttpException` through `DoctorPatientScopeService::notFoundFor()` to the neutral 404
       (`neutralNotFound()`: the status text "Not Found", an HTTP 404's headers and the original exception kept as
@@ -336,8 +336,9 @@ added by their own PRs.
       other routes were not measured. Tests:
       `tests/Feature/RME/DoctorPatientScopeNotFoundBodyTest.php` (token `DoctorPatientScope`, declared in
       `critical_gate_mandatory_suites`).
-      **Status-code existence signals: REMEDIATED, pending owner confirmation that remediation was the intended
-      answer to the §2.10 question below** (branch `fix/rme-existence-status-signals`, stacked on PR #722). The owner
+      **Status-code existence signals: REMEDIATED, confirmed by the owner (OD-243-M1, 2026-12-01)** (branch
+      `fix/rme-existence-status-signals`, stacked on PR #722). Original marker, kept as history: "REMEDIATED,
+      pending owner confirmation that remediation was the intended answer to the §2.10 question below". The owner
       directive of 2026-12-01 carries "mandatory authorization information-disclosure remediation" as a workstream;
       it does not by itself answer the question, which stays recorded verbatim below (CG-22). Measured before and
       after on SQLite and PostgreSQL 16, flag ON and OFF:
@@ -398,22 +399,71 @@ added by their own PRs.
       flag OFF too, recorded:** an account refused by a route's `permission:`/`role:` gets 403 for a missing id
       as well (before: 404); with device enforcement armed, a session the device gates refuse is refused before
       binding as well. This **revises rule 222 §1.8 in part** ("do not fix the binding order to make a permission
-      403 appear first"), pending owner confirmation; rule 222's route-key constraint is unchanged (a non-key
+      403 appear first"), confirmed by the owner (OD-243-M1, 2026-12-01; was "pending owner confirmation"); rule 222's route-key constraint is unchanged (a non-key
       segment is still a 404 from the router). Tests: `tests/Feature/RME/DoctorPatientScopeAccountGateExistenceTest.php`
       (token `DoctorPatientScope`, declared in `critical_gate_mandatory_suites`), and the two route-key suites'
       permission case now expects 403 for a key naming no record.
+      (c) **Branch scope: REMEDIATED, owner decision 2026-12-01 (gap (c), FIX TO 404).** "A visit outside the
+      account's authorised working branch must produce the same non-disclosing 404 as a nonexistent visit, after
+      the applicable record-independent checks have passed", preserving every legitimate authorised branch
+      workflow. `ClinicVisitPolicy` `view`, `update`, `transition`, `print`, `completeExamination`
+      (`startExamination`) and `recordPerformedTreatments` ask their record-independent permission first (it keeps
+      its 403: `canView`, `canManage`, `complete_rme_examination`, the Doctor print refusal) and then refuse a visit
+      outside `RmeWorkingBranchScope::allows()` with `DoctorPatientScopeService::visitNotFound()`: the 404 a missing
+      visit renders for the same account on the same route (the neutral "Not Found" while the encounter scope
+      applies to it, otherwise the framework's "No query results for model [ClinicVisit] <key>" for the key the
+      request named), so status, body and headers match, JSON and HTML. The same 404 is answered before validation
+      on `rme.visits.update`, `.transition` and `.assign-room` (`RefusesOutOfEncounterScopeBeforeValidation::
+      refuseOutOfVisitScope()`, every account), by the room gate (`EnsureVisitRoomAssigned` answers the policy's
+      `view` 404 instead of its redirect) and by the service re-assertion (`ClinicVisitService::assertVisitActor()`
+      through `ClinicVisitActorGuard::notFoundForVisit()`). The branch scope itself is unchanged: nobody gains or
+      loses access, Super Admin is untouched (`Gate::before`), governance roles keep every RME-enabled branch, a
+      context-bound account keeps its working branch, and the flag-OFF doctor scope keeps its 403. Changes with the
+      flag OFF too, recorded: a context-bound account (Perawat, Admin Klinik, Front Office, Kasir, a Doctor who
+      also holds Perawat) on another branch's visit, and any account on a visit of a branch that is not
+      RME-enabled, gets 404 on a route whose permission it holds (before: 403, or 302 at the room gate, or 422 for
+      an invalid body on the three write routes); without that permission it keeps one 403 for an existing and a
+      missing id (OD-243-M1).
+      (d) **Clinical-photo upload: REMEDIATED, owner decision 2026-12-01 (gap (d), FIX TO 404).** "A clinical-photo
+      upload targeting a visit outside the doctor's authorised doctor–patient scope must produce the same
+      non-disclosing 404 as a nonexistent visit", rule 242's security requirements preserved, the authorisation
+      enforced before request validation, permanent file persistence, database writes and queue side effects.
+      `RmeClinicalPhotoService::uploadAuthorization()` is the one answer for the policy, the FormRequest and
+      `upload()`: the permission and the Doctor/Perawat allowlist keep their 403; a visit outside the working
+      branch or the doctor-patient scope (`MESSAGE_UPLOAD_SCOPE`) answers `visitNotFound()`, flag ON and OFF.
+      `StoreRmeClinicalPhotoRequest::authorize()` returns it before validation, so the file is never read or
+      decoded, and nothing is stored, inserted, audited or queued. Rule 242 §2 is revised to match.
+      Tests (c) and (d): `tests/Feature/RME/DoctorPatientScopeBranchPhotoExistenceTest.php` (token
+      `DoctorPatientScope`, declared in `critical_gate_mandatory_suites`): every case compares status, headers,
+      cookies and body with a missing id (JSON and HTML), plus positive controls, the kept 403s and the side-effect
+      proof (no photo row, no object, no audit row, no job, no decode; for (c) a refused valid write changes no
+      visit column and writes no audit row or job), and an account without the route permission answering one 403
+      for an existing and a missing id (visit routes and the upload). Eight earlier route assertions that pinned
+      the 403 now expect 404 (`ClinicVisitTest` x3, `FixClinicOpsWorkingBranchContextTest`,
+      `DoctorPatientScopePostServiceWorkspaceTest`, `RmeClinicalEvidencePhotoUploadTest` CPU-07 x2 and CPU-07b).
       **Not covered, recorded (named residuals):**
       - `can:` (`Authorize`) still runs after binding: an account refused by it gets 404 for a missing id but 403 for
         an existing one on the 20 SATUSEHAT record routes behind `can:satusehat.access` (Super Admin only).
-      - **Branch scope (review LOW-1).** `ClinicVisitPolicy::view`, `update` and `transition` refuse with a plain
+      - ~~**Branch scope (review LOW-1).**~~ **REMEDIATED by (c) above (owner decision 2026-12-01).** Original
+        record, kept as history: `ClinicVisitPolicy::view`, `update` and `transition` refuse with a plain
         403 (`false`) when `RmeWorkingBranchScope::allows()` refuses the visit's branch (`ClinicVisitPolicy.php`
         lines 22-24, 50-51, 65-66): a visit in a branch that is not RME-enabled, or, for a dual-role account (a Doctor
         who also holds Perawat), a visit outside that account's working branch. A missing id is 404, so the 403
         tells that such a visit exists. Not changed here (owner question below).
-      - **Clinical photo upload (review LOW-2).** Rule 242 §2 refuses an upload on a visit outside the doctor-patient
+      - ~~**Clinical photo upload (review LOW-2).**~~ **REMEDIATED by (d) above (owner decision 2026-12-01).**
+        Original record, kept as history: Rule 242 §2 refuses an upload on a visit outside the doctor-patient
         scope with 403 `MESSAGE_UPLOAD_SCOPE` before validation (`StoreRmeClinicalPhotoRequest::authorize()`,
         `RmeClinicalPhotoService::uploadAccountRefusal()`), while rule 243 answers out of scope with 404. The two
         rules conflict; not changed here (owner question below).
+      - A policy permission asked after binding still answers 403 for an existing visit and 404 for a missing one
+        (e.g. a Kasir, `view_clinic_visits` only, passes the route group's `permission:` and is refused `update`
+        by the policy on `rme.visits.update`; a Doctor on `rme.visits.print`). The refusal is record-independent
+        and keeps its 403 (OD-243-M1: every check preserved), but it is asked after binding, so a missing id still
+        answers 404: a residual existence signal, recorded, not remediated by (c), which covers the branch answer
+        only. Likewise the upload allowlist (`MESSAGE_UPLOAD_ROLE`) refuses Super Admin, who holds the route
+        permission through `*`, with 403 for an existing visit and 404 for a missing one (Super Admin reads every
+        visit anyway). Branch-scope refusals in other policies (consent, invoice, medical record, odontogram,
+        prescription) were not part of (c).
       - The unlinked-doctor 403 and the two 403s of item 4 still answer for existing ids only, by design;
         FormRequests outside the four modules of (b) were not part of the question.
       Follow-up owner question (review LOW-1, LOW-2), recorded (CG-22): "Two more existence signals remain by
@@ -424,6 +474,11 @@ added by their own PRs.
       scope with 404. Should (c) and (d) answer 404 for a scoped Doctor with the encounter scope ON, like the rest
       of rule 243, or stay 403 as recorded known limits? And is moving the route permission check ahead of binding
       (revising rule 222 §1.8) confirmed?"
+      **Owner answer, 2026-12-01 (RESOLVED):** OD-243-M1 APPROVED: "record-independent permission, role and
+      applicable device-session checks run before record lookup. An authenticated account without the required
+      route permission or role gets the same 403 for existing and nonexistent record ids. Every authorisation
+      check is preserved", with no weakening of authentication, authorisation, branch isolation, room isolation or
+      trusted-device enforcement. Gap (c): FIX TO 404. Gap (d): FIX TO 404. Implemented as (c) and (d) above.
       The owner question as recorded before the remediation:
       "Rule 243 §2.10 requires that a scoped doctor cannot tell an id that does not exist from one that exists out
       of scope. The 404 body now matches, but two pre-existing paths still differ by status code: (a) a Doctor with

@@ -221,14 +221,17 @@ ceremonies and the login gate's proof mechanics belong to the sibling `.claude/r
   (`RmeRecordVersionService::readAbility()`; the requester too; the book's decided on its anchor visit, so its
   own doctor keeps them after the service), the PTM banner describes only a readable
   encounter; a missing record's JSON 404 body reads like the scope's ("Not Found", `notFoundFor()`); the two
-  status-code existence signals are remediated, pending owner confirmation that remediation was the intended
-  answer to the §2.10 question: the four session gates (lease, active account, presence, online context) run as
+  status-code existence signals are remediated, confirmed by the owner (OD-243-M1, 2026-12-01): the four session gates (lease, active account, presence, online context) run as
   one block before route-model binding (every role needing a context, flag ON and OFF), and on ten write routes
   the scope's 404 comes before validation (`RefusesOutOfEncounterScopeBeforeValidation`, flag ON, scoped Doctor
   only); the device gates and the route `permission:`/`role:` middleware also run before binding (review M-1,
-  LOW-3; revises rule 222 §1.8 in part, pending owner confirmation), so the seeded Doctor gets one 403 for a
-  missing and an existing record on a route whose permission it lacks; `can:`, the branch-scope 403 and the
-  clinical-photo upload 403 (rule 242) stay recorded residuals and a follow-up owner question. ON needs A4 and
+  LOW-3; revises rule 222 §1.8 in part, confirmed by OD-243-M1), so the seeded Doctor gets one 403 for a
+  missing and an existing record on a route whose permission it lacks; since 2026-12-01 (owner, gaps (c), (d)
+  FIX TO 404, flag ON and OFF) a visit outside the account's working branch (`ClinicVisitPolicy`, the visit
+  write requests before validation, the room gate, the service re-assertion) and a clinical-photo upload outside
+  the branch or the doctor-patient scope (rule 242 §2, before validation, nothing stored, written or queued)
+  answer the 404 of a missing visit (`visitNotFound()`); `can:` and policy permissions asked after binding stay
+  recorded residuals. ON needs A4 and
   M3.3 released first. Source:
   `.cursor/rules/243-rme-doctor-encounter-scope-downloads-fields.mdc` §2.
 - **AIR-DAC-44** A4, flag ON only (OFF = today): `assignRoom` moves an `in_progress` visit only into the room its own

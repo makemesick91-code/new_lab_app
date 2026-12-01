@@ -46,7 +46,8 @@ anyway, and it would answer 302 ahead of the flag's 404. Rollback: the flag off;
 
 ## 2. Who uploads (the account side)
 
-`RmeClinicalPhotoService::uploadAccountRefusal()`, asked by the policy and again by the service, in order:
+`RmeClinicalPhotoService::uploadAccountRefusal()`, asked through `uploadAuthorization()` by the policy, the
+FormRequest (before validation) and again by the service, in order:
 
 1. the permission `upload_rme_clinical_photos` (seeded to Doctor and Perawat; Super Admin through `*`);
 2. the role allowlist `UPLOAD_ROLES` = Doctor, Perawat. Decided in the service, so it binds Super Admin (who passes
@@ -55,8 +56,18 @@ anyway, and it would answer 302 ahead of the flag's 404. Rollback: the flag off;
 3. the visit's working branch (`RmeWorkingBranchScope::allows()`) and the doctor-patient scope
    (`DoctorPatientScopeService::doctorCanAccessVisit()`).
 
-Refusals are `AuthorizationException` (403) with `MESSAGE_UPLOAD_PERMISSION`, `MESSAGE_UPLOAD_ROLE`,
-`MESSAGE_UPLOAD_SCOPE`.
+Refusals are `AuthorizationException`: 1 and 2 are record-independent and answer 403 with
+`MESSAGE_UPLOAD_PERMISSION` / `MESSAGE_UPLOAD_ROLE`. **REVISED by rule 243 §2.10 (d), owner decision 2026-12-01
+(gap (d), FIX TO 404):** 3 (`MESSAGE_UPLOAD_SCOPE`, a visit outside the working branch or the doctor-patient scope)
+no longer answers 403 with that message; `uploadAuthorization()` turns it into
+`DoctorPatientScopeService::visitNotFound()`, the 404 a visit id that does not exist answers the same account on the
+same route (status, body and headers, JSON and HTML), encounter-scope flag ON and OFF. The original record, kept as
+history: "Refusals are `AuthorizationException` (403) with `MESSAGE_UPLOAD_PERMISSION`, `MESSAGE_UPLOAD_ROLE`,
+`MESSAGE_UPLOAD_SCOPE`." `StoreRmeClinicalPhotoRequest::authorize()` returns that 404 before validation, so a refused
+upload is never read, decoded, stored, inserted, audited or queued; every other §2 refusal keeps its plain 403. The
+refusal set itself is unchanged: nobody gains or loses upload authority. `uploadAccountRefusal()` still names
+`MESSAGE_UPLOAD_SCOPE` for internal callers. Tests: `tests/Feature/RME/DoctorPatientScopeBranchPhotoExistenceTest.php`
+(D-01 to D-03).
 
 ## 3. The encounter authority (state side) and the consent gating decision
 
@@ -85,7 +96,7 @@ finish committed meanwhile refuses and a later one waits. State refusals are `Va
 
 ## 4. Validation and storage (rule 121, rule 224)
 
-`RmeClinicalPhotoService::upload()` order: the flag; §2 (403); §3 unlocked (so a refused upload is never decoded:
+`RmeClinicalPhotoService::upload()` order: the flag; §2 (403, out of scope 404, rule 243 §2.10 (d)); §3 unlocked (so a refused upload is never decoded:
 authorization before validation, rule 237); the byte bound from the upload's size; `ClinicalPhotoNormalizer`; then one
 transaction.
 
