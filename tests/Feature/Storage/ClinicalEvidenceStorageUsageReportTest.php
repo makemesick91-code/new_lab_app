@@ -18,6 +18,7 @@ declare(strict_types=1);
 | `sur` is unique because the critical gate loads every suite into one process.
 */
 
+use App\Modules\ClinicalPhoto\Services\RmeClinicalPhotoService;
 use App\Support\Storage\StorageUsageReportService;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Artisan;
@@ -335,4 +336,21 @@ it('SU-13 an unreadable clinical root or category directory reads UNREADABLE wit
     } finally {
         chmod($root, 0755);
     }
+});
+
+it('SU-PH reports clinical photos as their own category, never as other, and never prints a photo key (rule 239 §2; memo M4.4, M6.2)', function () {
+    // Synthetic bytes under the exact prefix the photo service writes; no real photo is read or copied.
+    $object = str_repeat('f0', 16);
+    Storage::disk('clinical_evidence')->put(RmeClinicalPhotoService::DIRECTORY."/2026/11/{$object}.jpg", str_repeat('j', 400));
+
+    $report = surJson();
+
+    expect(StorageUsageReportService::CLINICAL_CATEGORIES)->toHaveKey(RmeClinicalPhotoService::DIRECTORY)
+        ->and(surCategory($report, RmeClinicalPhotoService::DIRECTORY))->toMatchArray(['bytes' => 400, 'files' => 1])
+        ->and(surCategory($report, 'other'))->toMatchArray(['bytes' => 100, 'files' => 2]);
+
+    [$code, $text] = surRun();
+    expect($code)->toBe(0)
+        ->and($text)->toContain('Foto klinis RME')
+        ->and($text)->not->toContain($object);
 });

@@ -89,8 +89,11 @@ final class RmeRecordVersionService
      * subject's CONTENT: its versions, its amendments and their proposals. A
      * sheet's typed content belongs to its own visit, so a sheet asks
      * MedicalRecordPolicy::viewAnchorContent — exactly `view`, except that
-     * while the encounter scope applies to a Doctor the BOOK anchored to a visit
-     * the doctor may not read keeps only its handwriting pages (404 here). A
+     * while the encounter scope applies to a Doctor the BOOK's content is decided
+     * on its anchor visit (§2.12 (a)): a book anchored to a visit the doctor may
+     * not read keeps only its handwriting pages (404 here), and the doctor whose
+     * own visit anchors it keeps its versions and amendments after the service
+     * (read mode `own`). A
      * chart asks OdontogramPolicy::view, which already follows its visit.
      * `viewAnchorContent` is asked only while the encounter scope applies to
      * $user; otherwise exactly the `view` asked before (flag-OFF parity).

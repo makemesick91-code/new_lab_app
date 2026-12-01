@@ -1,5 +1,5 @@
 ---
-description: DMS-RME-COMPREHENSIVE-CLOSURE-1 memo M2.1/M2.2 + M2.4 + M3.1 (rule 243) — doctor encounter scope, no doctor downloads, doctor-visible fields. §1 (PR "B — downloads", owner revision of rule 93 §12, 2026-11-17) refuses a Doctor the legacy RME print/export/source PDF, the legacy odontogram source PDF and the PTM print through the one rule 138 print-deny authority (403, audited, ids only); doctors keep reading archives as inline page images; prescription print stays; Front Office, Admin Klinik and Supervisor RME keep printing. Not behind the encounter-scope flag. §2 (PR A1) adds the doctor encounter scope behind `rme.doctor_encounter_scope` (risky, default OFF): in-service window, read modes NONE/OWN/HISTORY, 404 out of scope, writes only on the own in-service encounter; §2.10 (PR A2) puts the published legacy RME and legacy odontogram archives under it (read only inside an own in-service encounter, 404 outside, lists mirroring records). §2.11 (PRs A3a, A3b) opens the patient's RM workspace by read mode (history, or own = the after-service workspace limited to the doctor's own sheets), filters its sheet navigation, document rail and book pages by the sheet read rule, keeps the consent banner and the book's anchor from naming a visit the doctor may not read, and lets a doctor in an own in-service encounter start the book on an anchor they may not read (`startBook` = the `appendPage` rule); A3b scopes the unified RM pages, the prescription history and the follow-up / odontogram parent links the same way. §2.12 (integration onto M3.3 + PTM) filters the book's pages by rule 240's author stamp, keeps a book on an unreadable anchor's versions and amendments from the doctor and the PTM banner from describing another doctor's encounter. §2.13 (PR A4), flag ON only: an in_progress visit moves only into the room its own doctor is online in, keeping its doctor, and any other move is refused (rule 228 §4 extended, Super Admin bound); a doctor change on a queued visit or a cancel ends the former doctor's now-stale auto_visit assignment (unassigned_at + reason code, audited ids only); `rme:doctor-assignments-reconcile` (dry run counts and visit ids; `--apply --confirm-plan=<digest>` sets unassigned_at only) also reports stale open visits and roomless pre-exam anchors; the room gate picks the doctor's working visit on the server, the workflow tabs never show an unreadable anchor, and another doctor's roomless pre-exam visit answers 404. §3 (PRs C1, C2; not behind the flag) decides the doctor-visible patient fields in `PatientIdentityPresenter` (a Doctor: name, RM number, place/date of birth, age, occupation, planned treatment, gender; never phone, WhatsApp, email, address or NIK), masks the NIK and hides the addresses on the doctor's consent page, draws a new RM page 1 with the allowed fields only and streams an old page 1 to a doctor with the hidden biodata cells blanked.
+description: DMS-RME-COMPREHENSIVE-CLOSURE-1 memo M2.1/M2.2 + M2.4 + M3.1 (rule 243) — doctor encounter scope, no doctor downloads, doctor-visible fields. §1 (PR "B — downloads", owner revision of rule 93 §12, 2026-11-17) refuses a Doctor the legacy RME print/export/source PDF, the legacy odontogram source PDF and the PTM print through the one rule 138 print-deny authority (403, audited, ids only); doctors keep reading archives as inline page images; prescription print stays; Front Office, Admin Klinik and Supervisor RME keep printing. Not behind the encounter-scope flag. §2 (PR A1) adds the doctor encounter scope behind `rme.doctor_encounter_scope` (risky, default OFF): in-service window, read modes NONE/OWN/HISTORY, 404 out of scope, writes only on the own in-service encounter; §2.10 (PR A2) puts the published legacy RME and legacy odontogram archives under it (read only inside an own in-service encounter, 404 outside, lists mirroring records). §2.11 (PRs A3a, A3b) opens the patient's RM workspace by read mode (history, or own = the after-service workspace limited to the doctor's own sheets), filters its sheet navigation, document rail and book pages by the sheet read rule, keeps the consent banner and the book's anchor from naming a visit the doctor may not read, and lets a doctor in an own in-service encounter start the book on an anchor they may not read (`startBook` = the `appendPage` rule); A3b scopes the unified RM pages, the prescription history and the follow-up / odontogram parent links the same way. §2.12 (integration onto M3.3 + PTM) filters every sheet's pages, the book's and a per-visit sheet's, by rule 240's author stamp, keeps a book on an unreadable anchor's versions and amendments from the doctor and the PTM banner from describing another doctor's encounter. §2.13 (PR A4), flag ON only: an in_progress visit moves only into the room its own doctor is online in, keeping its doctor, and any other move is refused (rule 228 §4 extended, Super Admin bound); a doctor change on a queued visit or a cancel ends the former doctor's now-stale auto_visit assignment (unassigned_at + reason code, audited ids only); `rme:doctor-assignments-reconcile` (dry run counts and visit ids; `--apply --confirm-plan=<digest>` sets unassigned_at only) also reports stale open visits and roomless pre-exam anchors; the room gate picks the doctor's working visit on the server, the workflow tabs never show an unreadable anchor, and another doctor's roomless pre-exam visit answers 404. §3 (PRs C1, C2; not behind the flag) decides the doctor-visible patient fields in `PatientIdentityPresenter` (a Doctor: name, RM number, place/date of birth, age, occupation, planned treatment, gender; never phone, WhatsApp, email, address or NIK), masks the NIK and hides the addresses on the doctor's consent page, draws a new RM page 1 with the allowed fields only and streams an old page 1 to a doctor with the hidden biodata cells blanked.
 globs:
   - "app/Modules/RME/Services/DoctorRoomScopeService.php"
   - "app/Modules/LegacyRme/Controllers/LegacyRmeRecordController.php"
@@ -320,9 +320,199 @@ added by their own PRs.
       (`readModeFor`-based legacy read, `outOfScope()`, `MedicalRecordPolicy`), so a JSON 404 out of scope is
       byte-identical to a 404 for an archive id that does not exist (both archive controllers' `resolve()` answer
       `abort(404, 'Not Found')`, the text `denyAsNotFound()` renders); the flag-OFF 403 keeps its message. `viewFile`
-      decides on whether `view` allowed (`Response::allowed()`), never on `=== true`. Known limit, a precondition for
-      ON: a native visit/sheet missing from route-model binding still answers JSON "No query results for model …",
-      unlike the scope's "Not Found" (doctors use the Blade pages, whose 404 bodies are identical).
+      decides on whether `view` allowed (`Response::allowed()`), never on `=== true`. The former known limit, a
+      precondition for ON — a native visit/sheet missing from route-model binding answered JSON "No query results
+      for model …", unlike the scope's "Not Found" — is **closed for the response body** (the two status-code
+      signals are remediated below, confirmed by the owner (OD-243-M1, 2026-12-01)): for an account the encounter scope applies to
+      (`encounterScopeAppliesTo()`), `bootstrap/app.php` maps a `ModelNotFoundException` and a
+      `NotFoundHttpException` through `DoctorPatientScopeService::notFoundFor()` to the neutral 404
+      (`neutralNotFound()`: the status text "Not Found", an HTTP 404's headers and the original exception kept as
+      the previous one, so request telemetry records the same class), so a missing visit, sheet or page and a bare
+      `abort(404)` (`RmeAmendmentActionRequest::authorize()`'s 404 before validation, which rendered an empty
+      message) answer byte for byte like a scope refusal. The flag OFF, the exempt roles, every other account and
+      a request without an account keep the framework's body; a failure while deciding renders the neutral 404,
+      never a 500. The Blade 404 pages were already identical. Measured on the visit page, the sheet version list and
+      the page image route, the response headers of the two 404s are identical too, except the per-request id;
+      other routes were not measured. Tests:
+      `tests/Feature/RME/DoctorPatientScopeNotFoundBodyTest.php` (token `DoctorPatientScope`, declared in
+      `critical_gate_mandatory_suites`).
+      **Status-code existence signals: REMEDIATED, confirmed by the owner (OD-243-M1, 2026-12-01)** (branch
+      `fix/rme-existence-status-signals`, stacked on PR #722). Original marker, kept as history: "REMEDIATED,
+      pending owner confirmation that remediation was the intended answer to the §2.10 question below". The owner
+      directive of 2026-12-01 carries "mandatory authorization information-disclosure remediation" as a workstream;
+      it does not by itself answer the question, which stays recorded verbatim below (CG-22). Measured before and
+      after on SQLite and PostgreSQL 16, flag ON and OFF:
+      (a) **The online-context gate answers before binding.** `bootstrap/app.php` prepends the four session gates
+      (`EnsureDoctorSessionLease`, `EnsureAccountIsActive`, `TouchOnlineContextLastSeen`, `EnsureRmeOnlineContext`)
+      to the middleware priority list before `SubstituteBindings`, as one block. Of the 850 routes, the 840 web
+      routes change in one way only: `SubstituteBindings` now runs right after the block (the four keep their order
+      among themselves and against every other middleware; `auth` stays before them; `can:` and `visit.room` stay
+      after binding; the device gates and the route permission followed in (a′)). An account that needs an online context (Doctor,
+      Admin Klinik, Front Office, Perawat, Kasir; not Owner, Super Admin or Supervisor RME) and holds none now gets
+      the context answer (403 JSON with the selector message, or 302 to `rme.online-context.select` with its flash)
+      for a missing and an existing id alike, with the same status, body and headers (only the date, the request id
+      and the encrypted cookie values differ, as between any two responses), on all 367 context-gated, non-exempt
+      routes that bind a record (of 811 context-gated, non-exempt routes). **This changes behaviour with the flag
+      OFF, recorded:** for those five roles without a context, a missing id on those routes now answers 403/302
+      instead of 404; and on a request whose binding fails the four gates now run first (a dead lease or a
+      deactivated account is torn down on that request, presence is touched) where the 404 came first before. An
+      account with a live context, the exempt roles and the exempt routes are unchanged; nothing is granted (each
+      gate still only refuses or passes).
+      (b) **The encounter scope's 404 comes before validation.** Ten routes validated before their controller asked
+      the policy (measured, flag ON: 404 for a missing id, 422 for an existing out-of-scope id with an invalid body;
+      on the three sheet routes also for a sheet of another visit beside the doctor's own visit):
+      `rme.visits.update`, `rme.visits.assign-room`, `rme.visits.transition`, `rme.visits.medical-record.store`,
+      `rme.visits.medical-record.update`, `rme.visits.medical-record.diagnoses.store`,
+      `rme.visits.medical-record.diagnosis-override`, `rme.visits.odontogram.store`, `rme.odontograms.update` and
+      `rme.prescriptions.whatsapp.send` (9 FormRequests). Their `authorize()` uses
+      `App\Modules\RME\Requests\Concerns\RefusesOutOfEncounterScopeBeforeValidation`: while the encounter scope applies
+      (`encounterScopeAppliesTo()`), it asks the controller's own ability on the same route records (the sheet
+      routes first refuse a sheet of another visit, as their controllers do) and answers the scope's message-less
+      404 only when that ability would answer 404; an allowed request and every 403 (another doctor's readable visit,
+      the doctor's own visit out of service, the rule 138 room scope, a final-sheet lock, the permission, the branch,
+      the unlinked account) still validate first. `rme.visits.medical-record.store` shares its target visit and
+      ability with the controller (`PatientRmWorkspaceResolver::newSheetTarget()`). The other six of the 15
+      FormRequests are unchanged: `FinalizeMedicalRecordRequest` has no rules (it already answered 404/404),
+      `StoreClinicalDiagnosisRequest`, `ReviewClinicalDiagnosisRequest` and `DeprecateClinicalDiagnosisRequest` bind
+      the terminology catalogue, `SetDiagnosisRolloutModeRequest` a branch, `PatientSearchRequest` nothing. The flag
+      OFF, the exempt roles and every other account are unchanged (still 404 / 422 / 403). Tests:
+      `tests/Feature/RME/DoctorPatientScopeContextGateExistenceTest.php` and
+      `tests/Feature/RME/DoctorPatientScopeValidationExistenceTest.php` (token `DoctorPatientScope`, declared in
+      `critical_gate_mandatory_suites`).
+      (a′) **Review M-1 and LOW-3: every other account gate answers before binding too.** The text above first
+      claimed that every seeded Doctor holds the route permissions; that was wrong. The seeded Doctor lacks the
+      route `permission:` on 243 routes that bind a record (measured: among them 21 ClinicVisit routes, e.g.
+      `rme.visits.consent.create`/`.store` → `manage_rme_consents`, `rme.cashier.*`, `rme.visits.legacy-archive.*`;
+      15 RmeInvoice routes; 8 Patient routes, `settings.patients.*`), and there a missing id got 404 but an existing
+      one 403, flag ON and OFF. The same block in `bootstrap/app.php` now also raises, after the four session gates
+      and in this order, `EnsureDoctorDeviceSession`, `EnsureFrontOfficeDeviceSession` (they read the session, the
+      user and the route name only) and Spatie's `PermissionMiddleware`, `RoleMiddleware` and
+      `RoleOrPermissionMiddleware` (they read the user only). Resolved order, all 850 routes, against e7b0540b: the
+      840 web routes still differ only in where `SubstituteBindings` sits; every middleware that is not an account
+      gate keeps its order, except that a route's own `permission:` now also runs before a route middleware written
+      before it: `can:` on 91 routes (89 `can:satusehat.access`, 2 class-level `can:` on billing disputes),
+      `SetCacheHeaders` on 13 (the amendment routes: a second permission's 403 no longer passes through it, as a
+      first permission's already did on 26 routes; a Spatie 403 carries no record data), `verified` on the dashboard
+      and `visit.room` on `rme.visits.medical-record.diagnosis-override`. These only change which refusal a
+      doubly refused account sees first; the set of requests that pass is the same (each check is still run; none
+      is removed), and an account holding the permission sees exactly the answers it saw before. **Changes with the
+      flag OFF too, recorded:** an account refused by a route's `permission:`/`role:` gets 403 for a missing id
+      as well (before: 404); with device enforcement armed, a session the device gates refuse is refused before
+      binding as well. This **revises rule 222 §1.8 in part** ("do not fix the binding order to make a permission
+      403 appear first"), confirmed by the owner (OD-243-M1, 2026-12-01; was "pending owner confirmation"); rule 222's route-key constraint is unchanged (a non-key
+      segment is still a 404 from the router). Tests: `tests/Feature/RME/DoctorPatientScopeAccountGateExistenceTest.php`
+      (token `DoctorPatientScope`, declared in `critical_gate_mandatory_suites`), and the two route-key suites'
+      permission case now expects 403 for a key naming no record.
+      (c) **Branch scope: REMEDIATED, owner decision 2026-12-01 (gap (c), FIX TO 404).** "A visit outside the
+      account's authorised working branch must produce the same non-disclosing 404 as a nonexistent visit, after
+      the applicable record-independent checks have passed", preserving every legitimate authorised branch
+      workflow. `ClinicVisitPolicy` `view`, `update`, `transition`, `print`, `completeExamination`
+      (`startExamination`) and `recordPerformedTreatments` ask their record-independent permission first (it keeps
+      its 403: `canView`, `canManage`, `complete_rme_examination`, the Doctor print refusal) and then refuse a visit
+      outside `RmeWorkingBranchScope::allows()` with `DoctorPatientScopeService::visitNotFound()`: the 404 a missing
+      visit renders for the same account on the same route (the neutral "Not Found" while the encounter scope
+      applies to it, otherwise the framework's "No query results for model [ClinicVisit] <key>" for the key the
+      request named), so status, body and headers match, JSON and HTML. The same 404 is answered before validation
+      on `rme.visits.update`, `.transition`, `.assign-room` and the three performed-treatment routes (`.store`,
+      `.declaration`, `.void`, after their unchanged flag/pilot admission 404; review 68bk F-1)
+      (`RefusesOutOfEncounterScopeBeforeValidation::refuseOutOfVisitScope()`, every account), by the room gate
+      (`EnsureVisitRoomAssigned` answers the policy's `view` 404 instead of its redirect; on the `{odontogram}`
+      routes `rme.odontograms.update` and `.finalize` it answers as that odontogram id missing,
+      `DoctorPatientScopeService::routeRecordNotFound()`, never naming the visit or its key; review 68bk F-2) and by
+      the service re-assertion (`ClinicVisitService::assertVisitActor()`
+      through `ClinicVisitActorGuard::notFoundForVisit()`). With the encounter scope applying (flag ON), the RM
+      workspace anchor's `MedicalRecordPolicy::viewWorkspace()` asks its permission first (403) and then answers an
+      anchor visit outside the working branch with the same `visitNotFound()`, as the anchor's own `view` already
+      does with the flag OFF. The branch scope itself is unchanged: nobody gains or
+      loses access, Super Admin is untouched (`Gate::before`), governance roles keep every RME-enabled branch, a
+      context-bound account keeps its working branch, and the flag-OFF doctor scope keeps its 403. Changes with the
+      flag OFF too, recorded: a context-bound account (Perawat, Admin Klinik, Front Office, Kasir, a Doctor who
+      also holds Perawat) on another branch's visit, and any account on a visit of a branch that is not
+      RME-enabled, gets 404 on a route whose permission it holds (before: 403, or 302 at the room gate, or 422 for
+      an invalid body on the three write routes); without that permission it keeps one 403 for an existing and a
+      missing id (OD-243-M1).
+      (d) **Clinical-photo upload: REMEDIATED, owner decision 2026-12-01 (gap (d), FIX TO 404).** "A clinical-photo
+      upload targeting a visit outside the doctor's authorised doctor–patient scope must produce the same
+      non-disclosing 404 as a nonexistent visit", rule 242's security requirements preserved, the authorisation
+      enforced before request validation, permanent file persistence, database writes and queue side effects.
+      `RmeClinicalPhotoService::uploadAuthorization()` is the one answer for the policy, the FormRequest and
+      `upload()`: the permission and the Doctor/Perawat allowlist keep their 403; a visit outside the working
+      branch or the doctor-patient scope (`MESSAGE_UPLOAD_SCOPE`) answers `visitNotFound()`, flag ON and OFF.
+      `StoreRmeClinicalPhotoRequest::authorize()` returns it before validation, so the file is never read or
+      decoded, and nothing is stored, inserted, audited or queued. Rule 242 §2 is revised to match.
+      Tests (c) and (d): `tests/Feature/RME/DoctorPatientScopeBranchPhotoExistenceTest.php` (token
+      `DoctorPatientScope`, declared in `critical_gate_mandatory_suites`): every case compares status, headers,
+      cookies and body with a missing id (JSON and HTML), plus positive controls, the kept 403s and the side-effect
+      proof (no photo row, no object, no audit row, no job, no decode; for (c) a refused valid write changes no
+      visit column and writes no audit row or job; no performed-treatment, declaration or audit row), and an account without the route permission answering one 403
+      for an existing and a missing id (visit routes and the upload). Fifteen earlier route assertions that pinned
+      the 403 now expect 404 (`ClinicVisitTest` x3, `FixClinicOpsWorkingBranchContextTest`,
+      `DoctorPatientScopePostServiceWorkspaceTest`, `RmeClinicalEvidencePhotoUploadTest` CPU-07 x2 and CPU-07b,
+      `RmeExamConsentOdontogramHistoryTest` (which now also pins the in-branch 403), `RmePdfPrintHardeningTest` x2,
+      `RmePilotDataEntryHardeningTest` x2, `RmePrintPatientVisitDuplicateRemovalTest` x2).
+      **Not covered, recorded (named residuals):**
+      - `can:` (`Authorize`) still runs after binding: an account refused by it gets 404 for a missing id but 403 for
+        an existing one on the 20 SATUSEHAT record routes behind `can:satusehat.access` (Super Admin only).
+      - ~~**Branch scope (review LOW-1).**~~ **REMEDIATED by (c) above (owner decision 2026-12-01).** Original
+        record, kept as history: `ClinicVisitPolicy::view`, `update` and `transition` refuse with a plain
+        403 (`false`) when `RmeWorkingBranchScope::allows()` refuses the visit's branch (`ClinicVisitPolicy.php`
+        lines 22-24, 50-51, 65-66): a visit in a branch that is not RME-enabled, or, for a dual-role account (a Doctor
+        who also holds Perawat), a visit outside that account's working branch. A missing id is 404, so the 403
+        tells that such a visit exists. Not changed here (owner question below).
+      - ~~**Clinical photo upload (review LOW-2).**~~ **REMEDIATED by (d) above (owner decision 2026-12-01).**
+        Original record, kept as history: Rule 242 §2 refuses an upload on a visit outside the doctor-patient
+        scope with 403 `MESSAGE_UPLOAD_SCOPE` before validation (`StoreRmeClinicalPhotoRequest::authorize()`,
+        `RmeClinicalPhotoService::uploadAccountRefusal()`), while rule 243 answers out of scope with 404. The two
+        rules conflict; not changed here (owner question below).
+      - A policy permission asked after binding still answers 403 for an existing visit and 404 for a missing one
+        (e.g. a Kasir, `view_clinic_visits` only, passes the route group's `permission:` and is refused `update`
+        by the policy on `rme.visits.update`; a Doctor on `rme.visits.print`). The refusal is record-independent
+        and keeps its 403 (OD-243-M1: every check preserved), but it is asked after binding, so a missing id still
+        answers 404: a residual existence signal, recorded, not remediated by (c), which covers the branch answer
+        only. Likewise the upload allowlist (`MESSAGE_UPLOAD_ROLE`) refuses Super Admin, who holds the route
+        permission through `*`, with 403 for an existing visit and 404 for a missing one (Super Admin reads every
+        visit anyway). Branch-scope refusals in other policies (consent, invoice, medical record, odontogram,
+        prescription) were not part of (c).
+      - Feature admission 404s (review 68bk, measured 2026-12-01): a bare `abort(404)` answers JSON
+        `{"message":""}` for an existing visit, while a missing id answers "No query results for model
+        [ClinicVisit] <key>", for an account the encounter scope does not apply to (with it applying both are the
+        neutral "Not Found"). Measured on the performed-treatment routes with `rme.doctor_performed_treatments` OFF
+        (the default) and for a visit outside its pilot; other flag-gated routes using the same pattern were not
+        measured. Status and HTML match; present at `e7b0540b`; not part of (c) or (d).
+      - **Nested `{clinicVisit}/{child}` routes (review 68bm R-2).** On every route that binds a visit and a child
+        record (e.g. `rme.visits.performed-treatments.void` with `{performedTreatment}`), route-model binding
+        resolves both parameters before any check runs. For any account the encounter scope does not apply to, an
+        EXISTING visit (in branch or out of branch, flag ON or OFF) with a missing child id answers the child
+        model's 404 body ("No query results for model [<child model>] <key>"), while a missing visit answers the
+        ClinicVisit 404 body. The status is the same 404; the body reveals that the visit exists. It predates
+        `e7b0540b`, is general to nested routes and is not changed by (c) or (d).
+      - The test comparisons mask only the key each request named, so a 404 naming another record or key fails
+        (review 68bk F-3).
+      - The unlinked-doctor 403 and the two 403s of item 4 still answer for existing ids only, by design;
+        FormRequests outside the four modules of (b) were not part of the question.
+      Follow-up owner question (review LOW-1, LOW-2), recorded (CG-22): "Two more existence signals remain by
+      design of other rules: (c) ClinicVisitPolicy refuses a visit outside the account's working branch (a branch
+      that is not RME-enabled, or another branch for a Doctor who also holds Perawat) with 403, while a missing id
+      is 404; (d) rule 242 refuses a clinical-photo upload on a visit outside the doctor-patient scope with 403
+      ('Anda tidak memiliki akses ke kunjungan ini untuk mengunggah foto klinis.'), while rule 243 answers out of
+      scope with 404. Should (c) and (d) answer 404 for a scoped Doctor with the encounter scope ON, like the rest
+      of rule 243, or stay 403 as recorded known limits? And is moving the route permission check ahead of binding
+      (revising rule 222 §1.8) confirmed?"
+      **Owner answer, 2026-12-01 (RESOLVED):** OD-243-M1 APPROVED: "record-independent permission, role and
+      applicable device-session checks run before record lookup. An authenticated account without the required
+      route permission or role gets the same 403 for existing and nonexistent record ids. Every authorisation
+      check is preserved", with no weakening of authentication, authorisation, branch isolation, room isolation or
+      trusted-device enforcement. Gap (c): FIX TO 404. Gap (d): FIX TO 404. Implemented as (c) and (d) above.
+      The owner question as recorded before the remediation:
+      "Rule 243 §2.10 requires that a scoped doctor cannot tell an id that does not exist from one that exists out
+      of scope. The 404 body now matches, but two pre-existing paths still differ by status code: (a) a Doctor with
+      no selected online context gets 404 for a missing id but 403 (JSON) or a 302 redirect to the context selector
+      (HTML) for an existing one, because EnsureRmeOnlineContext runs after route-model binding — this happens with
+      the flag OFF too; (b) on the routes of the 15 FormRequests (MedicalRecord, Odontogram, Prescription and
+      ClinicVisit modules) whose authorize() returns true, a request with an invalid body gets 404 for a missing id
+      but 422 for an existing out-of-scope id, because validation runs before the policy. Are (a) and (b)
+      preconditions for turning rme.doctor_encounter_scope ON, to be fixed before ON, or accepted residual
+      existence signals recorded as known limits?"
     - **Precondition for ON (A4).** The window of item 2 counts a stale open visit (an old `registered`, `waiting`,
       `in_progress` or `cashier_pending` visit) as in service, and A2 extends that reach to every legacy archive of
       the patient; the A4 reconcile dry run must report such visits before the flag is turned ON — **done, A4**
@@ -443,27 +633,36 @@ added by their own PRs.
 12. **On the surfaces of M3.3 (rule 240) and the PTM (rule 241) — integration of this series onto them.** With the
     flag ON, for a scoped Doctor (`encounterScopeAppliesTo()`; the exempt roles, other accounts and the flag OFF
     answer every point below exactly as before):
-    - **The book's pages follow their author stamp** (closes item 8's precondition). The book is read
-      patient-level, but every page written since rule 240 names the encounter that wrote it (§4.4,
-      `authored_clinic_visit_id`). `MedicalRecordSheetWriteScope::readableBookPages()` (a list; the stamps in two
-      queries through `MedicalRecordHandwritingRepositoryInterface::pageAuthors()`, the authoring visits in one) and
-      `bookPageReadable()` (one row) keep a stamped page of the BOOK only when every encounter that wrote it is a
-      visit the doctor may read (`listsVisitFor()`); an unstamped page (written before rule 240, its encounter never
-      recorded) stays patient-level like the book; a per-visit sheet's pages follow their sheet. Applied to the
-      workspace page sequence and the save redirect's focus (`orderedHandwritingBookForPatient($viewer)`), the page
-      image routes (`rme.handwritings.image`, `rme.handwriting-pages.image` through
-      `MedicalRecordPolicy::viewHandwritingPage` = `view` plus the page's author; 404 for a refused page, the
-      out-of-scope 403 of rule 240 §8.10(a) unchanged), a version page's locked pages
-      (`RmeAmendmentService::versionDetailFor()`) and the RME print/PDF of a visit whose sheet is the book
-      (`sheetPagesFor()`). A correction page appended by an approved amendment carries the amended encounter as
-      its author, so it shows exactly where its full label does (rule 240 §9.5).
+    - **Every sheet's pages follow their author stamp** (closes item 8's precondition; widened from the book to
+      every sheet by precondition (b) below). The book is read patient-level and a per-visit sheet by its own
+      visit, but every page written since rule 240 names the encounter that wrote it (§4.4,
+      `authored_clinic_visit_id`). `MedicalRecordSheetWriteScope::readablePages()` (a list; `unreadablePages()`
+      resolves the stamps of a whole list of sheets in two queries through
+      `MedicalRecordHandwritingRepositoryInterface::pageAuthorsFor()` and the authoring visits in one, whatever the
+      sheet and page count) and `pageReadable()` (one row) keep a stamped page — of the BOOK or of a per-visit
+      sheet — only when every encounter that wrote it is a visit the doctor may read (`listsVisitFor()`); an
+      unstamped page (written before rule 240, its encounter never recorded) keeps its sheet's rule: the book's
+      stays patient-level, a per-visit sheet's follows that sheet. Applied to the workspace page sequence and the
+      save redirect's focus (`orderedHandwritingBookForPatient($viewer)`), the page image routes
+      (`rme.handwritings.image`, `rme.handwriting-pages.image` through `MedicalRecordPolicy::viewHandwritingPage` =
+      `view` plus the page's author; 404 for a refused page, the out-of-scope 403 of rule 240 §8.10(a) unchanged),
+      a version page's locked pages (`RmeAmendmentService::versionDetailFor()`) and the RME print/PDF of a visit
+      (`sheetPagesFor()`). In own mode this also hides a page of the doctor's own sheet that another doctor's
+      encounter wrote (flag-OFF co-authoring), as on the book. A correction page appended by an approved
+      amendment carries the amended encounter as its author, so it shows exactly where its full label does (rule
+      240 §9.5).
     - **A sheet's content is read with `viewAnchorContent`.** `RmeRecordVersionService::readAbility()` names it for
       a sheet (`view` for a chart, which already follows its visit): the version history and version pages
       (`versionsFor()`, `version()`, `versionHistoryFor()`) and every amendment surface (`maySeeSubject()`,
       `mayView()` for the requester and the approver, `inApproverScope()`, `RmeAmendmentActionRequest::authorize()`).
       So a book anchored to a visit the doctor may not read answers 404 for its versions and amendments — to the
       doctor who requested the amendment too (a finalizer from the flag-OFF co-authoring era); a per-visit sheet
-      already followed its visit through `view`. The workspace withholds the "Amandemen" block (`amendmentPanel`)
+      already followed its visit through `view`. For the BOOK, `viewAnchorContent` is decided on the anchor visit,
+      never on the book's patient-level `view` (precondition (a) below): the read permission, the clinical-document
+      scope of the sheet's branch, the working-branch scope of the anchor's branch (`RmeWorkingBranchScope::allows()`,
+      as `viewWorkspace` asks there, review LOW-1) and then `authorizeVisitAccess()` on the anchor (the predicate of
+      `listsVisitFor()`; 404 out of scope, an unlinked doctor account's 403 kept); a per-visit sheet, the exempt roles
+      and the flag OFF answer exactly `view`. The workspace withholds the "Amandemen" block (`amendmentPanel`)
       with the rest of such an anchor's content. Revises rule 240 §5.7, §6.3, §6.7 and §7.7 for the flag ON. The
       correction-page labels needed nothing: they already follow `ClinicVisitPolicy::view` (rule 240 §9.5).
     - **The PTM banner** (rule 241 §3): `MedicalRecordController::ptmBannerFor()` describes only the encounter
@@ -493,16 +692,43 @@ added by their own PRs.
       own requester, finalizer and doctor of record are locked out once out of service: `viewAnchorContent` starts
       from the book's patient-level `view` (needs `history`), so the next clinical day the amendment page, the version
       list and cancel answer 404 and the amendment stays pending. Decide the book's anchor content on the anchor
-      visit (`listsVisitFor(anchor)` plus the existing view/branch/document scope) instead, with a test, before ON.
-      (b) The author-stamp filter covers only the BOOK: a per-visit sheet page written in place during another
-      doctor's live encounter (two own visits of one patient the same day) is listed and served to a doctor in
+      visit (`listsVisitFor(anchor)` plus the existing view/branch/document scope) instead, with a test, before ON —
+      **done** (the bullet above): the doctor whose own visit anchors the book keeps its versions, its amendments,
+      cancel and a new request in read mode `own`, the same parity per-visit sheets already had. Recorded residual,
+      as prescribed: a requester or finalizer who is NOT the anchor's doctor (only possible from the flag-OFF
+      co-authoring era: with the flag ON only the anchor's doctor finalizes the book) stays 404 once out of service,
+      as on a per-visit sheet, until Supervisor RME decides the pending amendment. Not widened: a version page shows
+      that doctor the book's typed content but none of its pages, which still follow the book's patient-level `view`
+      (follow-up (a) above). For the same reason (measured by the review), that doctor gets 200 on the amendment's
+      own correction page (`rme.amendments.correction-page`: `correctionPageImage()` asks `mayView()`) while the
+      book's page image routes (`rme.handwritings.image`, `rme.handwriting-pages.image`) stay 404 for them, the
+      correction page appended to the book once approved included. The book path is never wider than `view`: a
+      sheet whose patient is gone (soft-deleted) or whose anchor visit is gone answers 404.
+      (b) The author-stamp filter covered only the BOOK: a per-visit sheet page written in place during another
+      doctor's live encounter (two own visits of one patient the same day) was listed and served to a doctor in
       `history`; filter stamped pages of every sheet (unstamped stay patient-level) or require an in-place save to
-      target the live encounter's own sheet, before ON.
+      target the live encounter's own sheet, before ON — **done** with the first option (the read side, the
+      first bullet above), which also covers the pages already written (including any written with the flag OFF)
+      and changes no write path; the write-side option was not built.
     - **Tests.** `tests/Feature/RME/DoctorPatientScopeAmendmentSurfacesTest.php` (token `DoctorPatientScope`,
       declared in `critical_gate_mandatory_suites`): the book's pages by author (sequence, page route, the writer and
       the exempt roles, version page, print), versions and amendments of a book on an unreadable anchor (requester
       404, cancel refused, the doctor of record and Supervisor RME kept, no "Amandemen" block), the PTM banner;
-      flag OFF parity per surface.
+      flag OFF parity per surface. Precondition (b):
+      `tests/Feature/RME/DoctorPatientScopeSheetPageAuthorTest.php` (same token, declared in
+      `critical_gate_mandatory_suites`): a per-visit sheet's page written during another doctor's live encounter
+      neither listed nor served (sequence, both image routes, version page, print), a bookless patient, own mode,
+      the page listed once its encounter is past the pre-exam stage, the writer and the exempt roles unchanged,
+      the stamp queries constant in the sheet count; flag OFF parity. Precondition (a):
+      `tests/Feature/RME/DoctorPatientScopeBookAnchorContentTest.php` (same token, declared in
+      `critical_gate_mandatory_suites`): the rule's scenario — the doctor of record, out of service the next clinical
+      day (also at 00:30 WITA while the UTC date is still the service day), keeps the versions, the amendment, cancel
+      and a new request; another doctor in `own` and `none` mode, a finalizer who is not the anchor's doctor, a
+      soft-deleted anchor, a gone patient, an account without the read permission and a book row outside the
+      clinical-document scope refused; a context-bound dual-role doctor allowed while working in the anchor's branch
+      and refused while working in another; an unlinked doctor account's 403; Supervisor RME; `viewAnchorContent` =
+      `view` with the flag OFF; own mode still lists no book and no book page. The precondition (b) suite also pins
+      one authoring-visit query for a version page's stamped rows, whatever their number.
 13. **Revocation, the reconcile command and the A3 preconditions (PR A4).** Everything here applies with the flag ON
     only; with it OFF `assignRoom`, the cancel, the room gate and the workspace are exactly as before. Revises rule
     228 §4 (OD-5-3) for the flag ON (REVISED IN PART marker there).

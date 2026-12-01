@@ -247,12 +247,13 @@ dataset('rrk_real_record_requests', [
     'R-07 odontogram update' => ['patch', '/rme/odontograms/{S}', 'odontogram'],
 ]);
 
-it('keeps the permission gate for a real record and answers 404 when no record can match', function (string $method, string $template, string $kind) {
-    // Implicit binding runs BEFORE the route's permission middleware. So for
-    // a user without the permission: a real record meets the permission gate
-    // (403, unchanged); a well-formed key naming no record is a 404 from
-    // binding (unchanged); and a non-key segment is now a 404 from the router
-    // — before this revision it reached the query and answered 500.
+it('keeps the permission gate for a real record and for a key naming no record, and answers 404 for a non-key segment', function (string $method, string $template, string $kind) {
+    // Rule 243 §2.10 (M-1, revising rule 222 §1.8 in part, pending owner
+    // confirmation): the route's permission middleware now runs BEFORE
+    // implicit binding, so a user without the permission gets the same 403 for
+    // a real record and for a well-formed key naming no record (the 404 from
+    // binding told which ids exist). A non-key segment is still a 404 from the
+    // router (rule 222), never a 500.
     $owner = ['branch_id' => $this->branch->id, 'clinic_visit_id' => $this->visit->id, 'patient_id' => $this->visit->patient_id];
     $record = match ($kind) {
         'invoice' => RmeInvoice::factory()->create($owner),
@@ -267,7 +268,7 @@ it('keeps the permission gate for a real record and answers 404 when no record c
         ->getStatusCode();
 
     expect($status((string) $record->getKey()))->toBe(403)
-        ->and($status('999999999999999999'))->toBe(404)
+        ->and($status('999999999999999999'))->toBe(403)
         ->and($status('abc'))->toBe(404);
 })->with('rrk_real_record_requests');
 

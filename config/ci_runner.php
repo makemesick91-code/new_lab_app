@@ -977,6 +977,54 @@ return [
         // requester included), the PTM banner never describing another doctor's
         // encounter; flag OFF parity. Same `DoctorPatientScope` token.
         'tests/Feature/RME/DoctorPatientScopeAmendmentSurfacesTest.php',
+        // Rule 243 §2.12 precondition (b) for ON — the author-stamp filter on
+        // EVERY sheet: a per-visit sheet's page written during another doctor's
+        // live encounter is neither listed nor served (sequence, both image
+        // routes, version page, print; bookless patient, own mode), the writer
+        // and the exempt roles unchanged, the stamps resolved in a constant
+        // number of queries; flag OFF parity. Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeSheetPageAuthorTest.php',
+        // Rule 243 §2.12 precondition (a) for ON — the book's anchor content
+        // decided on its anchor visit: the doctor of record keeps the book's
+        // versions, the amendment, cancel and a new request after the service
+        // (WITA boundary); another doctor (own/none), a non-anchor finalizer, a
+        // soft-deleted anchor and a context-bound dual role refused, the unlinked
+        // 403 kept, Supervisor RME and flag OFF parity. Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeBookAnchorContentTest.php',
+        // Rule 243 §2.10 "Existence" (precondition for ON) — for a scoped Doctor a
+        // missing route-bound visit, sheet or page and a bare abort(404) render the
+        // scope's own 404 ("Not Found") byte for byte; flag OFF, the exempt roles
+        // and the HTML page unchanged; never a 500. Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeNotFoundBodyTest.php',
+        // Rule 243 §2.10 "Existence", status-code signal (a) — the online-context
+        // gate answers before route-model binding: a session without a context gets
+        // the same 403 (JSON) / 302 (HTML) for a missing and an existing id on every
+        // context-gated route that binds a record, flag ON and OFF; exempt roles and
+        // a live context unchanged; the four session gates one block before binding.
+        // Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeContextGateExistenceTest.php',
+        // Rule 243 §2.10 "Existence", status-code signal (b) — on the ten routes
+        // whose FormRequest validated before the policy, a scoped Doctor's invalid
+        // body gets the scope's 404 for an out-of-scope record, like a missing id
+        // (JSON and HTML, flag ON); flag OFF, the exempt roles, other accounts, the
+        // 403s and in-scope validation unchanged. Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeValidationExistenceTest.php',
+        // Rule 243 §2.10 "Existence", review M-1 and LOW-3 — the route permission /
+        // role middleware and the device-session gates answer before route-model
+        // binding: the seeded Doctor gets one 403 for a missing and an existing
+        // record on a route whose permission it lacks (consent, patient master
+        // data, cashier), flag ON and OFF; holders and exempt roles unchanged; an
+        // unbound device session one answer for both. Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeAccountGateExistenceTest.php',
+        // Rule 243 §2.10 (c) and (d), owner decisions 2026-12-01 (FIX TO 404) — a
+        // visit outside the account's working branch (ClinicVisitPolicy, the visit
+        // write requests, the room gate, the service re-assertion) and a
+        // clinical-photo upload outside the branch or the doctor-patient scope
+        // answer the 404 of a missing visit (status, body, headers; JSON and
+        // HTML), before validation, with nothing stored, written or queued;
+        // record-independent 403s and every legitimate branch workflow unchanged.
+        // Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeBranchPhotoExistenceTest.php',
         // PR A4 (rule 243 §2.13) — with the flag ON a doctor change on a queued
         // visit or a cancel ends the former doctor's auto_visit row (reason,
         // audited ids only) and an in_progress move only follows its own doctor
@@ -1001,6 +1049,13 @@ return [
         // (pixel checks), other roles the stored bytes, the stored object never
         // written, a page it cannot redact never served. Same token.
         'tests/Feature/RME/DoctorPatientScopePageOneRedactionTest.php',
+        // OD-AGE-1 (owner decision 2026-12-01) — the visit page's "Umur" counts
+        // to the clinical (WITA) day through PatientIdentityPresenter, never
+        // Patient::age() on the UTC day: 00:00–08:00 WITA birthday, month-end,
+        // year-end and 29 February boundaries; parity with the medical-record
+        // page. Selected by the existing `ClinicalClock` token in BOTH critical
+        // variants.
+        'tests/Feature/RME/ClinicalClockVisitPageAgeTest.php',
         // PR A2 (rule 243 §2.10) — the published legacy RME and legacy odontogram
         // archives under the encounter scope: read only inside an own in-service
         // encounter (read mode `history`), 404 outside (rule 99 §1/§2/§11 and

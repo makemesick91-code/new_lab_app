@@ -16,6 +16,7 @@ use App\Services\Foundation\FeatureFlagService;
 use App\Support\Clinical\ClinicalClock;
 use App\Support\Storage\ClinicalEvidenceStorage;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\Access\Response;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -143,6 +144,29 @@ class RmeClinicalPhotoService
     }
 
     /**
+     * Rule 242 §2 as revised by rule 243 §2.10 (d), owner decision 2026-12-01
+     * (FIX TO 404) — {@see uploadAccountRefusal()} as an authorization answer.
+     * The permission and the Doctor/Perawat allowlist do not depend on the
+     * visit and keep their 403; a visit outside the working branch or the
+     * doctor-patient scope answers exactly the 404 a visit id that does not
+     * exist answers this account ({@see DoctorPatientScopeService::visitNotFound()}),
+     * where it was a 403 MESSAGE_UPLOAD_SCOPE that confirmed the visit exists.
+     * Shared by the policy, the FormRequest and upload(), so all three agree.
+     */
+    public function uploadAuthorization(?User $actor, ClinicVisit $visit): Response
+    {
+        $refusal = $this->uploadAccountRefusal($actor, $visit);
+
+        if ($refusal === null) {
+            return Response::allow();
+        }
+
+        return $refusal === self::MESSAGE_UPLOAD_SCOPE
+            ? $this->doctorScope->visitNotFound($actor, $visit)
+            : Response::deny($refusal);
+    }
+
+    /**
      * Presentation for the photo UI (PR5): why this account cannot add a photo
      * to this visit right now, or null when it can. Locks and writes nothing;
      * never the authorization answer — upload() decides again.
@@ -180,7 +204,8 @@ class RmeClinicalPhotoService
      * authorization before validation; rule 224: validation before any write):
      *
      *  1. the flag (404 when off);
-     *  2. the account (permission, Doctor/Perawat, branch, patient scope: 403);
+     *  2. the account (permission, Doctor/Perawat: 403; branch, patient scope:
+     *     the 404 of a missing visit, rule 243 §2.10 (d));
      *  3. the encounter authority, unlocked (live encounter, PTM executed,
      *     documentation YA) — so a refused upload is never decoded;
      *  4. the image normalized: bounded, sniffed, re-encoded (422);
@@ -195,11 +220,8 @@ class RmeClinicalPhotoService
             throw new NotFoundHttpException;
         }
 
-        $refusal = $this->uploadAccountRefusal($actor, $visit);
-
-        if ($refusal !== null) {
-            throw new AuthorizationException($refusal);
-        }
+        // 403 for the account, the non-disclosing 404 out of scope (rule 243 §2.10 (d)).
+        $this->uploadAuthorization($actor, $visit)->authorize();
 
         $this->consents->assertClinicalPhotoAuthoringAllowed($visit, $actor);
 

@@ -23,6 +23,9 @@ final readonly class PatientIdentityView
      * `$biodataRows` is the RM workspace's "Informasi Kunjungan" table, one
      * [label, value, label|null, value|null] per row.
      *
+     * `$age` is the whole years from the date of birth to the CLINICAL today
+     * (ClinicalClock, CG-12), null without a date of birth or for a future one.
+     *
      * @param  list<array{0: string, 1: string, 2: ?string, 3: ?string}>  $biodataRows
      */
     public function __construct(
@@ -37,6 +40,7 @@ final readonly class PatientIdentityView
         public ?string $email,
         public ?string $address,
         public array $biodataRows,
+        public ?int $age = null,
     ) {}
 
     /** False for the doctor audience: the phone, WhatsApp, email and address rows are not rendered. */

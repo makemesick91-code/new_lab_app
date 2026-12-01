@@ -8,7 +8,9 @@ use App\Modules\MedicalRecord\Services\PatientRmWorkspaceResolver;
 use App\Modules\RME\Services\DoctorPatientScopeService;
 use Closure;
 use Illuminate\Auth\Access\Response as AuthorizationResponse;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -51,8 +53,10 @@ class EnsureVisitRoomAssigned
      * Doctor), a visit the doctor may not read answers the scope's 404 here,
      * exactly as it does once placed, so the redirect never tells another
      * doctor's roomless pre-exam visit apart from one that does not exist. The
-     * doctor's own roomless visit is readable and keeps the redirect; the flag
-     * OFF and every other account keep it unconditionally.
+     * doctor's own roomless visit is readable and keeps the redirect. Since
+     * rule 243 §2.10 (c) (2026-12-01) a visit outside the account's working
+     * branch answers the policy's 404 for every account, flag ON and OFF;
+     * every other account and visit keep the redirect.
      */
     private function refuseUnreadable(Request $request, ClinicVisit $visit): void
     {
@@ -68,6 +72,27 @@ class EnsureVisitRoomAssigned
             // The scope's own refusal (no message), rendered like every other
             // out-of-scope 404 (rule 243 §2.10 "Existence").
             AuthorizationResponse::denyAsNotFound()->authorize();
+        }
+
+        // Rule 243 §2.10 (c), owner decision 2026-12-01 (FIX TO 404) — a visit
+        // outside the account's working branch answers the policy's 404 (the
+        // one a missing id answers), not the redirect to a page it may not open,
+        // for every account. Only a 404 is acted on: every other refusal keeps
+        // the redirect, as before.
+        $view = Gate::forUser($user)->inspect('view', $visit);
+
+        if ($view->denied() && $view->status() === 404) {
+            // Review 68bk F-2 — on the `{odontogram}` routes the visit came from
+            // the odontogram: answer as that odontogram id missing, never with
+            // the parent visit's model and key.
+            $bound = $request->route('clinicVisit');
+            $odontogram = $request->route('odontogram');
+
+            if (! $bound instanceof ClinicVisit && $odontogram instanceof Model) {
+                $scope->routeRecordNotFound($user, $odontogram)->authorize();
+            }
+
+            $view->authorize();
         }
     }
 

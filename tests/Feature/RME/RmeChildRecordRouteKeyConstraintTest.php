@@ -259,12 +259,13 @@ dataset('rck_real_record_requests', [
     'R-13 handwriting page image' => ['get', '/rme/handwriting-pages/{S}/image', 'handwritingPage'],
 ]);
 
-it('keeps the permission gate for a real record and answers 404 when no record can match', function (string $method, string $template, string $kind) {
-    // Implicit binding runs BEFORE the route's permission middleware (rule 222
-    // §1.8). For a user without the permission: a real record meets the gate
-    // (403, unchanged); a well-formed key naming no record is a 404 from
-    // binding (unchanged); a non-key segment is now a 404 from the router —
-    // before this revision it reached the query and answered 500.
+it('keeps the permission gate for a real record and for a key naming no record, and answers 404 for a non-key segment', function (string $method, string $template, string $kind) {
+    // Rule 243 §2.10 (M-1, revising rule 222 §1.8 in part, pending owner
+    // confirmation): the route's permission middleware now runs BEFORE
+    // implicit binding, so a user without the permission gets the same 403 for
+    // a real record and for a well-formed key naming no record (the 404 from
+    // binding told which ids exist). A non-key segment is still a 404 from the
+    // router (rule 222), never a 500.
     $author = User::factory()->create();
     $record = match ($kind) {
         'diagnosis' => MedicalRecordDiagnosis::query()->create([
@@ -287,7 +288,7 @@ it('keeps the permission gate for a real record and answers 404 when no record c
         ->getStatusCode();
 
     expect($status((string) $record->getKey()))->toBe(403)
-        ->and($status('999999999999999999'))->toBe(404)
+        ->and($status('999999999999999999'))->toBe(403)
         ->and($status('abc'))->toBe(404)
         // The leading-zero alias of the REAL key no longer reaches binding.
         ->and($status('0'.$record->getKey()))->toBe(404);
