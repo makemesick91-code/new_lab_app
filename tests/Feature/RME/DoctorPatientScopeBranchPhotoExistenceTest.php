@@ -274,6 +274,49 @@ it('C-05 a record-independent refusal keeps its 403: the policy permission is as
     dpbpSend(dpbpDualRole(), 'GET', route('rme.visits.print', test()->dpbpVisitB), true)->assertForbidden();
 });
 
+it('C-05b an account without the route permission gets one 403 for an out-of-branch visit and a missing id (OD-243-M1)', function () {
+    // Technician (a lab role) holds neither view_clinic_visits nor manage_clinic_visits.
+    $technician = userInRole('Technician');
+
+    foreach (['show', 'update', 'transition'] as $route) {
+        foreach ([true, false] as $json) {
+            [$method, $existingUrl, $data] = dpbpRoute($route, test()->dpbpVisitB);
+            [, $missingUrl] = dpbpRoute($route, DPBP_MISSING_ID);
+
+            $existing = dpbpObservable(dpbpSend($technician, $method, $existingUrl, $json, $data));
+            $missing = dpbpObservable(dpbpSend($technician, $method, $missingUrl, $json, $data));
+
+            expect($missing['status'])->toBe(403, "{$route} missing ".($json ? 'JSON' : 'HTML'))
+                ->and($existing)->toBe($missing, "{$route} existing ".($json ? 'JSON' : 'HTML'));
+        }
+    }
+});
+
+it('C-07 an out-of-branch write is refused with no visit change, no audit row and no job', function (string $route) {
+    Queue::fake();
+    Bus::fake();
+    $visit = test()->dpbpVisitB;
+    $before = $visit->fresh()->getAttributes();
+    $audit = AuditLog::query()->count();
+
+    // A VALID body this time: the refusal must not depend on validation failing.
+    $data = match ($route) {
+        'update' => ['chief_complaint' => 'diubah dari cabang lain'],
+        'transition' => ['status' => ClinicVisit::STATUS_COMPLETED],
+        'assign room' => ['clinic_room_id' => test()->dpbpRoomA->id],
+    };
+    [$method, $url] = dpbpRoute($route, $visit);
+
+    foreach ([test()->dpbpPerawat, test()->dpbpAdmin] as $viewer) {
+        dpbpSend($viewer, $method, $url, true, $data)->assertNotFound();
+    }
+
+    expect($visit->fresh()->getAttributes())->toBe($before)
+        ->and(AuditLog::query()->count())->toBe($audit);
+    Queue::assertNothingPushed();
+    Bus::assertNothingDispatched();
+})->with(['update', 'transition', 'assign room']);
+
 it('C-06 the service re-assertion answers the same 404 out of the branch and keeps its 403 otherwise', function () {
     $service = app(ClinicVisitService::class);
     $visitB = test()->dpbpVisitB->fresh();
@@ -431,6 +474,26 @@ it('D-02 the service answers the same 404 out of scope and writes nothing; the a
 
     expect(dpbpWrites()['photos'])->toBe(0);
 });
+
+it('D-02b an account without the upload permission gets one 403 for an existing visit and a missing id (OD-243-M1)', function (string $payload) {
+    dpbpFlag(DPBP_PHOTO_FLAG, true);
+    $visit = dpbpEncounter();
+    Queue::fake();
+    Bus::fake();
+    $writes = dpbpWrites();
+
+    foreach ([true, false] as $json) {
+        $existing = dpbpObservable(dpbpSend(test()->dpbpFrontOffice, 'POST', route('rme.visits.clinical-photos.store', $visit), $json, dpbpPhotoPayload($payload)));
+        $missing = dpbpObservable(dpbpSend(test()->dpbpFrontOffice, 'POST', route('rme.visits.clinical-photos.store', DPBP_MISSING_ID), $json, dpbpPhotoPayload($payload)));
+
+        expect($missing['status'])->toBe(403)
+            ->and($existing)->toBe($missing, ($json ? 'JSON' : 'HTML').' upload without permission');
+    }
+
+    expect(dpbpWrites())->toBe($writes);
+    Queue::assertNothingPushed();
+    Bus::assertNothingDispatched();
+})->with(['a valid JPEG', 'no file']);
 
 it('D-03 the visit\'s own doctor and a Perawat of the branch still upload, encounter scope ON and OFF', function (bool $on) {
     dpbpFlag(DPBP_PHOTO_FLAG, true);
