@@ -249,16 +249,16 @@ it('fails closed with a fixed line when the probe cannot answer or answers anyth
 function epneFailClosedCases(): array
 {
     return [
-    'no environment file' => ['', true, false],
-    'no autoloader (vendor/ missing)' => ['', false, true],
-    'a probe that prints a credential before the token' => ['echo "'.EPNE_SECRET.' env_parse=ok"', true, true],
-    'a probe that appends text to the token' => ['echo "env_parse=ok '.EPNE_SECRET.'"', true, true],
-    'a probe that answers ok but exits non-zero' => ['echo env_parse=ok; exit 1', true, true],
-    'a probe whose line number is not a number' => ['echo "env_parse=invalid line='.EPNE_SECRET.'"', true, true],
-    'a probe that prints nothing' => ['exit 0', true, true],
-    'a probe that crashes with the secret on stderr' => ['echo "'.EPNE_SECRET.'" >&2; exit 255', true, true],
-    'a probe that answers ok with the secret on stderr' => ['echo "'.EPNE_SECRET.'" >&2; echo env_parse=ok; exit 1', true, true],
-    'a probe whose file role is not a fixed role' => ['echo "env_parse=invalid file='.EPNE_SECRET.' line=2"', true, true],
+        'no environment file' => ['', true, false],
+        'no autoloader (vendor/ missing)' => ['', false, true],
+        'a probe that prints a credential before the token' => ['echo "'.EPNE_SECRET.' env_parse=ok"', true, true],
+        'a probe that appends text to the token' => ['echo "env_parse=ok '.EPNE_SECRET.'"', true, true],
+        'a probe that answers ok but exits non-zero' => ['echo env_parse=ok; exit 1', true, true],
+        'a probe whose line number is not a number' => ['echo "env_parse=invalid line='.EPNE_SECRET.'"', true, true],
+        'a probe that prints nothing' => ['exit 0', true, true],
+        'a probe that crashes with the secret on stderr' => ['echo "'.EPNE_SECRET.'" >&2; exit 255', true, true],
+        'a probe that answers ok with the secret on stderr' => ['echo "'.EPNE_SECRET.'" >&2; echo env_parse=ok; exit 1', true, true],
+        'a probe whose file role is not a fixed role' => ['echo "env_parse=invalid file='.EPNE_SECRET.' line=2"', true, true],
     ];
 }
 
