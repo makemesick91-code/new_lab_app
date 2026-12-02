@@ -48,6 +48,10 @@ class OdontogramPolicy
             return false;
         }
 
+        if (($outOfScope = $this->outOfEncounterScope($user, $clinicVisit)) !== null) {
+            return $outOfScope;
+        }
+
         $room = app(DoctorRoomScopeService::class)->authorizeActiveVisitRoom($user, $clinicVisit);
 
         if ($room !== true) {
@@ -77,6 +81,10 @@ class OdontogramPolicy
     {
         if (! $this->canManage($user) || ! $this->belongsToActiveBranch($clinicVisit->branch_id)) {
             return false;
+        }
+
+        if (($outOfScope = $this->outOfEncounterScope($user, $clinicVisit)) !== null) {
+            return $outOfScope;
         }
 
         $room = app(DoctorRoomScopeService::class)->authorizeActiveVisitRoom($user, $clinicVisit);
@@ -135,6 +143,10 @@ class OdontogramPolicy
         $visit = $odontogram->clinicVisit;
 
         if ($visit !== null) {
+            if (($outOfScope = $this->outOfEncounterScope($user, $visit)) !== null) {
+                return $outOfScope;
+            }
+
             $room = app(DoctorRoomScopeService::class)->authorizeActiveVisitRoom($user, $visit);
 
             if ($room !== true) {
@@ -153,6 +165,21 @@ class OdontogramPolicy
         }
 
         return false;
+    }
+
+    /**
+     * Rule 243 §2.10 (Finding S, 68cq) — while the encounter scope applies to
+     * the account (flag ON, a scoped Doctor), a visit it may not read answers
+     * the scope's neutral 404 BEFORE the rule 138 room scope, whose 403 told
+     * that another doctor's visit exists and is active. A readable visit still
+     * meets the room scope and the scope's own decision afterwards (nothing is
+     * granted here); null, order unchanged, with the flag OFF and for the
+     * exempt roles. The same answer as ClinicVisitPolicy and
+     * RmePrescriptionPolicy.
+     */
+    private function outOfEncounterScope(User $user, ClinicVisit $visit): ?Response
+    {
+        return app(DoctorPatientScopeService::class)->encounterScopeRefusalBeforeRoom($user, $visit);
     }
 
     /**

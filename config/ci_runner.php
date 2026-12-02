@@ -1034,6 +1034,12 @@ return [
         // record-independent 403s and every legitimate branch workflow unchanged.
         // Same `DoctorPatientScope` token.
         'tests/Feature/RME/DoctorPatientScopeBranchPhotoExistenceTest.php',
+        // Rule 243 §2.10, Finding S (68cq) — the encounter scope answers before the
+        // rule 138 room scope: another doctor's visit (any room, branch, state or
+        // day) answers a scoped Doctor exactly like a missing id; a readable visit
+        // of another room keeps the room 403; permission and print refusals kept;
+        // flag OFF and exempt roles unchanged. Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeRoomOrderExistenceTest.php',
         // PR A4 (rule 243 §2.13) — with the flag ON a doctor change on a queued
         // visit or a cancel ends the former doctor's auto_visit row (reason,
         // audited ids only) and an in_progress move only follows its own doctor

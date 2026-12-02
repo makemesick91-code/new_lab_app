@@ -569,14 +569,29 @@ class ClinicVisitController extends Controller
      * §23 — record a genuine attempt to open an ACTIVE visit belonging to
      * another treatment room. Called from the controller (not the policy) so a
      * merely hidden `@can` button never manufactures a rejection record.
+     *
+     * Rule 243 §2.10 (e), N-1: while the encounter scope applies (flag ON, a
+     * scoped Doctor) the policy refuses a visit the doctor may not read with the
+     * scope's neutral 404 BEFORE the room scope is asked, so the room scope is
+     * not what refused it: no DOCTOR_ROOM_ACCESS_REJECTED row is written for it
+     * (it would misclassify the refusal and add an INSERT that a missing id
+     * never makes). Rule 243 audits no encounter-scope read refusal. A readable
+     * visit in another room, the flag OFF and the exempt roles are audited
+     * exactly as before.
      */
     private function auditOutOfRoomAttempt(ClinicVisit $clinicVisit): void
     {
         $user = request()->user();
 
-        if ($user !== null && $this->doctorRoomScope->deniesActiveVisitOutsideRoom($user, $clinicVisit)) {
-            $this->doctorRoomScope->auditRoomAccessRejected($user, $clinicVisit);
+        if ($user === null || ! $this->doctorRoomScope->deniesActiveVisitOutsideRoom($user, $clinicVisit)) {
+            return;
         }
+
+        if ($this->doctorScope->encounterScopeRefusalBeforeRoom($user, $clinicVisit) !== null) {
+            return;
+        }
+
+        $this->doctorRoomScope->auditRoomAccessRejected($user, $clinicVisit);
     }
 
     /**
