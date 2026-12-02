@@ -1884,6 +1884,51 @@ All findings are fixed.
 
 **What this closes:** PB-8 in the engineering register, subject to owner acceptance.
 
+---
+
+### 13.20 FS16-CI — PostgreSQL 16 client alignment of the Full Suite gate (2026-12-02) — PREPARED, NOT MERGED
+
+**Why:**
+- Full Suite run 46814066742 (FS-1, evidence only, on `cad4c146`): `NSF-R011 Full Suite Gate` reported
+  18032 passed, 1 failed, 1 risky, 192 skipped.
+- The one failure is case M2 of `RestoreDrillCiPostgresClientAlignmentTest` (`restore-db-guard.sh`). The Full Suite
+  gate never got the O-CI-1 steps (§13.17), so `pg_restore` was the image's newer client. Against the `postgres:16`
+  service it sent `SET transaction_timeout = 0` and the server answered "unrecognized configuration parameter".
+- The same case passes in the hosted critical gate, which selects the 16 client.
+
+**Change:**
+- The same pinned O-CI-1 block (`tests/Fixtures/ci/o-ci-1-critical-gate-steps.yml.txt`, SHA-256
+  `779915fd9de322461dfe85b2322928b9640829f98bdc7ddba85b6edff744350d`, byte for byte) goes after the Poppler step of
+  `full_suite_gate`, before the non-production database guard, the migrations and the suite.
+- Same signed apt source, fingerprint pin, no download tool, `PATH` selection and fail-closed major check.
+- Untouched: the application, the test and its fixtures, the `postgres:16` service, the Full Suite policy (CG-18,
+  still ACTIVE) and its triggers, and every other job. No self-hosted Full Suite job exists.
+
+**Pinned workflow states (re-pin; owner confirmation of these exact values before merge):**
+- FS16-CI on the M25-CI file: `e5fb801c7285396fcdcaedc98cdafe3a5c9b7844fa426483cc66de3b507ee96e`;
+- on its B5 rollback target: `c5c361a921200c7f2a1dcda3ef6961fe97bf8c2df6e7e222d10aa8851b57e691`.
+
+`CiTriggerRemovalGovernanceTest` classifies the change as `fs16-full-suite-client-alignment`. It keeps the B5 removal
+and restoration between the two new states, and it rejects these changes: a softened major check, the install step
+alone, `continue-on-error`, an extra edit, and removing the alignment again.
+`RestoreDrillCiPostgresClientAlignmentTest` asserts the two Full Suite steps equal the critical gate's and that they
+come right after Poppler. It also asserts they come before every database, migration and test step.
+
+**Proof:** a pull request does not run the Full Suite gate (CG-18). Until the next authorised Full Suite run (FS-2),
+the new steps are proven by the identical critical-gate steps and by the local run below. They are not proven by a
+Full Suite run.
+
+**Local evidence (2026-12-02, private synthetic PostgreSQL 16.15 cluster, client 16.15):**
+- `restore-db-guard.sh`: `TOTAL pass=6 fail=0` (M2 `client 16 = server 16`);
+- the Full Suite verify step, run as written: `postgresql_client_server_major=MATCH (16)`;
+- `RestoreDrillCiPostgresClientAlignmentTest` on PostgreSQL: 5 passed, 0 failed;
+- `--filter='RestoreDrill|CiTriggerRemoval|CiRuntimeControl|Cicd'` on SQLite: 983 tests, 982 without a failure and
+  1 failed: `RestoreDrillClinicalAssetBackupTest` (it reads `information_schema`). That failure is reproduced on the
+  untouched base and the test passes on PostgreSQL 16. Every test warns that the environment file is missing
+  (environmental WARN).
+
+**Full Suite:** deferred (CG-18), not passed.
+
 ## Annex A — Supplementary query pack R1-S (read-only; owner-run as the application login role)
 
 Run with `php artisan db` as the application login role. Follow the owner's read-only psql protocol: `\pset` on its own
