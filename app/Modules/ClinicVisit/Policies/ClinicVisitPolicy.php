@@ -28,6 +28,10 @@ class ClinicVisitPolicy
             return $outOfBranch;
         }
 
+        if (($outOfScope = $this->outOfEncounterScope($user, $visit)) !== null) {
+            return $outOfScope;
+        }
+
         $room = app(DoctorRoomScopeService::class)->authorizeActiveVisitRoom($user, $visit);
 
         if ($room !== true) {
@@ -59,6 +63,10 @@ class ClinicVisitPolicy
             return $outOfBranch;
         }
 
+        if (($outOfScope = $this->outOfEncounterScope($user, $visit)) !== null) {
+            return $outOfScope;
+        }
+
         $room = app(DoctorRoomScopeService::class)->authorizeActiveVisitRoom($user, $visit);
 
         if ($room !== true) {
@@ -76,6 +84,10 @@ class ClinicVisitPolicy
 
         if (($outOfBranch = $this->outOfWorkingBranch($user, $visit)) !== null) {
             return $outOfBranch;
+        }
+
+        if (($outOfScope = $this->outOfEncounterScope($user, $visit)) !== null) {
+            return $outOfScope;
         }
 
         $room = app(DoctorRoomScopeService::class)->authorizeActiveVisitRoom($user, $visit);
@@ -194,6 +206,10 @@ class ClinicVisitPolicy
         // approved pilot branch nobody records, so the presentation `can()` agrees
         // with the service. Defence in depth only: Gate::before lets a Super Admin
         // past this line, and the service decides the pilot again where it cannot.
+        if (($outOfScope = $this->outOfEncounterScope($user, $visit)) !== null) {
+            return $outOfScope;
+        }
+
         if (! app(RmePerformedTreatmentPilotScope::class)->admits($visit->branch_id !== null ? (int) $visit->branch_id : null)) {
             return false;
         }
@@ -294,5 +310,21 @@ class ClinicVisitPolicy
         return $this->withinWorkingBranchScope($user, $visit->branch_id)
             ? null
             : app(DoctorPatientScopeService::class)->visitNotFound($user, $visit);
+    }
+
+    /**
+     * Rule 243 §2.10 (Finding S, 68cq) — while the encounter scope applies to
+     * the account (flag ON, a scoped Doctor), a visit it may not read answers
+     * the scope's neutral 404 BEFORE the rule 138 room scope, whose 403 told
+     * that another doctor's visit exists and is active, in any branch. Asked
+     * after the record-independent permission and the working branch; a
+     * readable visit still meets the room scope and the scope's own decision
+     * afterwards, so nothing is granted here. Null (order unchanged) with the
+     * flag OFF and for the exempt roles. print() needs none: the clinical print
+     * refusal of every room-scoped account comes first there.
+     */
+    private function outOfEncounterScope(User $user, ClinicVisit $visit): ?Response
+    {
+        return app(DoctorPatientScopeService::class)->encounterScopeRefusalBeforeRoom($user, $visit);
     }
 }

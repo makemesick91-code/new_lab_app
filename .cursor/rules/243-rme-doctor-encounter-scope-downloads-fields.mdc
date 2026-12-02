@@ -450,6 +450,17 @@ added by their own PRs.
       `DoctorPatientScopePostServiceWorkspaceTest`, `RmeClinicalEvidencePhotoUploadTest` CPU-07 x2 and CPU-07b,
       `RmeExamConsentOdontogramHistoryTest` (which now also pins the in-branch 403), `RmePdfPrintHardeningTest` x2,
       `RmePilotDataEntryHardeningTest` x2, `RmePrintPatientVisitDuplicateRemovalTest` x2).
+      (e) **Encounter scope before the room scope: REMEDIATED (Finding S, assessment 68cq).** `ClinicVisitPolicy`
+      `view`, `update`, `transition`, `recordPerformedTreatments` and `OdontogramPolicy` `create`, `author` and the
+      chart abilities asked the rule 138 room scope before the encounter scope, so with the flag ON a scoped Doctor
+      got the room 403 for another doctor's ACTIVE visit in any branch and 404 for a missing id (existence plus an
+      "in a queue now" state signal). While the encounter scope applies, they now ask
+      `DoctorPatientScopeService::encounterScopeRefusalBeforeRoom()` right after the permission and the working
+      branch (the `RmePrescriptionPolicy` order): an unreadable visit answers the scope's 404, exactly as a missing
+      id; a readable visit still meets the room 403, the pilot and the write rule. Flag OFF and the exempt roles keep
+      the room-first order. `print` needs none (its clinical print refusal of every room-scoped account comes
+      first). Tests: `tests/Feature/RME/DoctorPatientScopeRoomOrderExistenceTest.php` (token `DoctorPatientScope`,
+      declared in `critical_gate_mandatory_suites`).
       **Not covered, recorded (named residuals):**
       - `can:` (`Authorize`) still runs after binding: an account refused by it gets 404 for a missing id but 403 for
         an existing one on the 20 SATUSEHAT record routes behind `can:satusehat.access` (Super Admin only).

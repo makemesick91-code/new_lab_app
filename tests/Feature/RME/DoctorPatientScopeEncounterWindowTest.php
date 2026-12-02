@@ -586,7 +586,15 @@ it('leaves BranchContext and the room scope exactly as they were', function () {
         ->and($roomOn->message())->toBe($roomOff->message())
         ->and(app(DoctorRoomScopeService::class)->applyRoomScope($a, ClinicVisit::query())->toRawSql())->toBe($roomSqlOff);
 
-    // The room rule still answers first, with its own 403.
+    // Rule 243 §2.10 (Finding S, 68cq): with the flag ON the encounter scope
+    // answers an unreadable visit first, with the 404 a missing id gets (the
+    // room 403 told that another doctor's active visit exists) ...
+    $decision = Gate::forUser($a)->inspect('view', $bOtherRoom);
+    expect($decision->status())->toBe(404)
+        ->and($decision->message())->toBeNull();
+
+    // ... and with the flag OFF the room rule still answers first, with its own 403.
+    dpewFlag(false);
     $decision = Gate::forUser($a)->inspect('view', $bOtherRoom);
     expect($decision->status() ?? 403)->toBe(403)
         ->and($decision->message())->toBe($roomOff->message());
