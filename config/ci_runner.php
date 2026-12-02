@@ -1025,6 +1025,11 @@ return [
         // data, cashier), flag ON and OFF; holders and exempt roles unchanged; an
         // unbound device session one answer for both. Same `DoctorPatientScope` token.
         'tests/Feature/RME/DoctorPatientScopeAccountGateExistenceTest.php',
+        // Rule 243 §2.10 residual 2 (68cq) — the Doctor visit print/PDF refusal
+        // answers before route-model binding: one 403 for an existing and a
+        // missing id, flag ON and OFF; §23 audit kept for an existing visit;
+        // print-permitted roles and other refusals unchanged. Same token.
+        'tests/Feature/RME/DoctorPatientScopePrintExistenceTest.php',
         // Rule 243 §2.10 (c) and (d), owner decisions 2026-12-01 (FIX TO 404) — a
         // visit outside the account's working branch (ClinicVisitPolicy, the visit
         // write requests, the room gate, the service re-assertion) and a

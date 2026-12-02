@@ -10,6 +10,7 @@ use App\Http\Middleware\AttachRequestCorrelationContext;
 use App\Http\Middleware\EnsureAccountIsActive;
 use App\Models\User;
 use App\Modules\ClinicVisit\Middleware\EnsureVisitRoomAssigned;
+use App\Modules\ClinicVisit\Middleware\RefuseDoctorVisitPrintBeforeBinding;
 use App\Modules\DoctorAccess\Middleware\EnsureDoctorSessionLease;
 use App\Modules\DoctorDevice\Middleware\EnsureDoctorDeviceSession;
 use App\Modules\FrontOfficeDevice\Middleware\EnsureFrontOfficeDeviceSession;
@@ -178,6 +179,11 @@ return Application::configure(basePath: dirname(__DIR__))
             PermissionMiddleware::class,
             RoleMiddleware::class,
             RoleOrPermissionMiddleware::class,
+            // Rule 243 §2.10 residual 2 (doctor print) — the clinical print
+            // refusal decides on the account alone (a Doctor never prints the
+            // RME), so it answers before binding too, after the gates above:
+            // one 403 for an existing and a missing visit id.
+            RefuseDoctorVisitPrintBeforeBinding::class,
         ] as $accountGate) {
             $middleware->prependToPriorityList(before: SubstituteBindings::class, prepend: $accountGate);
         }
@@ -188,6 +194,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'role_or_permission' => RoleOrPermissionMiddleware::class,
             // Hotfix Sprint 60.8 — RME room-assignment gate before examination.
             'visit.room' => EnsureVisitRoomAssigned::class,
+            // Rule 243 §2.10 residual 2 — the doctor visit-print refusal, before binding.
+            'visit.print.doctor-deny' => RefuseDoctorVisitPrintBeforeBinding::class,
             // Sprint 66.0 — doctor/admin online context gate (alias for selective use).
             'rme.online-context' => EnsureRmeOnlineContext::class,
             // REVISION-DOCTOR-AUTO-DEVICE-APPROVAL-APP-ONLY-LOGIN-1 — the same

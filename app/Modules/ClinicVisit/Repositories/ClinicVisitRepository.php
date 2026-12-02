@@ -136,6 +136,11 @@ class ClinicVisitRepository implements ClinicVisitRepositoryInterface
         return ClinicVisit::query()->where('branch_id', $branchId)->find($id);
     }
 
+    public function findForRouteKey(int $id): ?ClinicVisit
+    {
+        return ClinicVisit::query()->find($id);
+    }
+
     public function lockForUpdate(int $id): ?ClinicVisit
     {
         return ClinicVisit::query()->whereKey($id)->lockForUpdate()->first();

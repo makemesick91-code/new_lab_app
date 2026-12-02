@@ -466,13 +466,22 @@ added by their own PRs.
         rules conflict; not changed here (owner question below).
       - A policy permission asked after binding still answers 403 for an existing visit and 404 for a missing one
         (e.g. a Kasir, `view_clinic_visits` only, passes the route group's `permission:` and is refused `update`
-        by the policy on `rme.visits.update`; a Doctor on `rme.visits.print`). The refusal is record-independent
-        and keeps its 403 (OD-243-M1: every check preserved), but it is asked after binding, so a missing id still
-        answers 404: a residual existence signal, recorded, not remediated by (c), which covers the branch answer
+        by the policy on `rme.visits.update`; a Doctor on `rme.visits.print`, remediated below). The refusal is
+        record-independent and keeps its 403 (OD-243-M1: every check preserved), but it is asked after binding,
+        so a missing id still answers 404: a residual existence signal, recorded, not remediated by (c), which covers the branch answer
         only. Likewise the upload allowlist (`MESSAGE_UPLOAD_ROLE`) refuses Super Admin, who holds the route
         permission through `*`, with 403 for an existing visit and 404 for a missing one (Super Admin reads every
         visit anyway). Branch-scope refusals in other policies (consent, invoice, medical record, odontogram,
         prescription) were not part of (c).
+        **Residual 2, Doctor print: REMEDIATED (assessment 68cq).** `rme.visits.print` and `rme.visits.pdf` carry
+        `visit.print.doctor-deny` (`RefuseDoctorVisitPrintBeforeBinding`, raised above `SubstituteBindings` after
+        the account gates): `DoctorRoomScopeService::refuseVisitPrintBeforeBinding()` refuses an account
+        `deniesClinicalPrint()` covers with the same 403 for an existing and a missing id (flag ON and OFF), and
+        writes the rule 138 §23 audit row for an existing visit only. The prohibition is unchanged (the policy and
+        the controller still refuse after binding); print-permitted roles and every other refusal are unchanged.
+        The other doctor print routes (odontogram, consent, legacy archives) are not part of it. Tests:
+        `tests/Feature/RME/DoctorPatientScopePrintExistenceTest.php` (token `DoctorPatientScope`, declared in
+        `critical_gate_mandatory_suites`).
       - Feature admission 404s (review 68bk, measured 2026-12-01): a bare `abort(404)` answers JSON
         `{"message":""}` for an existing visit, while a missing id answers "No query results for model
         [ClinicVisit] <key>", for an account the encounter scope does not apply to (with it applying both are the

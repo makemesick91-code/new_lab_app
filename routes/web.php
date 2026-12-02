@@ -1472,12 +1472,15 @@ Route::middleware('auth')->prefix('rme')->name('rme.')->group(function () {
             ->middleware('cache.headers:private;no_store;max_age=0')->name('odontograms.print');
 
         // Sprint 20 Phase 1.7 — RME Visit Print Bundle
+        // Rule 243 §2.10 residual 2 — `visit.print.doctor-deny` refuses a Doctor
+        // before binding (one 403 for an existing and a missing id); the policy
+        // and the controller still ask the same refusal after it.
         Route::get('visits/{clinicVisit}/print', [ClinicVisitController::class, 'print'])
-            ->middleware('cache.headers:private;no_store;max_age=0')->name('visits.print');
+            ->middleware(['visit.print.doctor-deny', 'cache.headers:private;no_store;max_age=0'])->name('visits.print');
 
         // Sprint 21 Phase 21.6 — RME Visit PDF Export
         Route::get('visits/{clinicVisit}/pdf', [ClinicVisitController::class, 'pdf'])
-            ->middleware('cache.headers:private;no_store;max_age=0')->name('visits.pdf');
+            ->middleware(['visit.print.doctor-deny', 'cache.headers:private;no_store;max_age=0'])->name('visits.pdf');
 
         Route::middleware(['permission:manage_clinic_visits', 'visit.room'])->group(function () {
             // POST-RME-ODONTOGRAM-STABILIZATION-1 / FIX-01 — the first save for
