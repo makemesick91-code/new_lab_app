@@ -916,3 +916,25 @@ option B. F-M23-1 and F-M25-1 are closed as fixed, deployed and owner accepted.
 
 **Memo figures (rule 251; table in traceability §6.1):** implementation 15/20, deployment 15/20, active 14/20, user
 acceptance 3/20, closure 15/20. Open: M2.1, M2.2, M4.4, M5.2, C4.
+
+## 15. Owner decision OD-243-M1 — existence non-disclosure and the binding order (recorded 2026-12-02)
+
+This section records in the sprint doc (CG-22) an owner decision that rules 222 and 243 already cite. It is activation
+precondition C11 of `rme.doctor_encounter_scope`. It changes no code, flag or production state.
+
+| Field | Value |
+|---|---|
+| Decision | **OD-243-M1 APPROVED**, owner directive "OWNER DECISIONS — FINAL CONFIRMATION", 2026-12-01 |
+| Text | "Record-independent permission, role and applicable device-session checks run before record lookup. An authenticated account without the required route permission or role gets the same 403 for existing and nonexistent record ids. Every authorisation check is preserved." |
+| Limits | No weakening of authentication, authorisation, branch isolation, room isolation or trusted-device enforcement |
+| Gap (c) | **FIX TO 404**: a visit outside the account's authorised working branch gets the same non-disclosing 404 as a nonexistent visit, after the record-independent checks pass |
+| Gap (d) | **FIX TO 404**: a clinical-photo upload on a visit outside the doctor–patient scope gets the same non-disclosing 404 as a nonexistent visit; authorisation runs before validation, file persistence, database writes and queue side effects |
+| Rules revised | Rule 222 §1.8 revised in part; rule 243 §2.10 (a′), (c), (d) |
+| Implementation | #731, merged as `22f06e95` (2026-12-01) |
+| Release | Deployed with memo release B, `ba89543b` (deploy `20261202-035822`, §14). Not in `417d788c`, so a rollback to it removes the remediation |
+| Flag | `rme.doctor_encounter_scope` stays OFF. This decision is not an activation decision (C14) |
+
+The flag-OFF refusal changes in rule 243 §2.10 (a), (a′) and (c) are live since release B. A missing id on a
+context-gated route now gets the same context answer as an existing one, instead of 404. The remaining named
+residuals of rule 243 §2.10 (activation precondition C12) are **not accepted** by this record. They wait for a
+separate owner decision.
