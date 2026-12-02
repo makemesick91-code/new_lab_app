@@ -517,3 +517,20 @@ it('CVE-15 no refused response names the patient, flag ON and OFF', function (bo
     }
 })->with(['flag ON' => [true], 'flag OFF' => [false]])
     ->with(['other same branch', 'other branch', 'other voided', 'other not in progress', 'own non-RME branch']);
+
+it('CVE-16 a consent whose visit is gone answers a scoped Doctor exactly like a missing consent id; Supervisor RME keeps its 403', function () {
+    $consent = dpcvC('other same branch');
+    ClinicVisit::query()->whereKey($consent->clinic_visit_id)->firstOrFail()->delete();
+    $consent = $consent->fresh();
+    expect($consent->clinicVisit)->toBeNull();
+    $before = dpcvSideEffects();
+
+    dpcvAssertLikeMissing(test()->dpcvDoctorA, 'countersign form', $consent);
+    dpcvAssertLikeMissing(test()->dpcvDoctorA, 'countersign', $consent, valid: true);
+
+    // Exempt from the encounter scope: the not-in-progress refusal stays a 403.
+    dpcvSend(test()->dpcvSupervisor, 'POST', route('rme.consents.void', $consent), true, ['void_reason' => 'Uji sintetis: alasan pembatalan.'])
+        ->assertForbidden();
+
+    expect(dpcvSideEffects())->toBe($before);
+});
