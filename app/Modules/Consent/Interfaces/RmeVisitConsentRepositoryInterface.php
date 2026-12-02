@@ -16,6 +16,14 @@ interface RmeVisitConsentRepositoryInterface
     public function validForVisit(int $clinicVisitId): ?RmeVisitConsent;
 
     /**
+     * Rule 243 §2.10 residual 2 (doctor print) — the consent a route key names,
+     * unscoped and never trashed (exactly what route-model binding would bind).
+     * For the audit of a refusal that was already decided without the record;
+     * never an authorization input.
+     */
+    public function findForRouteKey(int $id): ?RmeVisitConsent;
+
+    /**
      * Every consent ever recorded for a visit, newest first, including voided
      * ones — the evidence trail.
      *

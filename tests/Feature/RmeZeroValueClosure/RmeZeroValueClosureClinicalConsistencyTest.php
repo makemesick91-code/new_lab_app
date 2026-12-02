@@ -564,6 +564,11 @@ function rccThrowingOdontograms(): OdontogramRepositoryInterface
             throw new RuntimeException('simulated fault');
         }
 
+        public function findForRouteKey(int $id): ?Odontogram
+        {
+            throw new RuntimeException('simulated fault');
+        }
+
         public function findByClinicVisitForUpdate(int $clinicVisitId): ?Odontogram
         {
             throw new RuntimeException('simulated fault');

@@ -192,13 +192,16 @@ it('reads the archive and its page image inside an own in-service encounter, and
         ->and(DB::table('sys_audit_logs')->where('action', 'DOCTOR_PRINT_LEGACY_ODONTOGRAM_REJECTED')->count())->toBe(1);
 })->with(['own encounter in progress', 'own encounter cashier pending']);
 
-it('answers 404 on the viewer, the page image and the source outside the scope (flag ON)', function (string $scenario) {
+it('answers 404 on the viewer and the page image, and the print 403 on the source, outside the scope (flag ON)', function (string $scenario) {
     lodesFlag(true);
     lodesArrange($scenario);
 
-    foreach (['rme.legacy-odontograms.show', 'rme.legacy-odontograms.pages.show', 'rme.legacy-odontograms.source'] as $route) {
+    foreach (['rme.legacy-odontograms.show', 'rme.legacy-odontograms.pages.show'] as $route) {
         expect(lodesStatus($this->userA, $route, $this->archive))->toBe(404, $route);
     }
+    // Rule 243 §2.10 residual 2 (OD-243-M1): a download door refuses a Doctor before the
+    // lookup, so it answers the print 403 for an out-of-scope archive as for a missing id.
+    expect(lodesStatus($this->userA, 'rme.legacy-odontograms.source', $this->archive))->toBe(403);
 
     expect(DB::table('sys_audit_logs')->where('action', 'like', 'DOCTOR_PRINT_%')->count())->toBe(0);
 })->with([
@@ -239,9 +242,12 @@ it('refuses an out-of-scope doctor even when the policy is bypassed (the control
 
     Gate::before(fn () => true);
 
-    foreach (['rme.legacy-odontograms.show', 'rme.legacy-odontograms.pages.show', 'rme.legacy-odontograms.source'] as $route) {
+    foreach (['rme.legacy-odontograms.show', 'rme.legacy-odontograms.pages.show'] as $route) {
         expect(lodesStatus($this->userA, $route, $this->archive))->toBe(404, $route);
     }
+    // Rule 243 §2.10 residual 2 (OD-243-M1): a download door refuses a Doctor before the
+    // lookup, so it answers the print 403 for an out-of-scope archive as for a missing id.
+    expect(lodesStatus($this->userA, 'rme.legacy-odontograms.source', $this->archive))->toBe(403);
 });
 
 it('leaves exempt and non-doctor readers unchanged, with no encounter at all', function (bool $flag, string $who) {

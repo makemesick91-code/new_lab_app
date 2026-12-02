@@ -3,7 +3,6 @@
 namespace App\Modules\RME\Services;
 
 use App\Models\User;
-use App\Modules\ClinicVisit\Interfaces\ClinicVisitRepositoryInterface;
 use App\Modules\ClinicVisit\Models\ClinicVisit;
 use App\Modules\Consent\Models\RmeVisitConsent;
 use App\Modules\LabOrder\Services\AuditLogService;
@@ -13,7 +12,6 @@ use App\Modules\LegacyRme\Models\LegacyRmeRecord;
 use App\Modules\Odontogram\Models\Odontogram;
 use App\Modules\RmeOnlineContext\Models\UserOnlineContext;
 use App\Modules\RmeOnlineContext\Services\UserOnlineContextService;
-use App\Support\Routing\DatabaseRouteKey;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\Access\Response;
 use Illuminate\Database\Eloquent\Builder;
@@ -195,40 +193,6 @@ class DoctorRoomScopeService
         if ($this->deniesClinicalPrint($user)) {
             throw new AuthorizationException(self::CLINICAL_PRINT_DENIED_MESSAGE);
         }
-    }
-
-    /**
-     * Rule 243 §2.10 residual 2 (doctor print), OD-243-M1 — the record-independent
-     * clinical print refusal of the RME visit print and PDF routes, asked BEFORE
-     * route-model binding (RefuseDoctorVisitPrintBeforeBinding). Before, the
-     * policy refused a Doctor with 403 only once binding had found the visit,
-     * while a missing id answered 404, so the refusal told which visit ids exist
-     * (flag OFF and ON). Now an account this refusal covers gets the same 403 for
-     * an existing and a missing id. The prohibition is unchanged and nobody else
-     * is affected: the predicate is {@see deniesClinicalPrint()}, the policy and
-     * the controller still ask it after binding. The §23 audit row is kept for an
-     * existing visit (ids and status only); a key naming no visit writes nothing.
-     * The audit never decides the answer.
-     *
-     * @throws AuthorizationException
-     */
-    public function refuseVisitPrintBeforeBinding(User $user, mixed $visitRouteKey): void
-    {
-        if (! $this->deniesClinicalPrint($user)) {
-            return;
-        }
-
-        $visit = match (true) {
-            $visitRouteKey instanceof ClinicVisit => $visitRouteKey,
-            is_string($visitRouteKey) && preg_match('/\A'.DatabaseRouteKey::PATTERN.'\z/', $visitRouteKey) === 1 => app(ClinicVisitRepositoryInterface::class)->findForRouteKey((int) $visitRouteKey),
-            default => null,
-        };
-
-        if ($visit !== null) {
-            $this->auditVisitPrintRejected($user, $visit);
-        }
-
-        throw new AuthorizationException(self::CLINICAL_PRINT_DENIED_MESSAGE);
     }
 
     /**

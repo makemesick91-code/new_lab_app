@@ -536,6 +536,12 @@ it('never turns a fault in the capability path into an actionable control', func
             throw new RuntimeException('capability path fault');
         }
 
+        // Rule 243 §2.10 residual 2 — the print refusal's audit lookup; not on this path.
+        public function findForRouteKey(int $id): ?RmeVisitConsent
+        {
+            return null;
+        }
+
         public function historyForVisit(int $clinicVisitId): Collection
         {
             return collect();

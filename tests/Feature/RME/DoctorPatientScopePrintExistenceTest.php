@@ -12,7 +12,7 @@ declare(strict_types=1);
 | 404: the print route told a Doctor which visit ids exist, in any branch, flag
 | OFF and ON (assessment 68cq, residual 2).
 |
-| `visit.print.doctor-deny` (RefuseDoctorVisitPrintBeforeBinding) now asks the
+| `clinical-print.doctor-deny:visit` (RefuseDoctorClinicalPrintBeforeBinding) now asks the
 | same record-independent refusal before binding (OD-243-M1): one 403, same
 | status, headers, cookies and body, for an existing and a missing id, JSON and
 | HTML, on `rme.visits.print` and `rme.visits.pdf`. The prohibition is not
@@ -27,11 +27,11 @@ declare(strict_types=1);
 use App\Models\User;
 use App\Modules\Branch\Models\Branch;
 use App\Modules\ClinicRoom\Models\ClinicRoom;
-use App\Modules\ClinicVisit\Middleware\RefuseDoctorVisitPrintBeforeBinding;
 use App\Modules\ClinicVisit\Models\ClinicVisit;
 use App\Modules\Doctor\Models\Doctor;
 use App\Modules\LabOrder\Models\AuditLog;
 use App\Modules\Patient\Models\Patient;
+use App\Modules\RME\Middleware\RefuseDoctorClinicalPrintBeforeBinding;
 use App\Modules\RME\Services\DoctorPatientScopeService;
 use App\Modules\RME\Services\DoctorRoomScopeService;
 use App\Support\Storage\ClinicalEvidenceStorage;
@@ -222,7 +222,7 @@ it('PX-04 the refusal runs before route-model binding on exactly the two visit p
         $ordered = array_values((new SortedMiddleware($kernel->getMiddlewarePriority(), $resolved))->all());
         $names = array_map(static fn ($m) => is_string($m) ? explode(':', $m)[0] : $m, $ordered);
 
-        $deny = array_search(RefuseDoctorVisitPrintBeforeBinding::class, $names, true);
+        $deny = array_search(RefuseDoctorClinicalPrintBeforeBinding::class, $names, true);
         $bind = array_search(SubstituteBindings::class, $names, true);
         $auth = array_search(Authenticate::class, $names, true);
 
@@ -232,8 +232,10 @@ it('PX-04 the refusal runs before route-model binding on exactly the two visit p
             ->and($auth)->toBeLessThan($deny, $name);
     }
 
+    // The visit door is on exactly these two routes (the other doors:
+    // DoctorPatientScopeDocumentPrintExistenceTest DX-05).
     $users = collect(Route::getRoutes()->getRoutes())
-        ->filter(fn ($r) => in_array('visit.print.doctor-deny', $r->gatherMiddleware(), true))
+        ->filter(fn ($r) => in_array('clinical-print.doctor-deny:visit', $r->gatherMiddleware(), true))
         ->map(fn ($r) => $r->getName())->values()->all();
     expect($users)->toEqualCanonicalizing(['rme.visits.print', 'rme.visits.pdf']);
 });
@@ -291,7 +293,7 @@ it('PX-08 the policy and the controller still refuse a Doctor after binding (def
         ->and($decision->message())->toBe(DoctorRoomScopeService::CLINICAL_PRINT_DENIED_MESSAGE);
 
     // Bypassing the route middleware leaves the policy refusal in place.
-    test()->withoutMiddleware(RefuseDoctorVisitPrintBeforeBinding::class);
+    test()->withoutMiddleware(RefuseDoctorClinicalPrintBeforeBinding::class);
     dppxSend($doctor, route('rme.visits.print', dppxV('own completed')), true)
         ->assertForbidden()
         ->assertJson(['message' => DoctorRoomScopeService::CLINICAL_PRINT_DENIED_MESSAGE]);

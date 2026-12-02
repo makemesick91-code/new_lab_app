@@ -253,18 +253,17 @@ it('keeps the rule 243 §1 download refusal inside the scope (403, audited)', fu
     expect(lrdesPrintAudits())->toBe(3);
 });
 
-it('answers 404 on every archive door outside the scope, before any download rule (flag ON)', function (string $scenario) {
+it('answers 404 on the read doors and the print 403 on the download doors outside the scope (flag ON)', function (string $scenario) {
     lrdesFlag(true);
     lrdesArrange($scenario);
 
-    foreach ([
-        'rme.legacy-records.show',
-        'rme.legacy-records.pages.show',
-        'rme.legacy-records.source',
-        'rme.legacy-records.print',
-        'rme.legacy-records.export',
-    ] as $route) {
+    foreach (['rme.legacy-records.show', 'rme.legacy-records.pages.show'] as $route) {
         expect(lrdesStatus($this->userA, $route, $this->archive))->toBe(404, $route);
+    }
+    // Rule 243 §2.10 residual 2 (OD-243-M1): a download door refuses a Doctor before the
+    // lookup, so it answers the print 403 for an out-of-scope archive as for a missing id.
+    foreach (['rme.legacy-records.source', 'rme.legacy-records.print', 'rme.legacy-records.export'] as $route) {
+        expect(lrdesStatus($this->userA, $route, $this->archive))->toBe(403, $route);
     }
 
     // Nothing was served, so no doctor-print refusal was recorded either.
@@ -389,7 +388,8 @@ it('refuses an out-of-scope doctor even when the policy is bypassed (the control
 
     expect(lrdesStatus($this->userA, 'rme.legacy-records.show', $this->archive))->toBe(404)
         ->and(lrdesStatus($this->userA, 'rme.legacy-records.pages.show', $this->archive))->toBe(404)
-        ->and(lrdesStatus($this->userA, 'rme.legacy-records.source', $this->archive))->toBe(404);
+        // Rule 243 §2.10 residual 2: the download door's print 403 comes before the lookup.
+        ->and(lrdesStatus($this->userA, 'rme.legacy-records.source', $this->archive))->toBe(403);
 });
 
 it('leaves the flag-OFF read path untouched even with the policy bypassed (the re-assertion is a no-op)', function () {

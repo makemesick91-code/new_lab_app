@@ -15,6 +15,11 @@ class OdontogramRepository implements OdontogramRepositoryInterface
         return Odontogram::query()->where('clinic_visit_id', $clinicVisitId)->first();
     }
 
+    public function findForRouteKey(int $id): ?Odontogram
+    {
+        return Odontogram::query()->find($id);
+    }
+
     /**
      * POST-RME-ODONTOGRAM-STABILIZATION-1 / FIX-01 — must be called inside a
      * transaction; the lock is released with it.

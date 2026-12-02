@@ -12,6 +12,14 @@ interface OdontogramRepositoryInterface
     public function findByClinicVisit(int $clinicVisitId): ?Odontogram;
 
     /**
+     * Rule 243 §2.10 residual 2 (doctor print) — the odontogram a route key names,
+     * unscoped and never trashed (exactly what route-model binding would bind).
+     * For the audit of a refusal that was already decided without the record;
+     * never an authorization input.
+     */
+    public function findForRouteKey(int $id): ?Odontogram;
+
+    /**
      * POST-RME-ODONTOGRAM-STABILIZATION-1 / FIX-01 — the same lookup under a
      * row lock, for the create-or-update decision in a first save.
      *
