@@ -29,19 +29,38 @@ it('nsf r009 is not applicable on non pgsql drivers with include observability',
     $payload = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
 
     $r009 = collect($payload['rules'])->firstWhere('rule_id', 'NSF-R009');
+    $observability = $payload['observability'] ?? [];
 
     if (config('database.default') !== 'pgsql') {
-        expect($r009['status'])->toBe('not_applicable');
-    }
-});
-
-it('nsf r009 includes pg stat database evidence when observability enabled on pgsql', function () {
-    if (config('database.default') !== 'pgsql') {
-        expect(true)->toBeTrue();
+        expect($r009['status'])->toBe('not_applicable')
+            ->and($observability['pg_stat_expected_on_vps'] ?? null)->toBeFalse();
 
         return;
     }
 
+    /*
+     * On PostgreSQL the not_applicable outcome must NOT occur: the flag makes
+     * NsfApplicationRulesService::validateR009() run the deep check, which is
+     * neither skipped nor not_applicable. pg_stat_statements is optional (the CI
+     * postgres:16 service does not preload it), so a readable pg_stat_database
+     * passes with either suffix; an unreadable one is a warning.
+     */
+    expect($r009['status'])->not->toBeIn(['not_applicable', 'skipped'])
+        ->and($r009['status'])->toBeIn(['passed', 'warning'])
+        ->and($r009['targets'])->toHaveKeys(['pg_stat_database', 'pg_stat_statements'])
+        ->and($observability['pg_stat_expected_on_vps'] ?? null)->toBeTrue();
+
+    if ($r009['status'] === 'passed') {
+        expect($r009['targets']['pg_stat_database']['readable'])->toBeTrue()
+            ->and($r009['message'])->toStartWith('pg_stat_database readable for PostgreSQL observability')
+            ->and($r009['message'])->toMatch('/; pg_stat_statements (also available|optional \\()/');
+    } else {
+        expect($r009['targets']['pg_stat_database']['readable'])->toBeFalse()
+            ->and($r009['message'])->toStartWith('pg_stat_database not readable: ');
+    }
+});
+
+it('nsf r009 includes pg stat database evidence when observability enabled on pgsql', function () {
     Artisan::call('architecture:nsf-governance-check', [
         '--json' => true,
         '--include-observability' => true,
@@ -50,6 +69,15 @@ it('nsf r009 includes pg stat database evidence when observability enabled on pg
 
     $r009 = collect($payload['rules'])->firstWhere('rule_id', 'NSF-R009');
     $observability = $payload['observability'] ?? [];
+
+    if (config('database.default') !== 'pgsql') {
+        // collectObservability() gathers pg_stat evidence only on PostgreSQL.
+        expect($observability)->not->toHaveKey('pg_stat_database')
+            ->and($observability)->not->toHaveKey('pg_stat_statements')
+            ->and($r009['targets'])->toBe([config('database.default')]);
+
+        return;
+    }
 
     expect($observability)->toHaveKey('pg_stat_database')
         ->and(in_array($r009['status'], ['passed', 'warning'], true))->toBeTrue()
