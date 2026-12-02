@@ -6,7 +6,7 @@ namespace App\Support\Storage;
 
 use FilesystemIterator;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
+use League\Flysystem\PathPrefixer;
 use RuntimeException;
 use SplFileInfo;
 use Throwable;
@@ -25,6 +25,11 @@ use Throwable;
  * and makes no network call. A symbolic link is never followed. An unreadable
  * directory or an entry that cannot be stat'ed is counted, never fatal, and a
  * figure that could not be measured is null, never zero.
+ *
+ * F-SUR-1: a disk root is resolved from its configuration, never by building the
+ * disk — Flysystem's local adapter creates an absent root directory in its
+ * constructor. An absent root is reported (present=false, printed ABSENT) and
+ * stays absent.
  */
 class StorageUsageReportService
 {
@@ -103,11 +108,11 @@ class StorageUsageReportService
             }
 
             $row = ['disk' => $disk, 'description' => $description, 'driver' => (string) ($config['driver'] ?? '')];
-            $root = $this->localRoot($disk, $config);
+            $root = $this->localRoot($config);
 
             $rows[] = $root === null
-                ? $row + ['measurable' => false] + self::unmeasured(0)
-                : $row + ['measurable' => true] + $this->measure($root);
+                ? $row + ['measurable' => false, 'present' => null] + self::unmeasured(0)
+                : $row + ['measurable' => true, 'present' => is_dir($root)] + $this->measure($root);
         }
 
         return $rows;
@@ -125,7 +130,7 @@ class StorageUsageReportService
     private function clinicalCategories(): array
     {
         $config = config('filesystems.disks.clinical_evidence');
-        $root = is_array($config) ? $this->localRoot('clinical_evidence', $config) : null;
+        $root = is_array($config) ? $this->localRoot($config) : null;
 
         $sums = [];
         foreach ([...array_keys(self::CLINICAL_CATEGORIES), self::OTHER_CATEGORY] as $category) {
@@ -167,7 +172,12 @@ class StorageUsageReportService
 
         $rows = [];
         foreach ($sums as $category => $sum) {
-            $row = ['category' => $category, 'description' => self::CLINICAL_CATEGORIES[$category] ?? 'Lainnya', 'measurable' => $root !== null];
+            $row = [
+                'category' => $category,
+                'description' => self::CLINICAL_CATEGORIES[$category] ?? 'Lainnya',
+                'measurable' => $root !== null,
+                'present' => $root === null ? null : is_dir($root),
+            ];
 
             if (! $rootReadable) {
                 $rows[] = $row + self::unmeasured(0);
@@ -221,22 +231,35 @@ class StorageUsageReportService
     }
 
     /**
-     * The root of a LOCAL disk as the running driver sees it (a test fake
-     * included); null for any other driver.
+     * The root of a LOCAL disk, resolved from its configuration exactly as the
+     * local driver's path('') would resolve it (root, then the optional prefix,
+     * through Flysystem's PathPrefixer); null for any other driver or a missing
+     * root. The disk itself is never built: Flysystem's LocalFilesystemAdapter
+     * creates an absent root directory in its constructor, and this report
+     * writes nothing (F-SUR-1).
      *
      * @param  array<string, mixed>  $config
      */
-    private function localRoot(string $disk, array $config): ?string
+    private function localRoot(array $config): ?string
     {
         if (($config['driver'] ?? null) !== 'local') {
             return null;
         }
 
-        try {
-            return rtrim(Storage::disk($disk)->path(''), DIRECTORY_SEPARATOR);
-        } catch (Throwable) {
+        $root = $config['root'] ?? null;
+
+        if (! is_string($root) || $root === '') {
             return null;
         }
+
+        $separator = is_string($config['directory_separator'] ?? null) ? $config['directory_separator'] : DIRECTORY_SEPARATOR;
+        $prefixer = new PathPrefixer($root, $separator);
+
+        if (isset($config['prefix']) && is_string($config['prefix'])) {
+            $prefixer = new PathPrefixer($prefixer->prefixPath($config['prefix']), $separator);
+        }
+
+        return rtrim($prefixer->prefixPath(''), DIRECTORY_SEPARATOR);
     }
 
     /**

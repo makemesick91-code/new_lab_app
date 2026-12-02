@@ -104,6 +104,14 @@ Nothing else is an exception. In particular:
   giving `a9b5ecb1765320bc69271bd43437d898a9672217038f48f67ac53f80d25681d5`. Between those two the removal and the
   restoration apply as above. A change that removes the token again is outside them.
 
+  The FS16-CI PostgreSQL 16 client alignment of the Full Suite gate of DMS-SPN4-READY-PILOT-1
+  (`docs/sprints/dms-spn4-ready-pilot-1.md` §13.20) is **not** one of these classes either. It adds the same pinned
+  O-CI-1 block of two steps (`tests/Fixtures/ci/o-ci-1-critical-gate-steps.yml.txt`, byte for byte) after the Poppler
+  step of `full_suite_gate` and is released with its sprint. It applies to the M25-CI file, giving
+  `e5fb801c7285396fcdcaedc98cdafe3a5c9b7844fa426483cc66de3b507ee96e`, and to its rollback target, giving
+  `c5c361a921200c7f2a1dcda3ef6961fe97bf8c2df6e7e222d10aa8851b57e691`. Between those two the removal and the
+  restoration apply as above. A change that removes the alignment again is outside them.
+
 ## Registry
 
 ### `dms-biznet-first-production-deploy-infra-1-go`

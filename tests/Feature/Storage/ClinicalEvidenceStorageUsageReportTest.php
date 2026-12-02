@@ -21,6 +21,7 @@ declare(strict_types=1);
 use App\Modules\ClinicalPhoto\Services\RmeClinicalPhotoService;
 use App\Support\Storage\StorageUsageReportService;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -28,6 +29,9 @@ use Illuminate\Support\Facades\Storage;
 beforeEach(function () {
     foreach (array_keys(StorageUsageReportService::DISKS) as $disk) {
         Storage::fake($disk);
+        // F-SUR-1: the report resolves a root from configuration and never builds
+        // the disk, so the configured root points at the fake.
+        config()->set("filesystems.disks.{$disk}.root", Storage::disk($disk)->path(''));
     }
 
     $clinical = Storage::disk('clinical_evidence');
@@ -353,4 +357,218 @@ it('SU-PH reports clinical photos as their own category, never as other, and nev
     expect($code)->toBe(0)
         ->and($text)->toContain('Foto klinis RME')
         ->and($text)->not->toContain($object);
+});
+
+/**
+ * F-SUR-1 helpers: every file and directory under a tree with its type, size,
+ * mtime, permissions and (for a file) content hash, never following a link.
+ *
+ * @return array<string, string>
+ */
+function surTree(string $root): array
+{
+    if (! is_dir($root)) {
+        return [];
+    }
+
+    $tree = [];
+    $pending = [$root];
+
+    while ($pending !== []) {
+        $dir = array_pop($pending);
+        $entries = @scandir($dir);
+
+        if ($entries === false) {
+            $tree[$dir] = 'unlistable';
+
+            continue;
+        }
+
+        foreach ($entries as $name) {
+            if ($name === '.' || $name === '..') {
+                continue;
+            }
+
+            $path = $dir.'/'.$name;
+            $stat = @lstat($path);
+
+            if ($stat === false) {
+                $tree[$path] = 'unstatable';
+
+                continue;
+            }
+
+            if (is_link($path)) {
+                $tree[$path] = 'link:'.readlink($path);
+            } elseif (is_dir($path)) {
+                $tree[$path] = sprintf('dir:%o:%d', $stat['mode'], $stat['mtime']);
+                $pending[] = $path;
+            } else {
+                $hash = is_readable($path) ? (string) md5_file($path) : 'unreadable';
+                $tree[$path] = sprintf('file:%o:%d:%d:%s', $stat['mode'], $stat['size'], $stat['mtime'], $hash);
+            }
+        }
+    }
+
+    ksort($tree);
+
+    return $tree;
+}
+
+/** @return list<string> the database statements that write, captured while $run executes */
+function surWritesDuring(Closure $run): array
+{
+    $writes = [];
+    DB::listen(function (QueryExecuted $q) use (&$writes): void {
+        if (preg_match('/^\s*(insert|update|delete|truncate|alter|create|drop)\b/i', $q->sql)) {
+            $writes[] = $q->sql;
+        }
+    });
+
+    $run();
+
+    return $writes;
+}
+
+it('SU-14 F-SUR-1 never creates an absent disk root: every disk and the clinical root stay absent and read ABSENT with null figures', function () {
+    $base = storage_path('framework/testing/sur-absent-'.bin2hex(random_bytes(4)));
+    $roots = [];
+
+    foreach (array_keys(StorageUsageReportService::DISKS) as $disk) {
+        $roots[$disk] = $base.'/'.$disk;
+        config()->set("filesystems.disks.{$disk}.driver", 'local');
+        config()->set("filesystems.disks.{$disk}.root", $roots[$disk]);
+    }
+    // Drop the fakes so that a disk built by the report would come from this
+    // configuration (and create its root, as the untouched base did).
+    Storage::forgetDisk(array_keys(StorageUsageReportService::DISKS));
+
+    $appBefore = surTree(storage_path('app'));
+
+    try {
+        foreach ($roots as $root) {
+            expect(is_dir($root))->toBeFalse();
+        }
+
+        $text = '';
+        $json = '';
+        $writes = surWritesDuring(function () use (&$text, &$json): void {
+            [, $text] = surRun();
+            [, $json] = surRun(['--json' => true]);
+        });
+
+        // The finding itself, asserted first: nothing was created.
+        foreach ($roots as $disk => $root) {
+            expect(is_dir($root))->toBeFalse("disk {$disk} root was created")
+                ->and(file_exists($root))->toBeFalse();
+        }
+        expect(file_exists($base))->toBeFalse()
+            ->and(surTree(storage_path('app')))->toBe($appBefore)
+            ->and($writes)->toBe([]);
+
+        $report = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+
+        foreach (array_keys(StorageUsageReportService::DISKS) as $disk) {
+            expect(surDisk($report, $disk))->toMatchArray([
+                'measurable' => true, 'present' => false, 'readable' => false,
+                'bytes' => null, 'files' => null, 'unreadable_dirs' => 0, 'unreadable_entries' => 0,
+            ])->and($text)->toContain("DISK {$disk} ABSENT");
+        }
+
+        foreach ($report['clinical_evidence_categories'] as $row) {
+            expect($row)->toMatchArray(['measurable' => true, 'present' => false, 'readable' => false, 'bytes' => null, 'files' => null]);
+        }
+
+        expect($text)->toContain('CLINICAL handwritings ABSENT')
+            ->and($text)->toContain('CLINICAL '.RmeClinicalPhotoService::DIRECTORY.' ABSENT')
+            ->and($text)->not->toContain('DISK clinical_evidence SIZE=')
+            ->and($text)->not->toContain('DISK clinical_evidence UNREADABLE');
+        surExpectNoPath($text, $json);
+    } finally {
+        // Owner of every path under $base: removed even if a regression created it.
+        if (is_dir($base)) {
+            (new Filesystem)->deleteDirectory($base);
+        }
+    }
+});
+
+it('SU-15 F-SUR-1 with one disk absent, present disks keep their contents and accounting, and clinical photos are still reported', function () {
+    $object = str_repeat('a1', 16);
+    Storage::disk('clinical_evidence')->put(RmeClinicalPhotoService::DIRECTORY."/2026/12/{$object}.jpg", str_repeat('j', 400));
+
+    $absent = storage_path('framework/testing/sur-absent-'.bin2hex(random_bytes(4)));
+    config()->set('filesystems.disks.rme_refund_settlement_evidence.root', $absent);
+    Storage::forgetDisk('rme_refund_settlement_evidence');
+
+    $present = collect(array_keys(StorageUsageReportService::DISKS))
+        ->reject(fn (string $disk) => $disk === 'rme_refund_settlement_evidence')
+        ->mapWithKeys(fn (string $disk) => [$disk => rtrim((string) config("filesystems.disks.{$disk}.root"), '/')])
+        ->all();
+    $before = array_map('surTree', $present);
+    clearstatcache();
+
+    try {
+        $text = '';
+        $json = '';
+        $writes = surWritesDuring(function () use (&$text, &$json): void {
+            [, $text] = surRun();
+            [, $json] = surRun(['--json' => true]);
+        });
+        clearstatcache();
+
+        expect(file_exists($absent))->toBeFalse()
+            ->and(array_map('surTree', $present))->toBe($before)
+            ->and($writes)->toBe([]);
+
+        $report = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+
+        expect(surDisk($report, 'rme_refund_settlement_evidence'))->toMatchArray(['present' => false, 'readable' => false, 'bytes' => null, 'files' => null])
+            ->and(surDisk($report, 'clinical_evidence'))->toMatchArray(['present' => true, 'readable' => true, 'bytes' => 2500, 'files' => 7, 'unreadable_dirs' => 0])
+            ->and(surDisk($report, 'legacy_rme_private'))->toMatchArray(['present' => true, 'bytes' => 4096, 'files' => 1])
+            ->and(surDisk($report, 'legacy_odontogram_private'))->toMatchArray(['present' => true, 'readable' => true, 'bytes' => 0, 'files' => 0])
+            ->and(surCategory($report, RmeClinicalPhotoService::DIRECTORY))->toMatchArray(['present' => true, 'bytes' => 400, 'files' => 1])
+            ->and(surCategory($report, 'handwritings'))->toMatchArray(['present' => true, 'bytes' => 1500, 'files' => 2])
+            ->and(surCategory($report, 'other'))->toMatchArray(['bytes' => 100, 'files' => 2])
+            ->and($text)->toContain('DISK rme_refund_settlement_evidence ABSENT')
+            ->and($text)->toContain('DISK legacy_rme_private SIZE=')
+            ->and($text)->toContain('Foto klinis RME')
+            ->and($text.$json)->not->toContain($object);
+        surExpectNoPath($text, $json);
+    } finally {
+        if (is_dir($absent)) {
+            @rmdir($absent);
+        }
+    }
+});
+
+it('SU-16 F-SUR-1 an unreadable sub-directory is still counted beside an absent disk, and its contents are untouched', function () {
+    if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+        $this->markTestSkipped('root reads every directory; permission denial cannot be shown.');
+    }
+
+    $absent = storage_path('framework/testing/sur-absent-'.bin2hex(random_bytes(4)));
+    config()->set('filesystems.disks.public.root', $absent);
+    Storage::forgetDisk('public');
+
+    $locked = Storage::disk('legacy_odontogram_private')->path('locked');
+    mkdir($locked, 0700, true);
+    file_put_contents($locked.'/x.bin', 'x');
+    $hash = md5_file($locked.'/x.bin');
+    chmod($locked, 0000);
+
+    try {
+        [$code, $text] = surRun();
+        $report = surJson();
+
+        expect($code)->toBe(0)
+            ->and(file_exists($absent))->toBeFalse()
+            ->and(surDisk($report, 'public'))->toMatchArray(['present' => false, 'readable' => false, 'bytes' => null])
+            ->and(surDisk($report, 'legacy_odontogram_private'))->toMatchArray(['present' => true, 'readable' => true, 'unreadable_dirs' => 1, 'files' => 0])
+            ->and($text)->toMatch('/DISK legacy_odontogram_private SIZE=0 B FILES=0 UNREADABLE_DIRS=1 /')
+            ->and($text)->toContain('DISK public ABSENT');
+    } finally {
+        chmod($locked, 0700);
+    }
+
+    expect(md5_file($locked.'/x.bin'))->toBe($hash);
 });
