@@ -220,13 +220,16 @@ mass upload, batch review/publish, visit-bound date attestation and single-activ
   (audited) on `rme.legacy-records.source`/`.print`/`.export`, `rme.legacy-odontograms.source`, the staging
   `settings.rme.legacy-imports.source` and the `oversight.legacy.*` source/print/pdf doors. A VOIDed archive never
   reaches the rule (no doctor-print audit row) and answers as before: 404, except 403 to non-Super-Admin readers on
-  the two clinical `source` routes (`viewFile`). Doctors keep `show` and the page images and see no download control.
+  the two clinical `source` routes (`viewFile`); since 2026-12-02 a Doctor gets the print 403 before the lookup on
+  every download door, for any id (rule 243 §2.10 "Residual 2, Doctor print"). Doctors keep `show` and the page
+  images and see no download control.
   Other readers unchanged. Source:
   `.cursor/rules/243-rme-doctor-encounter-scope-downloads-fields.mdc` §1.
 - **AIR-LRM-41** With `rme.doctor_encounter_scope` ON (default OFF) a Doctor reads a published legacy RME or legacy
   odontogram archive only in read mode `history` (an own in-service encounter, `readModeFor()`); own old visits and
-  assignment rows grant nothing; outside it every door (viewer, page images, source/print/export) is 404, before the
-  download rule. One answer, `DoctorPatientScopeService::authorizeLegacyArchiveRead()`, serves both policies, both
+  assignment rows grant nothing; outside it the viewer and page images are 404; the download doors
+  (source/print/export) answer a Doctor the print 403 first, for any id (rule 243 §2.10 "Residual 2, Doctor print",
+  2026-12-02). One answer, `DoctorPatientScopeService::authorizeLegacyArchiveRead()`, serves both policies, both
   controllers' re-assertion (`assertLegacyArchiveReadable()`, a no-op OFF) and both `publishedRecordsFor()`, so lists
   mirror records. Flag OFF = AIR-LRM-25/26 exactly; branch gate, non-doctor readers and the staging and oversight
   screens unchanged. Source: `.cursor/rules/243-rme-doctor-encounter-scope-downloads-fields.mdc` §2.10.
