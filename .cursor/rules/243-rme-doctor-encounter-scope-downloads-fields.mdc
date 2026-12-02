@@ -467,6 +467,23 @@ added by their own PRs.
       median 13.2 ms / 18 queries vs 8.8 ms / 12 on PostgreSQL 16; before N-1 15.3 ms / 23 queries incl. 1 INSERT).
       Tests: `tests/Feature/RME/DoctorPatientScopeRoomOrderExistenceTest.php` (token `DoctorPatientScope`,
       declared in `critical_gate_mandatory_suites`).
+      (f) **Consent void and countersign: REMEDIATED (N-2, assessment 68cz; OD-243-M1).**
+      `RmeVisitConsentPolicy::void` and `::countersign` refused a voided consent or one whose visit is not
+      `in_progress` (403) before the encounter scope's 404, and another working branch with 403, so an account
+      holding `void_rme_consents` or `countersign_rme_consents` told an existing consent, and its visit's state, from
+      a missing consent id (404), across doctors and branches. They now ask the record-independent permission first
+      (403 kept), then a consent outside `RmeWorkingBranchScope::allows()` answers
+      `DoctorPatientScopeService::routeRecordNotFound()` for the consent (flag ON and OFF, as (c)), then, while the
+      encounter scope applies, `encounterScopeRefusalBeforeRoom()` on the consent's visit (a consent without a visit
+      answers the same 404), and only then the voided / not-in-progress 403s and every check asked before. Routes
+      `rme.consents.countersign.create`, `rme.consents.countersign` (its FormRequest asks the policy before
+      validation) and `rme.consents.void`. A readable consent keeps every 403; maker ≠ checker, the countersign
+      identity and the void window stay in `RmeVisitConsentService`, under the visit lock; the exempt roles are
+      unchanged (Supervisor RME still voids any doctor's in-progress consent in an RME branch). Changes with the flag
+      OFF too, recorded: an out-of-branch consent on these three routes answers 404 (before: 403;
+      `RmeVisitConsentDoctorCountersignTest` CDS-10 now expects 404). Tests:
+      `tests/Feature/RME/DoctorPatientScopeConsentVoidCountersignExistenceTest.php` (token `DoctorPatientScope`,
+      declared in `critical_gate_mandatory_suites`).
       **Not covered, recorded (named residuals):**
       - `can:` (`Authorize`) still runs after binding: an account refused by it gets 404 for a missing id but 403 for
         an existing one on the 20 SATUSEHAT record routes behind `can:satusehat.access` (Super Admin only).
@@ -489,7 +506,9 @@ added by their own PRs.
         only. Likewise the upload allowlist (`MESSAGE_UPLOAD_ROLE`) refuses Super Admin, who holds the route
         permission through `*`, with 403 for an existing visit and 404 for a missing one (Super Admin reads every
         visit anyway). Branch-scope refusals in other policies (consent, invoice, medical record, odontogram,
-        prescription) were not part of (c).
+        prescription) were not part of (c); of the consent policy, (f) covers `void` and `countersign` only:
+        `view`, `print` and the signature image (`rme.consents.show`, `.print`, `.signature`) still refuse another
+        working branch with 403 while a missing consent id answers 404.
       - Feature admission 404s (review 68bk, measured 2026-12-01): a bare `abort(404)` answers JSON
         `{"message":""}` for an existing visit, while a missing id answers "No query results for model
         [ClinicVisit] <key>", for an account the encounter scope does not apply to (with it applying both are the

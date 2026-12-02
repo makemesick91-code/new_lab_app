@@ -25,8 +25,9 @@ declare(strict_types=1);
 |    any write; the object lives on ClinicalEvidenceStorage and a failure removes
 |    only the object this call wrote (rule 224).
 |  - Audit `RME_CONSENT_DOCTOR_SIGNED`, ids only.
-|  - Out-of-branch answers 403, like the existing consent endpoints (rule 237
-|    §14.6 records that drift as kept for consistency).
+|  - Out-of-branch answered 403, like the existing consent endpoints (rule 237
+|    §14.6); since rule 243 §2.10 (f) (N-2, OD-243-M1) countersign and void
+|    answer it as a missing consent id (404); view and print keep the 403.
 |
 | Selected by the existing `RmeVisitConsent` critical-gate token in both runner
 | variants and declared in critical_gate_mandatory_suites (CG-19). Helper prefix
@@ -448,7 +449,7 @@ it('CDS-09 answers 403 over HTTP to every account other than the treating doctor
         ->and(rcdcCountersignObjects())->toBe([]);
 })->with(['other doctor', 'Front Office', 'Kasir', 'Admin Klinik', 'Perawat', 'Supervisor RME', 'Super Admin']);
 
-it('CDS-10 refuses an account outside the branch even with a runtime grant (403, like consent view)', function () {
+it('CDS-10 refuses an account outside the branch even with a runtime grant (404 like a missing consent, rule 243 §2.10 (f))', function () {
     $consent = rcdcPatientSigned(rcdcVisit());
 
     $other = Branch::factory()->create(['code' => 'CDS7', 'is_active' => true, 'is_rme_enabled' => true]);
@@ -459,7 +460,7 @@ it('CDS-10 refuses an account outside the branch even with a runtime grant (403,
 
     $this->actingAs($remote)
         ->post(route('rme.consents.countersign', $consent), ['doctor_signature' => validPodSignatureData()])
-        ->assertForbidden();
+        ->assertNotFound();
 
     expect(fn () => rcdcCountersign($consent, $remote))->toThrow(AuthorizationException::class);
 
