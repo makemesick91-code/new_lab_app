@@ -11,26 +11,29 @@ use Symfony\Component\Yaml\Yaml;
  * its narrow accommodation for a newer client (one session-header line, one transaction, ON_ERROR_STOP), and none of
  * its paths can let a restore failure pass silently.
  *
+ * FS16-CI (Full Suite run 46814066742, FS-1): the Full Suite gate runs the same restore guard against the same postgres:16
+ * service, so it carries the same two O-CI-1 steps, byte for byte, before any database or test step.
+ *
  * Selected by the `RestoreDrill` critical-gate token in both runner variants and declared in
  * critical_gate_mandatory_suites (CG-19).
  */
 
-function ociStep(string $name): array
+function ociStep(string $name, string $job = 'critical_test_gate'): array
 {
-    $steps = Yaml::parseFile(base_path('.github/workflows/foundation-evidence-gates.yml'))['jobs']['critical_test_gate']['steps'];
+    $steps = Yaml::parseFile(base_path('.github/workflows/foundation-evidence-gates.yml'))['jobs'][$job]['steps'];
     foreach ($steps as $step) {
         if (($step['name'] ?? '') === $name) {
             return $step;
         }
     }
-    throw new RuntimeException("critical_test_gate has no step '{$name}'");
+    throw new RuntimeException("{$job} has no step '{$name}'");
 }
 
-function ociStepIndex(string $name): int
+function ociStepIndex(string $name, string $job = 'critical_test_gate'): int
 {
-    $steps = Yaml::parseFile(base_path('.github/workflows/foundation-evidence-gates.yml'))['jobs']['critical_test_gate']['steps'];
+    $steps = Yaml::parseFile(base_path('.github/workflows/foundation-evidence-gates.yml'))['jobs'][$job]['steps'];
     $index = array_search($name, array_map(fn (array $s) => (string) ($s['name'] ?? ''), $steps), true);
-    expect($index)->not->toBeFalse("critical_test_gate has no step '{$name}'");
+    expect($index)->not->toBeFalse("{$job} has no step '{$name}'");
 
     return (int) $index;
 }
@@ -70,6 +73,36 @@ it('installs and selects the PostgreSQL 16 client in the hosted critical gate be
         ->and($v)->toBe($i + 1)
         ->and($v)->toBeLessThan(ociStepIndex('Run migrations'))
         ->and($v)->toBeLessThan(ociStepIndex('Run critical regression tests'));
+});
+
+it('installs and selects the same PostgreSQL 16 client in the Full Suite gate before any database or test step (FS16-CI)', function () {
+    $install = 'Install and select the PostgreSQL 16 client (O-CI-1)';
+    $verify = 'Verify the PostgreSQL client and server majors match (O-CI-1)';
+    $job = Yaml::parseFile(base_path('.github/workflows/foundation-evidence-gates.yml'))['jobs']['full_suite_gate'];
+
+    // Byte-for-byte the proven critical-gate steps: same signed source, fingerprint pin, PATH selection and major check.
+    expect(ociStep($install, 'full_suite_gate'))->toBe(ociStep($install))
+        ->and(ociStep($verify, 'full_suite_gate'))->toBe(ociStep($verify))
+        ->and(ociStep($install, 'full_suite_gate'))->not->toHaveKey('continue-on-error')
+        ->and(ociStep($verify, 'full_suite_gate'))->not->toHaveKey('continue-on-error')
+        ->and(ociStep($verify, 'full_suite_gate')['env'])->toBe(['PGHOST' => '127.0.0.1', 'PGPORT' => 5432, 'PGUSER' => 'postgres', 'PGPASSWORD' => 'postgres', 'PGDATABASE' => 'testing'])
+        ->and($job['services']['postgres']['image'])->toBe('postgres:16')
+        ->and($job['runs-on'])->toBe('ubuntu-latest')
+        ->and($job)->not->toHaveKey('continue-on-error');
+
+    $poppler = ociStepIndex('Install and verify Poppler (LEGACY-RME-PDF-1B)', 'full_suite_gate');
+    $i = ociStepIndex($install, 'full_suite_gate');
+    $v = ociStepIndex($verify, 'full_suite_gate');
+    expect($i)->toBe($poppler + 1)
+        ->and($v)->toBe($i + 1)
+        ->and($v)->toBeLessThan(ociStepIndex('Assert non-production database (CICD-CTRL-3)', 'full_suite_gate'))
+        ->and($v)->toBeLessThan(ociStepIndex('Run migrations', 'full_suite_gate'))
+        ->and($v)->toBeLessThan(ociStepIndex('Run full Pest suite', 'full_suite_gate'));
+
+    // No step before the selection runs artisan, a migration, a test or a PostgreSQL client.
+    foreach (array_slice($job['steps'], 0, $i) as $step) {
+        expect((string) ($step['run'] ?? ''))->not->toMatch('/artisan|psql|pg_dump|pg_restore|pest/');
+    }
 });
 
 it('keeps the gate database service at PostgreSQL 16 and leaves the R6-B6 pinned 16.15 drill binaries alone (O-CI-1)', function () {
