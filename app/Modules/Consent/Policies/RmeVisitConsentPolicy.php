@@ -89,8 +89,12 @@ class RmeVisitConsentPolicy
      */
     public function void(User $user, RmeVisitConsent $consent): Response|bool
     {
-        if (! $user->can(RmeVisitConsentService::VOID_PERMISSION) || ! $this->withinWorkingBranchScope($user, $consent->branch_id)) {
+        if (! $user->can(RmeVisitConsentService::VOID_PERMISSION)) {
             return false;
+        }
+
+        if (($hidden = $this->outOfScopeBeforeState($user, $consent)) !== null) {
+            return $hidden;
         }
 
         if ($consent->isVoided()) {
@@ -116,8 +120,12 @@ class RmeVisitConsentPolicy
      */
     public function countersign(User $user, RmeVisitConsent $consent): Response|bool
     {
-        if (! $user->can(RmeVisitConsentService::COUNTERSIGN_PERMISSION) || ! $this->withinWorkingBranchScope($user, $consent->branch_id)) {
+        if (! $user->can(RmeVisitConsentService::COUNTERSIGN_PERMISSION)) {
             return false;
+        }
+
+        if (($hidden = $this->outOfScopeBeforeState($user, $consent)) !== null) {
+            return $hidden;
         }
 
         if ($consent->isVoided()) {
@@ -166,6 +174,36 @@ class RmeVisitConsentPolicy
     public function delete(User $user, RmeVisitConsent $consent): bool
     {
         return false;
+    }
+
+    /**
+     * Rule 243 §2.10 (f), N-2 (68cz; OD-243-M1) — void and countersign asked
+     * the voided / not-in-progress state (403) BEFORE the doctor encounter
+     * scope's 404, and refused another working branch with 403, so an account
+     * holding the action permission could tell an existing consent, and its
+     * visit's state, from a missing consent id (404). Asked after the
+     * record-independent permission (which keeps its 403) and before every
+     * state check: a consent outside the working branch answers the 404 a
+     * missing consent answers (flag ON and OFF, as §2.10 (c)); while the
+     * encounter scope applies, a consent whose visit the doctor may not read
+     * (or that has no visit) answers the scope's 404. Null otherwise, and the
+     * caller asks every check it asked before, so nothing is granted here.
+     */
+    private function outOfScopeBeforeState(User $user, RmeVisitConsent $consent): ?Response
+    {
+        $scope = app(DoctorPatientScopeService::class);
+
+        if (! $this->withinWorkingBranchScope($user, $consent->branch_id)) {
+            return $scope->routeRecordNotFound($user, $consent);
+        }
+
+        $visit = $consent->clinicVisit;
+
+        if ($visit === null) {
+            return $scope->encounterScopeAppliesTo($user) ? $scope->routeRecordNotFound($user, $consent) : null;
+        }
+
+        return $scope->encounterScopeRefusalBeforeRoom($user, $visit);
     }
 
     private function withinWorkingBranchScope(User $user, ?int $branchId): bool
