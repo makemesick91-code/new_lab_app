@@ -72,8 +72,9 @@ class StorageUsageReportCommand extends Command
     }
 
     /**
-     * NOT_MEASURABLE (not a local disk), UNREADABLE (null figures, never 0) or
-     * the size, followed by the file count and the unreadable counts.
+     * NOT_MEASURABLE (not a local disk), ABSENT (the directory does not exist:
+     * null figures, and it is never created), UNREADABLE (null figures, never 0)
+     * or the size, followed by the file count and the unreadable counts.
      *
      * @param  array<string, mixed>  $row
      */
@@ -81,6 +82,10 @@ class StorageUsageReportCommand extends Command
     {
         if (! ($row['measurable'] ?? true)) {
             return 'NOT_MEASURABLE '.(isset($row['driver']) ? '(driver '.$row['driver'].')' : '(the disk is not local)');
+        }
+
+        if (($row['present'] ?? true) === false) {
+            return 'ABSENT (no directory; not created)';
         }
 
         return sprintf(
