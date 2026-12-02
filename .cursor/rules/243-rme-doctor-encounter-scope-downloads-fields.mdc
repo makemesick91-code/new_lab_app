@@ -459,7 +459,13 @@ added by their own PRs.
       branch (the `RmePrescriptionPolicy` order): an unreadable visit answers the scope's 404, exactly as a missing
       id; a readable visit still meets the room 403, the pilot and the write rule. Flag OFF and the exempt roles keep
       the room-first order. `print` needs none (its clinical print refusal of every room-scoped account comes
-      first). Tests: `tests/Feature/RME/DoctorPatientScopeRoomOrderExistenceTest.php` (token `DoctorPatientScope`,
+      first). N-1 (68cz): `ClinicVisitController::show` writes the rule 138 §7 `DOCTOR_ROOM_ACCESS_REJECTED` row
+      only when the room scope is what refuses, so a visit the encounter scope refused first writes no audit row
+      (rule 243 audits no scope read refusal) and no INSERT a missing id would not make; a readable visit in another
+      room, the flag OFF and the exempt roles are audited as before. The binding SELECT and the scope's own reads
+      remain, so an existing refused id still costs more than a missing one (measured, flag ON, 200 requests each:
+      median 13.2 ms / 18 queries vs 8.8 ms / 12 on PostgreSQL 16; before N-1 15.3 ms / 23 queries incl. 1 INSERT).
+      Tests: `tests/Feature/RME/DoctorPatientScopeRoomOrderExistenceTest.php` (token `DoctorPatientScope`,
       declared in `critical_gate_mandatory_suites`).
       **Not covered, recorded (named residuals):**
       - `can:` (`Authorize`) still runs after binding: an account refused by it gets 404 for a missing id but 403 for

@@ -41,6 +41,8 @@ use App\Support\Storage\ClinicalEvidenceStorage;
 use Carbon\Carbon;
 use Database\Seeders\BranchSeeder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
@@ -457,3 +459,101 @@ it('RO-14 (case 12) the policy decisions with the flag OFF are exactly the room-
 
     expect(app(DoctorPatientScopeService::class)->encounterScopeRefusalBeforeRoom($viewer, dproV('other other room')))->toBeNull();
 });
+
+/*
+|--------------------------------------------------------------------------
+| N-1 (68cz): the room-rejection audit names only a real room rejection
+|--------------------------------------------------------------------------
+| `rme.visits.show` audits a genuine out-of-room attempt from the controller
+| (rule 138 §7). With the flag ON the encounter scope answers an unreadable
+| visit with its 404 before the room scope is asked, so no
+| DOCTOR_ROOM_ACCESS_REJECTED row may be written for it (misclassified, and an
+| INSERT a missing id never makes). Rule 243 audits no encounter-scope read
+| refusal: no other row is written in its place. A readable visit in another
+| room is still a room rejection and is still audited; flag OFF unchanged.
+*/
+
+/** @return Collection<int, object> */
+function dproRoomAuditRows(?ClinicVisit $visit = null): Collection
+{
+    return DB::table('sys_audit_logs')
+        ->where('action', DoctorRoomScopeService::AUDIT_ROOM_ACCESS_REJECTED)
+        ->when($visit !== null, fn ($query) => $query->where('entity_type', 'trx_clinic_visits')->where('entity_id', $visit->id))
+        ->get();
+}
+
+it('RO-15 (N-1) flag ON: a visit the encounter scope refuses writes no room-rejection audit row and no audit row at all, like a missing id', function (string $name) {
+    $viewer = test()->dproDoctorA;
+    $visit = dproV($name);
+
+    // The precondition of the finding: the room scope WOULD refuse this visit.
+    expect(app(DoctorRoomScopeService::class)->deniesActiveVisitOutsideRoom($viewer, $visit))->toBeTrue();
+
+    $auditsBefore = DB::table('sys_audit_logs')->count();
+
+    foreach ([true, false] as $json) {
+        dproSend($viewer, 'GET', route('rme.visits.show', $visit), $json)->assertNotFound();
+        dproSend($viewer, 'GET', route('rme.visits.show', DPRO_MISSING_ID), $json)->assertNotFound();
+    }
+
+    expect(dproRoomAuditRows())->toHaveCount(0)
+        ->and(DB::table('sys_audit_logs')->count())->toBe($auditsBefore);
+
+    dproAssertLikeMissing($viewer, 'show', $visit);
+})->with(['other other room', 'other branch active', 'other prior day']);
+
+it('RO-16 (N-1) flag ON: a scope-refused show runs no INSERT, exactly as a missing id', function () {
+    $viewer = test()->dproDoctorA;
+    $visit = dproV('other other room');
+
+    $statements = function (string $url) use ($viewer): array {
+        test()->flushSession();
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        test()->actingAs($viewer)->getJson($url)->assertNotFound();
+        $log = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        return array_values(array_filter(
+            array_map(static fn (array $q): string => strtolower(ltrim($q['query'])), $log),
+            static fn (string $sql): bool => str_starts_with($sql, 'insert') && str_contains($sql, 'sys_audit_logs'),
+        ));
+    };
+
+    expect($statements(route('rme.visits.show', $visit)))->toBe([])
+        ->and($statements(route('rme.visits.show', DPRO_MISSING_ID)))->toBe([]);
+});
+
+it('RO-17 (N-1) flag ON: a genuine room rejection (the doctor\'s own readable visit, another room) is still audited once with its classification', function () {
+    $viewer = test()->dproDoctorA;
+    $visit = dproV('own other room');
+
+    dproSend($viewer, 'GET', route('rme.visits.show', $visit), true)
+        ->assertForbidden()->assertJson(['message' => DPRO_ROOM_MESSAGE]);
+
+    $rows = dproRoomAuditRows($visit);
+    expect($rows)->toHaveCount(1)
+        ->and((int) $rows->first()->performed_by)->toBe((int) $viewer->id);
+});
+
+it('RO-18 (N-1) flag OFF: the room-rejection audit is unchanged (another doctor\'s active visit in another room, and the own visit in another room)', function () {
+    dproFlag(DoctorPatientScopeService::ENCOUNTER_SCOPE_FLAG, false);
+    $viewer = test()->dproDoctorA;
+
+    foreach (['other other room', 'other branch active', 'other prior day', 'own other room'] as $name) {
+        dproSend($viewer, 'GET', route('rme.visits.show', dproV($name)), true)
+            ->assertForbidden()->assertJson(['message' => DPRO_ROOM_MESSAGE]);
+        expect(dproRoomAuditRows(dproV($name)))->toHaveCount(1, $name);
+    }
+
+    // A visit the room admits (another doctor's waiting visit in the viewer's room) is not a room rejection.
+    dproSend($viewer, 'GET', route('rme.visits.show', dproV('other same room')), true)->assertForbidden();
+    expect(dproRoomAuditRows(dproV('other same room')))->toHaveCount(0)
+        ->and(dproRoomAuditRows())->toHaveCount(4);
+});
+
+it('RO-19 (N-1) the exempt roles are never room-scoped: no room-rejection row, flag ON', function (string $role) {
+    dproSend(userInRole($role), 'GET', route('rme.visits.show', dproV('other other room')), false)->assertOk();
+
+    expect(dproRoomAuditRows())->toHaveCount(0);
+})->with(['Owner', 'Supervisor RME']);
