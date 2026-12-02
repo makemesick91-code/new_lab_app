@@ -36,6 +36,7 @@ use App\Modules\FrontOfficeDevice\Middleware\EnsureFrontOfficeDeviceSession;
 use App\Modules\MedicalRecord\Models\MedicalRecord;
 use App\Modules\Patient\Models\Patient;
 use App\Modules\Prescription\Models\RmePrescription;
+use App\Modules\RME\Middleware\RefuseDoctorClinicalPrintBeforeBinding;
 use App\Modules\RmeOnlineContext\Middleware\EnsureRmeOnlineContext;
 use App\Modules\RmeOnlineContext\Middleware\TouchOnlineContextLastSeen;
 use App\Modules\RmeOnlineContext\Services\UserOnlineContextService;
@@ -368,6 +369,8 @@ it('DPCG-07 runs every account gate before binding: session gates, device gates,
         EnsureRmeOnlineContext::class, EnsureDoctorDeviceSession::class, EnsureFrontOfficeDeviceSession::class,
     ];
     $spatie = [PermissionMiddleware::class, RoleMiddleware::class, RoleOrPermissionMiddleware::class];
+    // Rule 243 §2.10 residual 2 — the doctor print refusal (account only) joins the pre-binding gates.
+    $spatie[] = RefuseDoctorClinicalPrintBeforeBinding::class;
     $isSpatie = static fn (string $m): bool => in_array(explode(':', $m, 2)[0], $spatie, true);
     $checked = 0;
     $withPermission = 0;

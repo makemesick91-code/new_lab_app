@@ -43,6 +43,14 @@ interface ClinicVisitRepositoryInterface
     public function findInBranch(int $branchId, int $id): ?ClinicVisit;
 
     /**
+     * Rule 243 §2.10 (residual 2, doctor print) — the visit a route key names,
+     * unscoped and never trashed (exactly what route-model binding would bind).
+     * For the audit of a refusal that was already decided without the record;
+     * never an authorization input.
+     */
+    public function findForRouteKey(int $id): ?ClinicVisit;
+
+    /**
      * FEATURE-RME-DOCTOR-PERFORMED-TREATMENTS-1 (rule 219) — the visit row,
      * re-read under a row lock (SELECT … FOR UPDATE) inside the caller's
      * transaction. The serialization point of every clinical write that must

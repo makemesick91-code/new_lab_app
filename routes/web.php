@@ -446,7 +446,8 @@ Route::middleware('auth')->prefix('settings')->name('settings.')->group(function
         Route::middleware('permission:view_legacy_rme_imports|create_legacy_rme_imports')->group(function () {
             Route::get('{import}', [LegacyRmeImportController::class, 'show'])->name('show')->where('import', DatabaseRouteKey::PATTERN);
             Route::get('{import}/status', [LegacyRmeImportController::class, 'status'])->name('status')->where('import', DatabaseRouteKey::PATTERN);
-            Route::get('{import}/source', [LegacyRmeImportController::class, 'source'])->name('source')->where('import', DatabaseRouteKey::PATTERN);
+            // Rule 243 §2.10 residual 2 — the Doctor source refusal, before the lookup.
+            Route::get('{import}/source', [LegacyRmeImportController::class, 'source'])->middleware('clinical-print.doctor-deny:legacy-rme-import.source')->name('source')->where('import', DatabaseRouteKey::PATTERN);
             Route::get('{import}/pages/{page}', [LegacyRmeImportController::class, 'page'])->name('pages.show')->where('import', DatabaseRouteKey::PATTERN)->where('page', DatabaseRouteKey::PAGE_NUMBER_PATTERN);
         });
 
@@ -996,14 +997,17 @@ Route::middleware('auth')->prefix('rme/legacy-records')->name('rme.legacy-record
     // opened a real archive or page, and an out-of-int4 page (22003, HTTP 500).
     Route::middleware('permission:view_legacy_rme_imports|view_legacy_rme_archive')->group(function () {
         Route::get('{record}', [LegacyRmeRecordController::class, 'show'])->name('show')->where('record', DatabaseRouteKey::PATTERN);
-        Route::get('{record}/source', [LegacyRmeRecordController::class, 'source'])->name('source')->where('record', DatabaseRouteKey::PATTERN);
+        // Rule 243 §2.10 residual 2 — `clinical-print.doctor-deny:<door>` refuses a
+        // Doctor the source, print and export doors before the lookup (one 403
+        // for an existing and a missing id); the controller still refuses after it.
+        Route::get('{record}/source', [LegacyRmeRecordController::class, 'source'])->middleware('clinical-print.doctor-deny:legacy-rme.source')->name('source')->where('record', DatabaseRouteKey::PATTERN);
         Route::get('{record}/pages/{page}', [LegacyRmeRecordController::class, 'page'])->name('pages.show')->where('record', DatabaseRouteKey::PATTERN)->where('page', DatabaseRouteKey::PAGE_NUMBER_PATTERN);
 
         // Print is a Blade view for window.print(); export streams a dompdf
         // download. Both are GET reads of an archive the caller may already
         // open, and both refuse a VOIDed record exactly like `source`.
-        Route::get('{record}/print', [LegacyRmeRecordController::class, 'print'])->middleware('cache.headers:private;no_store;max_age=0')->name('print')->where('record', DatabaseRouteKey::PATTERN);
-        Route::get('{record}/export', [LegacyRmeRecordController::class, 'export'])->middleware('cache.headers:private;no_store;max_age=0')->name('export')->where('record', DatabaseRouteKey::PATTERN);
+        Route::get('{record}/print', [LegacyRmeRecordController::class, 'print'])->middleware(['clinical-print.doctor-deny:legacy-rme.print', 'cache.headers:private;no_store;max_age=0'])->name('print')->where('record', DatabaseRouteKey::PATTERN);
+        Route::get('{record}/export', [LegacyRmeRecordController::class, 'export'])->middleware(['clinical-print.doctor-deny:legacy-rme.export', 'cache.headers:private;no_store;max_age=0'])->name('export')->where('record', DatabaseRouteKey::PATTERN);
     });
 
     // Retracting is a state change with its own named permission — never
@@ -1038,7 +1042,8 @@ Route::middleware('auth')->prefix('rme/legacy-odontograms')->name('rme.legacy-od
     // the legacy RME archive routes above.
     Route::middleware('permission:view_legacy_odontogram_imports|view_legacy_odontogram_archive')->group(function () {
         Route::get('{record}', [LegacyOdontogramRecordController::class, 'show'])->name('show')->where('record', DatabaseRouteKey::PATTERN);
-        Route::get('{record}/source', [LegacyOdontogramRecordController::class, 'source'])->name('source')->where('record', DatabaseRouteKey::PATTERN);
+        // Rule 243 §2.10 residual 2 — the Doctor source refusal, before the lookup.
+        Route::get('{record}/source', [LegacyOdontogramRecordController::class, 'source'])->middleware('clinical-print.doctor-deny:legacy-odontogram.source')->name('source')->where('record', DatabaseRouteKey::PATTERN);
         Route::get('{record}/pages/{page}', [LegacyOdontogramRecordController::class, 'page'])->name('pages.show')->where('record', DatabaseRouteKey::PATTERN)->where('page', DatabaseRouteKey::PAGE_NUMBER_PATTERN);
     });
 
@@ -1399,9 +1404,10 @@ Route::middleware('auth')->prefix('rme')->name('rme.')->group(function () {
         Route::get('consents/{consent}', [RmeVisitConsentController::class, 'show'])
             ->middleware('permission:view_rme_consents|manage_rme_consents')
             ->name('consents.show');
+        // Rule 243 §2.10 residual 2 — the Doctor PTM print refusal, before binding.
         Route::get('consents/{consent}/print', [RmeVisitConsentController::class, 'print'])
             ->middleware('permission:view_rme_consents|manage_rme_consents')
-            ->middleware('cache.headers:private;no_store;max_age=0')->name('consents.print');
+            ->middleware(['clinical-print.doctor-deny:consent', 'cache.headers:private;no_store;max_age=0'])->name('consents.print');
         // DMS-RME-COMPREHENSIVE-CLOSURE-1 (OD-5-8) — supervised void, own permission.
         Route::post('consents/{consent}/void', [RmeVisitConsentController::class, 'void'])
             ->middleware('permission:void_rme_consents')
@@ -1468,16 +1474,20 @@ Route::middleware('auth')->prefix('rme')->name('rme.')->group(function () {
             ->name('prescriptions.canvas');
 
         // Sprint 20 Phase 1.6 — Odontogram Print View
+        // Rule 243 §2.10 residual 2 — the Doctor print refusal, before binding.
         Route::get('odontograms/{odontogram}/print', [OdontogramController::class, 'print'])
-            ->middleware('cache.headers:private;no_store;max_age=0')->name('odontograms.print');
+            ->middleware(['clinical-print.doctor-deny:odontogram', 'cache.headers:private;no_store;max_age=0'])->name('odontograms.print');
 
         // Sprint 20 Phase 1.7 — RME Visit Print Bundle
+        // Rule 243 §2.10 residual 2 — `clinical-print.doctor-deny` refuses a Doctor
+        // before binding (one 403 for an existing and a missing id); the policy
+        // and the controller still ask the same refusal after it.
         Route::get('visits/{clinicVisit}/print', [ClinicVisitController::class, 'print'])
-            ->middleware('cache.headers:private;no_store;max_age=0')->name('visits.print');
+            ->middleware(['clinical-print.doctor-deny:visit', 'cache.headers:private;no_store;max_age=0'])->name('visits.print');
 
         // Sprint 21 Phase 21.6 — RME Visit PDF Export
         Route::get('visits/{clinicVisit}/pdf', [ClinicVisitController::class, 'pdf'])
-            ->middleware('cache.headers:private;no_store;max_age=0')->name('visits.pdf');
+            ->middleware(['clinical-print.doctor-deny:visit', 'cache.headers:private;no_store;max_age=0'])->name('visits.pdf');
 
         Route::middleware(['permission:manage_clinic_visits', 'visit.room'])->group(function () {
             // POST-RME-ODONTOGRAM-STABILIZATION-1 / FIX-01 — the first save for
@@ -2845,16 +2855,18 @@ Route::middleware('auth')->prefix('oversight')->name('oversight.')->group(functi
             Route::get('rme/visits/{visit}/prescription/print', [OversightClinicalRecordController::class, 'prescriptionPrint'])
                 ->where('visit', DatabaseRouteKey::PATTERN)->middleware('cache.headers:private;no_store;max_age=0')->name('rme.visits.prescription.print');
 
+            // Rule 243 §2.10 residual 2 — a Doctor who also holds an oversight role
+            // is refused the archive downloads before the lookup (one 403).
             Route::get('legacy-rme/{record}/source', [OversightLegacyArchiveController::class, 'rmeSource'])
-                ->where('record', DatabaseRouteKey::PATTERN)->name('legacy.rme.source');
+                ->where('record', DatabaseRouteKey::PATTERN)->middleware('clinical-print.doctor-deny:oversight.legacy-rme.source')->name('legacy.rme.source');
             Route::get('legacy-rme/{record}/print', [OversightLegacyArchiveController::class, 'rmePrint'])
-                ->where('record', DatabaseRouteKey::PATTERN)->middleware('cache.headers:private;no_store;max_age=0')->name('legacy.rme.print');
+                ->where('record', DatabaseRouteKey::PATTERN)->middleware(['clinical-print.doctor-deny:oversight.legacy-rme.print', 'cache.headers:private;no_store;max_age=0'])->name('legacy.rme.print');
             Route::get('legacy-rme/{record}/pdf', [OversightLegacyArchiveController::class, 'rmePdf'])
-                ->where('record', DatabaseRouteKey::PATTERN)->middleware('cache.headers:private;no_store;max_age=0')->name('legacy.rme.pdf');
+                ->where('record', DatabaseRouteKey::PATTERN)->middleware(['clinical-print.doctor-deny:oversight.legacy-rme.pdf', 'cache.headers:private;no_store;max_age=0'])->name('legacy.rme.pdf');
             Route::get('legacy-odontogram/{record}/source', [OversightLegacyArchiveController::class, 'odontogramSource'])
-                ->where('record', DatabaseRouteKey::PATTERN)->name('legacy.odontogram.source');
+                ->where('record', DatabaseRouteKey::PATTERN)->middleware('clinical-print.doctor-deny:oversight.legacy-odontogram.source')->name('legacy.odontogram.source');
             Route::get('legacy-odontogram/{record}/print', [OversightLegacyArchiveController::class, 'odontogramPrint'])
-                ->where('record', DatabaseRouteKey::PATTERN)->middleware('cache.headers:private;no_store;max_age=0')->name('legacy.odontogram.print');
+                ->where('record', DatabaseRouteKey::PATTERN)->middleware(['clinical-print.doctor-deny:oversight.legacy-odontogram.print', 'cache.headers:private;no_store;max_age=0'])->name('legacy.odontogram.print');
         });
     });
 

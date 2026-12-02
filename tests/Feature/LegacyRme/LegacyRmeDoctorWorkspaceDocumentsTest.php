@@ -419,7 +419,9 @@ it('refuses the archive bytes to a doctor from another branch', function () {
     $this->actingAs(lrmedw1Doctor($otherBranchPatient, treating: false))
         ->withoutMiddleware(EnsureRmeOnlineContext::class)
         ->get(route('rme.legacy-records.source', $record->getKey()))
-        ->assertNotFound();
+        // Rule 243 §2.10 residual 2 (OD-243-M1): a Doctor is refused the download door
+        // before the lookup, with the print 403 a missing id also gets.
+        ->assertForbidden();
 });
 
 it('refuses the archive bytes to a guest', function () {

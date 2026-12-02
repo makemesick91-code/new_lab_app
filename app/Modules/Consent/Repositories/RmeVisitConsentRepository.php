@@ -11,6 +11,11 @@ use Illuminate\Support\LazyCollection;
 
 class RmeVisitConsentRepository implements RmeVisitConsentRepositoryInterface
 {
+    public function findForRouteKey(int $id): ?RmeVisitConsent
+    {
+        return RmeVisitConsent::query()->find($id);
+    }
+
     public function validForVisit(int $clinicVisitId): ?RmeVisitConsent
     {
         return RmeVisitConsent::query()

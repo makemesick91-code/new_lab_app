@@ -234,14 +234,16 @@ it('denies the download and print abilities at the policy, with the rule 138 mes
     expect(Gate::forUser($doctor)->allows('downloadAny', LegacyRmeRecord::class))->toBeFalse();
 });
 
-it('still answers 404 to a doctor outside the archive branch, before any download rule', function (string $route, string $subject) {
+it('answers a doctor outside the archive branch the print 403, unaudited, as for a missing id', function (string $route, string $subject) {
     $foreign = $subject === 'legacyRme'
         ? drsacpLegacyRme(Patient::factory()->create(['branch_id' => $this->otherBranch->id]), $this->otherBranch)
         : drsacpLegacyOdontogram(Patient::factory()->create(['branch_id' => $this->otherBranch->id]), $this->otherBranch);
 
     $this->actingAs($this->doctor)
         ->get(route($route, $foreign->getKey()))
-        ->assertNotFound();
+        // Rule 243 §2.10 residual 2 (OD-243-M1): the download door refuses a Doctor
+        // before the lookup, with the print 403 a missing id also gets; still unaudited.
+        ->assertForbidden();
 
     expect(DB::table('sys_audit_logs')->where('action', 'like', 'DOCTOR_PRINT_%')->count())->toBe(0);
 })->with([
@@ -633,7 +635,7 @@ it('hides the oversight print, pdf and source controls from a dual-role doctor a
     }
 });
 
-it('answers a VOID archive 404 to a doctor before any download rule, with no doctor-print audit', function (string $route) {
+it('answers a VOID archive the print 403 to a doctor, with no doctor-print audit', function (string $route) {
     $this->legacyRme->forceFill([
         'status' => LegacyRmeRecord::STATUS_VOID,
         'voided_at' => now(),
@@ -642,7 +644,9 @@ it('answers a VOID archive 404 to a doctor before any download rule, with no doc
 
     $this->actingAs($this->doctor)
         ->get(route($route, $this->legacyRme->id))
-        ->assertNotFound();
+        // Rule 243 §2.10 residual 2 (OD-243-M1): the download door refuses a Doctor
+        // before the lookup, with the print 403 a missing id also gets; still unaudited.
+        ->assertForbidden();
 
     expect(DB::table('sys_audit_logs')->where('action', 'like', 'DOCTOR_PRINT_%')->count())->toBe(0);
 })->with([

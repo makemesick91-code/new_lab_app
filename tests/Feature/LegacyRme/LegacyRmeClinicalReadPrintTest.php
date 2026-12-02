@@ -321,7 +321,9 @@ it('refuses to print an archive from another branch', function () {
     $this->actingAs(lrme1dDoctor((int) $other->getKey()))
         ->withoutMiddleware(EnsureRmeOnlineContext::class)
         ->get(route('rme.legacy-records.print', $record->getKey()))
-        ->assertNotFound();
+        // Rule 243 §2.10 residual 2 (OD-243-M1): a Doctor is refused the download door
+        // before the lookup, with the print 403 a missing id also gets.
+        ->assertForbidden();
 });
 
 it('refuses to print a voided archive', function () {
@@ -384,7 +386,9 @@ it('refuses to export an archive from another branch', function () {
     $this->actingAs(lrme1dDoctor((int) $other->getKey()))
         ->withoutMiddleware(EnsureRmeOnlineContext::class)
         ->get(route('rme.legacy-records.export', $record->getKey()))
-        ->assertNotFound();
+        // Rule 243 §2.10 residual 2 (OD-243-M1): a Doctor is refused the download door
+        // before the lookup, with the print 403 a missing id also gets.
+        ->assertForbidden();
 });
 
 it('refuses to export a voided archive', function () {

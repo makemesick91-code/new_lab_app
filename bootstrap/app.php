@@ -16,6 +16,7 @@ use App\Modules\FrontOfficeDevice\Middleware\EnsureFrontOfficeDeviceSession;
 use App\Modules\Observability\Middleware\RecordRequestTelemetry;
 use App\Modules\Observability\Services\RequestTelemetryRecorder;
 use App\Modules\Observability\Support\TelemetryCollector;
+use App\Modules\RME\Middleware\RefuseDoctorClinicalPrintBeforeBinding;
 use App\Modules\RME\Services\DoctorPatientScopeService;
 use App\Modules\RmeOnlineContext\Middleware\EnsureRmeOnlineContext;
 use App\Modules\RmeOnlineContext\Middleware\TouchOnlineContextLastSeen;
@@ -178,6 +179,12 @@ return Application::configure(basePath: dirname(__DIR__))
             PermissionMiddleware::class,
             RoleMiddleware::class,
             RoleOrPermissionMiddleware::class,
+            // Rule 243 §2.10 residual 2 (doctor print) — the clinical print
+            // refusal decides on the account alone (a Doctor never prints or
+            // downloads the clinical documents of rule 138 / rule 243 §1), so
+            // it answers before binding and lookup too, after the gates above:
+            // one 403 for an existing and a missing id.
+            RefuseDoctorClinicalPrintBeforeBinding::class,
         ] as $accountGate) {
             $middleware->prependToPriorityList(before: SubstituteBindings::class, prepend: $accountGate);
         }
@@ -188,6 +195,9 @@ return Application::configure(basePath: dirname(__DIR__))
             'role_or_permission' => RoleOrPermissionMiddleware::class,
             // Hotfix Sprint 60.8 — RME room-assignment gate before examination.
             'visit.room' => EnsureVisitRoomAssigned::class,
+            // Rule 243 §2.10 residual 2 — the doctor print/download refusal, before
+            // binding; the parameter names the door (DoctorPrintRefusalService).
+            'clinical-print.doctor-deny' => RefuseDoctorClinicalPrintBeforeBinding::class,
             // Sprint 66.0 — doctor/admin online context gate (alias for selective use).
             'rme.online-context' => EnsureRmeOnlineContext::class,
             // REVISION-DOCTOR-AUTO-DEVICE-APPROVAL-APP-ONLY-LOGIN-1 — the same

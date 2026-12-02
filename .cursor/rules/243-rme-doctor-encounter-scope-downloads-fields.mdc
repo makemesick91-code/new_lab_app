@@ -108,7 +108,10 @@ added by their own PRs.
    Rule 138 §6 stays as it was: `rme.visits.print`, `rme.visits.pdf`, `rme.odontograms.print` are refused;
    `rme.prescriptions.print` is **allowed** to the doctor. Payloads are identifiers only: never a name, an RM number
    or a KTP/NIK.
-4. **The layers, in this order.** The route permission stays. The record resolves through the caller's branch scope
+4. **The layers, in this order.** (**REVISED for a Doctor by §2.10 "Residual 2, Doctor print" (2026-12-02):** an
+   account `deniesClinicalPrint()` covers gets the print 403 before the record is looked up on every download door,
+   for in-branch, out-of-branch, VOID and missing ids alike; the 404s below now describe non-Doctor readers.)
+   The route permission stays. The record resolves through the caller's branch scope
    first, so an out-of-branch id is still **404** before any download rule. The reader's own `view` / `viewFile`
    check runs next, unchanged, and then the "only published bytes" check (`assertStreamable()`, the staging
    `assertBytesNotRetracted()`, the oversight resolver). A VOIDed archive therefore never reaches a download rule and
@@ -296,6 +299,9 @@ added by their own PRs.
       `rme.legacy-odontograms.show|pages.show|source` answer 404 outside the scope, after the branch-scoped
       `resolve()` (out-of-branch is still 404 first) and before the §1 download rule (no doctor-print audit row is
       written for a refused read). Inside the scope §1 is unchanged: page images 200, source/print/export 403 audited.
+      (**REVISED by §2.10 "Residual 2, Doctor print" (2026-12-02):** for a Doctor the download doors
+      source/print/export answer the print 403 before the lookup for any id, in or out of the scope; only `show` and
+      the page images answer the 404 above.)
     - **Third layer.** Both controllers' `authorizeRead()` asks the policy and then
       `assertLegacyArchiveReadable($user, $patientId)` of the same authority, so a bypassed policy (`Gate::before`, a
       regression) still cannot serve a doctor; it is a no-op with the flag OFF (A1's pattern), so the flag-OFF read
@@ -500,15 +506,34 @@ added by their own PRs.
         rules conflict; not changed here (owner question below).
       - A policy permission asked after binding still answers 403 for an existing visit and 404 for a missing one
         (e.g. a Kasir, `view_clinic_visits` only, passes the route group's `permission:` and is refused `update`
-        by the policy on `rme.visits.update`; a Doctor on `rme.visits.print`). The refusal is record-independent
-        and keeps its 403 (OD-243-M1: every check preserved), but it is asked after binding, so a missing id still
-        answers 404: a residual existence signal, recorded, not remediated by (c), which covers the branch answer
+        by the policy on `rme.visits.update`; a Doctor on a print door, remediated below). The refusal is
+        record-independent and keeps its 403 (OD-243-M1: every check preserved), but it is asked after binding,
+        so a missing id still answers 404: a residual existence signal, recorded, not remediated by (c), which covers the branch answer
         only. Likewise the upload allowlist (`MESSAGE_UPLOAD_ROLE`) refuses Super Admin, who holds the route
         permission through `*`, with 403 for an existing visit and 404 for a missing one (Super Admin reads every
         visit anyway). Branch-scope refusals in other policies (consent, invoice, medical record, odontogram,
         prescription) were not part of (c); of the consent policy, (f) covers `void` and `countersign` only:
         `view`, `print` and the signature image (`rme.consents.show`, `.print`, `.signature`) still refuse another
         working branch with 403 while a missing consent id answers 404.
+        **Residual 2, Doctor print: REMEDIATED (assessment 68cq).** Every Doctor print/download door carries
+        `clinical-print.doctor-deny:<door>` (`RefuseDoctorClinicalPrintBeforeBinding`, raised above
+        `SubstituteBindings` after the account gates and the route permission): `rme.visits.print`/`.pdf`,
+        `rme.odontograms.print`, `rme.consents.print`, `rme.legacy-records.source`/`.print`/`.export`,
+        `rme.legacy-odontograms.source`, `settings.rme.legacy-imports.source` and the five `oversight.legacy.*`
+        source/print/pdf routes. `DoctorPrintRefusalService::refuseBeforeLookup()` refuses an account
+        `deniesClinicalPrint()` covers with the same 403 for an existing and a missing id (flag ON and OFF); the
+        staging door keeps its feature-off 404 first. The record is looked up only to write the audit row the door
+        wrote before, under the same conditions (never for a missing, out-of-scope or VOID record), never for the
+        answer. So a Doctor on an out-of-scope or VOID archive now gets that 403, not 404. The prohibition is
+        unchanged (policies and controllers still refuse after it); print-permitted roles and every other refusal
+        are unchanged. Not covered: the prescription print (a Doctor may print it, rule 243 §1) and the oversight
+        native visit/odontogram/prescription prints (no Doctor refusal exists there today). Recorded timing
+        residual: the response is identical, but for an existing record the refusal also runs the door's former
+        audit sequence (record lookup, the policy reads it needs, then the audit INSERT), while a missing id stops
+        after one lookup; latency can therefore differ (LOW, statistical only). Tests:
+        `tests/Feature/RME/DoctorPatientScopePrintExistenceTest.php` and
+        `tests/Feature/RME/DoctorPatientScopeDocumentPrintExistenceTest.php` (token `DoctorPatientScope`, declared
+        in `critical_gate_mandatory_suites`).
       - Feature admission 404s (review 68bk, measured 2026-12-01): a bare `abort(404)` answers JSON
         `{"message":""}` for an existing visit, while a missing id answers "No query results for model
         [ClinicVisit] <key>", for an account the encounter scope does not apply to (with it applying both are the
