@@ -872,3 +872,47 @@ Existing tests adapted to the decision (expectation or fixture only, never weake
 and still reveals no stored-card panel), `tests/Feature/RME/PatientRegistrationTest.php` (a legacy patient without a
 branch is listed in Super Admin's register, C-1) and `tests/Feature/RME/RmePatientFormatConsentTest.php` (the edited
 patients carry a registration branch so they are inside the register scope; the NIK checks are unchanged).
+
+## 14. Memo release B — `ba89543b` deployed; final memo reconciliation (2026-12-02)
+
+§12 and §13 above were merged as #734 (`a1539ed8`) and #735 (`ba89543b`) and are now deployed.
+
+**Release (owner decision OD-REL-B, written approval 2026-12-02 11:51 WITA; runbook §6g):**
+- Candidate `ba89543b14b4d42922fdf8133aa94c3af47c0623`, release id `dms-memo-b-ba89543b-r1`, scope `417d788c..ba89543b`.
+  The only migration is `2026_11_27_100001`. No flag was changed.
+- CI: dispatch run 46778114543 on the exact SHA, success. Critical Pest 13349 passed, 187 skipped (the same count as
+  the base), 0 failed; PostgreSQL 16 role-separation 337 passed. Full Suite deferred (CG-18), not passed.
+- Local evidence on the exact SHA, isolated PostgreSQL 16: `PatientRegistrationTest` (7) and
+  `RmePatientFormatConsentTest` (16) passed, 0 failed, 0 skipped. Neither suite matches a critical-gate token, so CI
+  does not run them; this is local evidence only.
+- Release-day preflight: the owner's read-only 67e session H0–H11 PASS on 2026-12-02 11:17–11:30 WITA (ACL inventory
+  CLEAN, database split state 0, default-privilege rows equal to the baseline); the R6 migrator switch file absent; the
+  scheduled database backup of 2026-12-02 02:30 WITA OK. Operator checks: target VERIFIED, privilege drift NONE, sudo
+  policy LEAST_PRIVILEGE, release guard trust READY, locks idle. The host had an unexplained outage and reboot that
+  morning before the preflight (WATCH).
+- Signed approval `7c2fc66c279df77e955aab3bf237a709`, submitted, `check-approval` GO, deploy `20261202-035822`
+  (2026-12-02 03:58:22Z–04:00:16Z), `verify` → `DEPLOY RUNNER OK`, approved target matched.
+- Post-deploy: HEAD `ba89543b…` with no tracked modification; php-fpm, nginx and PostgreSQL active; backup timers
+  active; the queue worker inactive as designed; Laravel log error lines unchanged at 166; privilege drift NONE; health
+  endpoints answer 200. The owner confirmed `2026_11_27_100001_restrict_trx_rme_payments_foreign_key_actions` as
+  applied (`migrate:status`, batch 97, Ran).
+- No GO tag is created: DMS-SPN4-READY-PILOT-1 stays open and its pilot NO-GO. Rollback to `417d788c` is code only and
+  re-opens F-M23-1 and F-M25-1.
+
+**M6.2 storage usage report (owner-run, 2026-12-02 12:04:08 WITA, read-only):** filesystem 57.08 GiB total,
+45.91 GiB free, 19.6 % used. Clinical evidence 2.45 MiB (59 files); legacy RME 31.50 MiB (60); legacy odontogram
+4.61 MiB (6); legacy mass upload 0 B; refund settlement evidence 0 B; general private 5.69 MiB (42); public 14 B (1);
+handwritings 2.17 MiB (31); prescriptions 45.93 KiB (4); RME consents 244.85 KiB (24); lab orders 0 B; lab workflow
+evidence 0 B; **rme-clinical-photos 0 B (0 files)**, the category added by #720; other clinical evidence 0 B;
+PostgreSQL database 70.19 MiB; backups 2.20 GiB (107 files); every unreadable count 0.
+Alert thresholds (code defaults): `config/health_check.php` warns below 15 % free and fails below 5 % free; legacy
+ingestion stops below 2 GiB free (`config/legacy_rme_rollout.php`). Measured 80.4 % free and 45.91 GiB free: above
+all three. Host overrides of these defaults were not read. Under **OD-M62 option B** the extra storage cost is IDR 0 for
+now; a capacity upgrade needs a verified provider rate and a separate owner approval. No provider price is recorded.
+
+**Owner dispositions of 2026-12-02:** OWNER ACCEPTED / UAT WAIVED for M2.3, M2.4, M2.5, M3.1, M3.2, M3.3, M4.1, M4.2
+and M4.3 (the manual memo UAT was cancelled; a waiver is never UAT PASS); OD-M51 option A; OD-M61 option A; OD-M62
+option B. F-M23-1 and F-M25-1 are closed as fixed, deployed and owner accepted.
+
+**Memo figures (rule 251; table in traceability §6.1):** implementation 15/20, deployment 15/20, active 14/20, user
+acceptance 3/20, closure 15/20. Open: M2.1, M2.2, M4.4, M5.2, C4.

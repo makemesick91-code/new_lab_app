@@ -179,3 +179,69 @@ DEPLOYED: #720 (`bbea6740`, M6.2 clinical-photo usage category), #722 (`f4cf1a85
 for M2.1/M2.2), #731 (`22f06e95`, existence non-disclosure remediation, OD-243-M1) and #728 (`f5a0a015`, the visit
 page age on the WITA clinical day; M3.1-adjacent). `rme.doctor_encounter_scope` stays OFF. No implemented, deployed,
 active, UAT or closed count changes: the counts above stand (13/20, 13/20, 12/20, 3/20, 3/20).
+
+### 6.1 Reconciliation at production `ba89543b` (2026-12-02, rule 251)
+
+**Status:** owner decisions of 2026-12-02 ("POST-DEPLOYMENT FINAL MEMO ACCEPTANCE"). This subsection supersedes the table
+and counts of §6 for progress reporting; §6 stays unchanged as the record at `417d788c`.
+
+**Evidence base:**
+- **Code:** production is `ba89543b14b4d42922fdf8133aa94c3af47c0623`, release `dms-memo-b-ba89543b-r1`, deploy
+  `20261202-035822` (2026-12-02 11:58–12:00 WITA), `verify` → `DEPLOY RUNNER OK`, approved target matched. It carries
+  everything listed in the 2026-12-02 status refresh above (#720, #722, #728, #731) plus #734 (M2.3 HTTP coverage and the
+  F-M23-1 fix) and #735 (M2.5 patient-register branch isolation, F-M25-1). Details: parent record §14.
+- **CI:** dispatch run 46778114543 on that exact SHA, success; critical Pest 13349 passed, 187 skipped, 0 failed, with
+  `PatientRegisterBranchIsolationTest` (32), `PatientKtpArchiveBranchIsolationTest` (55),
+  `RmeClinicalDocumentReadScopeHttpTest` (22) and `CrossBranchRmLookupTest` (17) executed; PostgreSQL 16
+  role-separation 337 passed. The Full Suite is deferred (CG-18) and is not counted as passed.
+- **Flags:** unchanged and OFF: `rme.doctor_encounter_scope`, `rme.clinical_photos`, `rme.consent_template_v2026_2`.
+- **User acceptance:** the manual memo UAT sessions planned for 3–5 Dec were cancelled by the owner (2026-12-02). No
+  further production UAT was run. An **OWNER ACCEPTED / UAT WAIVED** disposition closes an item under the §6 definition
+  ("an auditable owner disposition"); it is never counted as UAT PASS, and CI or synthetic evidence is never user
+  acceptance (rule 251 §3.5).
+
+| Id | Implemented | Deployed / active | UAT | Closed | Disposition |
+|---|---|---|---|---|---|
+| M1.1 | yes | yes / yes | PASS | yes | UAT PASS (2026-11-19) |
+| M1.2 | yes | yes / yes | PASS | yes | UAT PASS (2026-11-19) |
+| M1.3 | yes | yes / yes | PASS | yes | UAT PASS (2026-11-19) |
+| M2.1 | **partial** | yes / **no** (flag OFF) | NOT RUN | no | OPEN. Rule 243 §2.12 preconditions (a)(b)(c) now deployed (#722); the residuals #722 names are not yet classified as preconditions or accepted; flag ON needs a reviewed production dry run, the rule 243 doctor UAT and a separate owner decision |
+| M2.2 | **partial** | yes / **no** (flag OFF) | NOT RUN | no | OPEN, as M2.1 |
+| M2.3 | yes | yes / yes | WAIVED (not PASS) | yes | OWNER ACCEPTED / UAT WAIVED; OD-F8 (8B D1 (a) satisfies M2.3); OQ-2 (ii) CI evidence; F-M23-1 fixed and deployed |
+| M2.4 | yes | yes / yes | WAIVED (not PASS) | yes | OWNER ACCEPTED / UAT WAIVED; OQ-3 |
+| M2.5 | yes | yes / yes | WAIVED (not PASS) | yes | OWNER ACCEPTED / UAT WAIVED; OQ-4 gap F-M25-1 fixed and deployed (OD-M25) |
+| M3.1 | yes | yes / yes | WAIVED (not PASS); items 10 and 16 PASS | yes | OWNER ACCEPTED / UAT WAIVED; OD-M31 |
+| M3.2 | yes | yes / yes | WAIVED (not PASS) | yes | OWNER ACCEPTED / UAT WAIVED; OQ-5 |
+| M3.3 | yes | yes / yes | WAIVED (not PASS); items 11 and 18 PASS | yes | OWNER ACCEPTED / UAT WAIVED, Phase 2 (items 12–14) not run |
+| M4.1 | yes | yes / yes | WAIVED (not PASS); items 1, 2 REVIEW REQUIRED | yes | OWNER ACCEPTED / UAT WAIVED; OQ-7 (uniqueness by CI tests) |
+| M4.2 | yes | yes / yes | WAIVED (not PASS); item 3 PASS | yes | OWNER ACCEPTED / UAT WAIVED |
+| M4.3 | yes | yes / yes | WAIVED (not PASS) | yes | OWNER ACCEPTED / UAT WAIVED; CI for the repeat-visit path |
+| M4.4 | yes | yes / **no** (flags OFF) | NOT RUN | no | OPEN. Owner condition 2026-11-18: flags ON only after a backup of the private clinical-evidence disk and a tested restore |
+| M5.1 | yes (accepted scope, OD-M51) | yes / yes | NOT RUN | yes | **OD-M51 option A**: accepted for instalments without a visit, the required bank-transfer reference and invoice changes only through the maker-checker correction; the lab-fee line is delivered only by RME-LAB-FEE-APPROVAL-1 after its Gate 1, outside this closure |
+| M5.2 | **no** | no | NOT RUN | no | OPEN. Needs the management payment-workflow discussion actually held and recorded (OD-M52) |
+| M6.1 | **no** (organizational) | no | NOT RUN | yes | **OD-M61 option A**: the IT partner is the legacy-record intake operator and a clinic dentist the separate approving checker (rule 100), recorded by role; any paid scope needs separate approval |
+| M6.2 | yes | yes / yes | NOT RUN | yes | **OD-M62 option B**: production storage usage report run 2026-12-02 12:04:08 WITA; free space above the alert thresholds; extra storage cost recorded as IDR 0 for now; a capacity upgrade needs a verified provider rate and separate approval |
+| C4 | **no** | no | NOT RUN | no | OPEN. Needs a dated management and IT evaluation actually held and its signed outcome (OD-C4) |
+
+| Measure (rule 251) | Previous (§6) | Current | Change | Remaining |
+|---|---|---|---|---|
+| Implementation | 13/20 (65.0 %) | 15/20 (75.0 %) | +10.0 pp | 5 |
+| Production deployment | 13/20 (65.0 %) | 15/20 (75.0 %) | +10.0 pp | 5 |
+| Active production | 12/20 (60.0 %) | 14/20 (70.0 %) | +10.0 pp | 6 |
+| User acceptance (production UAT PASS) | 3/20 (15.0 %) | 3/20 (15.0 %) | 0.0 pp | 17 |
+| Overall closure | 3/20 (15.0 %) | 15/20 (75.0 %) | +60.0 pp | 5 |
+
+Changes against §6: implementation and deployment +M5.1 (accepted scope narrowed by OD-M51, a cited owner decision)
+and +M6.2 (#720 deployed, report run); active +M5.1, +M6.2; closure +12 (nine waivers, OD-M51, OD-M61, OD-M62).
+M2.1 and M2.2 stay partial: no count is raised on the strength of an unclassified residual. Closure by disposition is
+not user acceptance: 12 of the 15 closed items have no production UAT PASS.
+
+**Findings:** F-M23-1 and F-M25-1 are CLOSED: fixed (#734, #735), CI-proven on the exact released SHA, deployed in
+`20261202-035822` and accepted by the owner. No manual production check of either was run: there is no Perawat test
+account for F-M23-1, and a production negative check of F-M25-1 would open a real patient's record; both rest on CI.
+A rollback to `417d788c` re-opens both.
+
+**Remaining (5 items):** M2.1, M2.2 (classify the #722 residuals, reviewed production dry run, rule 243 doctor UAT,
+owner ON decision; a non-production doctor UAT never counts as production acceptance), M4.4 (clinical-evidence backup
+and tested restore, then an owner ON decision), M5.2 (management discussion held, OD-M52), C4 (management and IT
+evaluation held, OD-C4).
