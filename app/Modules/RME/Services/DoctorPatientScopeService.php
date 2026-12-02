@@ -430,6 +430,28 @@ class DoctorPatientScopeService
     }
 
     /**
+     * Rule 243 §2.10 (Finding S, 68cq) — the encounter scope's read refusal,
+     * asked BEFORE the rule 138 room scope by the visit-bound policies, so an
+     * existing visit the doctor may not read answers the scope's neutral 404
+     * (exactly what a missing id answers) instead of the room scope's 403,
+     * which told that another doctor's visit exists and is active right now.
+     * Null when the encounter scope does not apply to $user (flag OFF, the
+     * exempt roles: their order is unchanged) or when the visit is readable;
+     * the caller then asks the room scope and every other check as before, so
+     * a null here never grants anything. The RmePrescriptionPolicy order.
+     */
+    public function encounterScopeRefusalBeforeRoom(User $user, ClinicVisit $visit): ?Response
+    {
+        if (! $this->encounterScopeAppliesTo($user)) {
+            return null;
+        }
+
+        $read = $this->authorizeVisitAccess($user, $visit);
+
+        return $read instanceof Response && $read->denied() ? $read : null;
+    }
+
+    /**
      * Rule 243 §2 — the policy form of {@see doctorMayWriteVisit()}. Out of the
      * read scope is 404 (nothing leaks); a readable visit of another doctor is
      * 403 "ditangani dokter lain"; the doctor's own visit out of service is 403.

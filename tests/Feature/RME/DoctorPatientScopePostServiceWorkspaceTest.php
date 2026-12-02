@@ -590,8 +590,10 @@ it('opens the workspace at an anchor in another doctor\'s room: the anchor is st
     $response->assertOk()->assertViewIs('rme.visits.medical-record.empty');
     expect($response->getContent())->not->toContain($anchor->visit_number);
 
-    // Its own pages keep the room scope.
-    $this->actingAs($a)->get(route('rme.visits.show', $anchor))->assertForbidden();
+    // Its own pages stay closed: A may not read B's pre-exam visit, so since
+    // Finding S (68cq, rule 243 §2.10) the encounter scope answers it with the
+    // 404 of a missing id before the room scope's 403 could tell it exists.
+    $this->actingAs($a)->get(route('rme.visits.show', $anchor))->assertNotFound();
 })->with(['flag ON' => [true], 'flag OFF' => [false]]);
 
 /*

@@ -456,6 +456,40 @@ added by their own PRs.
       `DoctorPatientScopePostServiceWorkspaceTest`, `RmeClinicalEvidencePhotoUploadTest` CPU-07 x2 and CPU-07b,
       `RmeExamConsentOdontogramHistoryTest` (which now also pins the in-branch 403), `RmePdfPrintHardeningTest` x2,
       `RmePilotDataEntryHardeningTest` x2, `RmePrintPatientVisitDuplicateRemovalTest` x2).
+      (e) **Encounter scope before the room scope: REMEDIATED (Finding S, assessment 68cq).** `ClinicVisitPolicy`
+      `view`, `update`, `transition`, `recordPerformedTreatments` and `OdontogramPolicy` `create`, `author` and the
+      chart abilities asked the rule 138 room scope before the encounter scope, so with the flag ON a scoped Doctor
+      got the room 403 for another doctor's ACTIVE visit in any branch and 404 for a missing id (existence plus an
+      "in a queue now" state signal). While the encounter scope applies, they now ask
+      `DoctorPatientScopeService::encounterScopeRefusalBeforeRoom()` right after the permission and the working
+      branch (the `RmePrescriptionPolicy` order): an unreadable visit answers the scope's 404, exactly as a missing
+      id; a readable visit still meets the room 403, the pilot and the write rule. Flag OFF and the exempt roles keep
+      the room-first order. `print` needs none (its clinical print refusal of every room-scoped account comes
+      first). N-1 (68cz): `ClinicVisitController::show` writes the rule 138 §7 `DOCTOR_ROOM_ACCESS_REJECTED` row
+      only when the room scope is what refuses, so a visit the encounter scope refused first writes no audit row
+      (rule 243 audits no scope read refusal) and no INSERT a missing id would not make; a readable visit in another
+      room, the flag OFF and the exempt roles are audited as before. The binding SELECT and the scope's own reads
+      remain, so an existing refused id still costs more than a missing one (measured, flag ON, 200 requests each:
+      median 13.2 ms / 18 queries vs 8.8 ms / 12 on PostgreSQL 16; before N-1 15.3 ms / 23 queries incl. 1 INSERT).
+      Tests: `tests/Feature/RME/DoctorPatientScopeRoomOrderExistenceTest.php` (token `DoctorPatientScope`,
+      declared in `critical_gate_mandatory_suites`).
+      (f) **Consent void and countersign: REMEDIATED (N-2, assessment 68cz; OD-243-M1).**
+      `RmeVisitConsentPolicy::void` and `::countersign` refused a voided consent or one whose visit is not
+      `in_progress` (403) before the encounter scope's 404, and another working branch with 403, so an account
+      holding `void_rme_consents` or `countersign_rme_consents` told an existing consent, and its visit's state, from
+      a missing consent id (404), across doctors and branches. They now ask the record-independent permission first
+      (403 kept), then a consent outside `RmeWorkingBranchScope::allows()` answers
+      `DoctorPatientScopeService::routeRecordNotFound()` for the consent (flag ON and OFF, as (c)), then, while the
+      encounter scope applies, `encounterScopeRefusalBeforeRoom()` on the consent's visit (a consent without a visit
+      answers the same 404), and only then the voided / not-in-progress 403s and every check asked before. Routes
+      `rme.consents.countersign.create`, `rme.consents.countersign` (its FormRequest asks the policy before
+      validation) and `rme.consents.void`. A readable consent keeps every 403; maker ≠ checker, the countersign
+      identity and the void window stay in `RmeVisitConsentService`, under the visit lock; the exempt roles are
+      unchanged (Supervisor RME still voids any doctor's in-progress consent in an RME branch). Changes with the flag
+      OFF too, recorded: an out-of-branch consent on these three routes answers 404 (before: 403;
+      `RmeVisitConsentDoctorCountersignTest` CDS-10 now expects 404). Tests:
+      `tests/Feature/RME/DoctorPatientScopeConsentVoidCountersignExistenceTest.php` (token `DoctorPatientScope`,
+      declared in `critical_gate_mandatory_suites`).
       **Not covered, recorded (named residuals):**
       - `can:` (`Authorize`) still runs after binding: an account refused by it gets 404 for a missing id but 403 for
         an existing one on the 20 SATUSEHAT record routes behind `can:satusehat.access` (Super Admin only).
@@ -478,7 +512,9 @@ added by their own PRs.
         only. Likewise the upload allowlist (`MESSAGE_UPLOAD_ROLE`) refuses Super Admin, who holds the route
         permission through `*`, with 403 for an existing visit and 404 for a missing one (Super Admin reads every
         visit anyway). Branch-scope refusals in other policies (consent, invoice, medical record, odontogram,
-        prescription) were not part of (c).
+        prescription) were not part of (c); of the consent policy, (f) covers `void` and `countersign` only:
+        `view`, `print` and the signature image (`rme.consents.show`, `.print`, `.signature`) still refuse another
+        working branch with 403 while a missing consent id answers 404.
         **Residual 2, Doctor print: REMEDIATED (assessment 68cq).** Every Doctor print/download door carries
         `clinical-print.doctor-deny:<door>` (`RefuseDoctorClinicalPrintBeforeBinding`, raised above
         `SubstituteBindings` after the account gates and the route permission): `rme.visits.print`/`.pdf`,
