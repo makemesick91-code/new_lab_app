@@ -99,6 +99,14 @@ const CTRG_M25_SHA256 = 'dda330f0f81c99693555c6523dccf7a17949daaf7a9cc0beb29931a
 const CTRG_M25_PRE_REMOVAL_SHA256 = 'a9b5ecb1765320bc69271bd43437d898a9672217038f48f67ac53f80d25681d5';
 const CTRG_M25_TOKENS = ['PatientRegisterBranchIsolation'];
 const CTRG_M25_ANCHOR = '|CrossBranchRmLookup|';
+// FS16-CI (Full Suite run 46814066742, FS-1: the one failure was RestoreDrillCiPostgresClientAlignmentTest M2, a newer
+// pg_restore sending `SET transaction_timeout` to the postgres:16 service): the Full Suite gate installs and selects the
+// PostgreSQL 16 client exactly as the hosted critical gate does. Like O-CI-1 it is NOT a CG-16 CI trigger class: it
+// adds the SAME pinned O-CI-1 block (CTRG_OCI1_BLOCK, byte for byte) after the Poppler step of `full_suite_gate`. It
+// applies onto the M25-CI file and onto its B5 rollback target. Also pinned in the register and the SPN4 sprint record.
+const CTRG_FS16_SHA256 = 'e5fb801c7285396fcdcaedc98cdafe3a5c9b7844fa426483cc66de3b507ee96e';
+const CTRG_FS16_PRE_REMOVAL_SHA256 = 'c5c361a921200c7f2a1dcda3ef6961fe97bf8c2df6e7e222d10aa8851b57e691';
+const CTRG_FS16_TAIL = '      # CICD-CTRL-3 — hard production-database isolation guard, before migrations.';
 
 const CTRG_PUSH_LINES = [
     '  push:',
@@ -298,17 +306,44 @@ function ctrgM25Strip(string $content): string
     return str_replace($applied, CTRG_M25_ANCHOR, $content);
 }
 
-/** The twelve approved contents, derived from the checked-in file in any of its approved states. */
+/** FS16-CI: $content with exactly the pinned O-CI-1 block inserted after the Poppler step of the Full Suite gate. */
+function ctrgFs16Apply(string $content): string
+{
+    expect(substr_count($content, CTRG_OCI1_HEAD.CTRG_FS16_TAIL))->toBe(1);
+
+    return str_replace(CTRG_OCI1_HEAD.CTRG_FS16_TAIL, CTRG_OCI1_HEAD.ctrgOci1Block().CTRG_FS16_TAIL, $content);
+}
+
+/** The inverse of ctrgFs16Apply(), used only to derive the approved states from the checked-in file. */
+function ctrgFs16Strip(string $content): string
+{
+    $applied = CTRG_OCI1_HEAD.ctrgOci1Block().CTRG_FS16_TAIL;
+    expect(substr_count($content, $applied))->toBe(1);
+
+    return str_replace($applied, CTRG_OCI1_HEAD.CTRG_FS16_TAIL, $content);
+}
+
+/** $content with $search replaced by $replace inside the Full Suite gate only (negative cases of FS16-CI). */
+function ctrgInFullSuite(string $content, string $search, string $replace): string
+{
+    [$head, $job] = explode("\n  full_suite_gate:\n", $content, 2);
+    expect(substr_count($job, $search))->toBe(1);
+
+    return $head."\n  full_suite_gate:\n".str_replace($search, $replace, $job);
+}
+
+/** The fourteen approved contents, derived from the checked-in file in any of its approved states. */
 function ctrgStates(): array
 {
     $current = ctrgWorkflowRaw();
     $sha = hash('sha256', $current);
     $approved = [CTRG_PRE_REMOVAL_SHA256, CTRG_POST_REMOVAL_SHA256, CTRG_CG19_SHA256, CTRG_CG19_PRE_REMOVAL_SHA256,
         CTRG_OCI1_SHA256, CTRG_OCI1_PRE_REMOVAL_SHA256, CTRG_PB7_SHA256, CTRG_PB7_PRE_REMOVAL_SHA256,
-        CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256];
+        CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256,
+        CTRG_FS16_SHA256, CTRG_FS16_PRE_REMOVAL_SHA256];
     // (`toContain` is variadic, so the reason lives in `toBeTrue`.)
     expect(in_array($sha, $approved, true))
-        ->toBeTrue("the workflow ({$sha}) must be in one of the twelve approved states; any other change needs its own owner-approved re-pin");
+        ->toBeTrue("the workflow ({$sha}) must be in one of the fourteen approved states; any other change needs its own owner-approved re-pin");
 
     $post = match ($sha) {
         CTRG_PRE_REMOVAL_SHA256 => ctrgRemove($current),
@@ -323,6 +358,8 @@ function ctrgStates(): array
         CTRG_M23_PRE_REMOVAL_SHA256 => ctrgDeselect(ctrgRemove(ctrgOci1Strip(ctrgPb7Strip(ctrgM23Strip($current))))),
         CTRG_M25_SHA256 => ctrgDeselect(ctrgOci1Strip(ctrgPb7Strip(ctrgM23Strip(ctrgM25Strip($current))))),
         CTRG_M25_PRE_REMOVAL_SHA256 => ctrgDeselect(ctrgRemove(ctrgOci1Strip(ctrgPb7Strip(ctrgM23Strip(ctrgM25Strip($current)))))),
+        CTRG_FS16_SHA256 => ctrgDeselect(ctrgOci1Strip(ctrgPb7Strip(ctrgM23Strip(ctrgM25Strip(ctrgFs16Strip($current)))))),
+        CTRG_FS16_PRE_REMOVAL_SHA256 => ctrgDeselect(ctrgRemove(ctrgOci1Strip(ctrgPb7Strip(ctrgM23Strip(ctrgM25Strip(ctrgFs16Strip($current))))))),
     };
 
     return [
@@ -338,6 +375,8 @@ function ctrgStates(): array
         'm23pre' => ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect(ctrgRestore($post))))),
         'm25' => ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post))))),
         'm25pre' => ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect(ctrgRestore($post)))))),
+        'fs16' => ctrgFs16Apply(ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))))),
+        'fs16pre' => ctrgFs16Apply(ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect(ctrgRestore($post))))))),
     ];
 }
 
@@ -415,6 +454,17 @@ function ctrgClassify(string $before, string $after): string
         || ($from === CTRG_M23_PRE_REMOVAL_SHA256 && $to === CTRG_M25_PRE_REMOVAL_SHA256))
         && ctrgM25Apply($before) === $after) {
         return 'm25-patient-register-selection';
+    }
+    if ($from === CTRG_FS16_PRE_REMOVAL_SHA256 && $to === CTRG_FS16_SHA256 && ctrgRemove($before) === $after) {
+        return 'removal';
+    }
+    if ($from === CTRG_FS16_SHA256 && $to === CTRG_FS16_PRE_REMOVAL_SHA256 && ctrgRestore($before) === $after) {
+        return 'restoration';
+    }
+    if ((($from === CTRG_M25_SHA256 && $to === CTRG_FS16_SHA256)
+        || ($from === CTRG_M25_PRE_REMOVAL_SHA256 && $to === CTRG_FS16_PRE_REMOVAL_SHA256))
+        && ctrgFs16Apply($before) === $after) {
+        return 'fs16-full-suite-client-alignment';
     }
 
     return 'rejected';
@@ -581,7 +631,27 @@ it('keeps the checked-in workflow in one of the pinned states, which differ by e
         ->and(hash('sha256', $states['m25']))->toBe(CTRG_M25_SHA256)
         ->and(hash('sha256', $states['m25pre']))->toBe(CTRG_M25_PRE_REMOVAL_SHA256)
         ->and(ctrgRemove($states['m25pre']))->toBe($states['m25'])
-        ->and(ctrgRestore($states['m25']))->toBe($states['m25pre']);
+        ->and(ctrgRestore($states['m25']))->toBe($states['m25pre'])
+        ->and(hash('sha256', $states['fs16']))->toBe(CTRG_FS16_SHA256)
+        ->and(hash('sha256', $states['fs16pre']))->toBe(CTRG_FS16_PRE_REMOVAL_SHA256)
+        ->and(ctrgRemove($states['fs16pre']))->toBe($states['fs16'])
+        ->and(ctrgRestore($states['fs16']))->toBe($states['fs16pre']);
+
+    // FS16-CI adds exactly the two O-CI-1 steps to the Full Suite gate, identical to the critical gate's, and changes
+    // nothing else.
+    $m25 = Yaml::parse($states['m25']);
+    $fs16 = Yaml::parse($states['fs16']);
+    $isOci1 = fn (array $step): bool => str_ends_with((string) ($step['name'] ?? ''), '(O-CI-1)');
+    $fullOci1 = array_values(array_filter($fs16['jobs']['full_suite_gate']['steps'], $isOci1));
+    expect($fullOci1)->toBe(array_values(array_filter($fs16['jobs']['critical_test_gate']['steps'], $isOci1)))
+        ->and(array_column($fullOci1, 'name'))->toBe([
+            'Install and select the PostgreSQL 16 client (O-CI-1)',
+            'Verify the PostgreSQL client and server majors match (O-CI-1)',
+        ])
+        ->and(array_values(array_filter($fs16['jobs']['full_suite_gate']['steps'], fn (array $step): bool => ! $isOci1($step))))->toBe($m25['jobs']['full_suite_gate']['steps'])
+        ->and(array_diff_key($fs16['jobs']['full_suite_gate'], ['steps' => 1]))->toBe(array_diff_key($m25['jobs']['full_suite_gate'], ['steps' => 1]))
+        ->and(array_diff_key($fs16['jobs'], ['full_suite_gate' => 1]))->toBe(array_diff_key($m25['jobs'], ['full_suite_gate' => 1]))
+        ->and(array_diff_key($fs16, ['jobs' => 1]))->toBe(array_diff_key($m25, ['jobs' => 1]));
 
     // M25-CI changes exactly the two critical filter lines, and only by its one token.
     $m23Base = explode("\n", $states['m23']);
@@ -701,7 +771,15 @@ it('accepts only the exact removal and the exact restoration', function () {
         ->and(ctrgClassify($states['m25'], $states['m25pre']))->toBe('restoration')
         // Removing the token again weakens the gate; applying it without M23-CI is outside every class.
         ->and(ctrgClassify($states['m25'], $states['m23']))->toBe('rejected')
-        ->and(ctrgClassify($states['pb7'], $states['m25']))->toBe('rejected');
+        ->and(ctrgClassify($states['pb7'], $states['m25']))->toBe('rejected')
+        // FS16-CI: the block onto the M25-CI file and onto its rollback target, and the B5 classes after it.
+        ->and(ctrgClassify($states['m25'], $states['fs16']))->toBe('fs16-full-suite-client-alignment')
+        ->and(ctrgClassify($states['m25pre'], $states['fs16pre']))->toBe('fs16-full-suite-client-alignment')
+        ->and(ctrgClassify($states['fs16pre'], $states['fs16']))->toBe('removal')
+        ->and(ctrgClassify($states['fs16'], $states['fs16pre']))->toBe('restoration')
+        // Removing the alignment again weakens the gate; applying it without M25-CI is outside every class.
+        ->and(ctrgClassify($states['fs16'], $states['m25']))->toBe('rejected')
+        ->and(ctrgClassify($states['m23'], ctrgFs16Apply($states['m23'])))->toBe('rejected');
 });
 
 it('rejects every workflow change other than the exact removal or restoration', function (Closure $mutate, string $from) {
@@ -752,6 +830,11 @@ it('rejects every workflow change other than the exact removal or restoration', 
     'M25-CI with a second token' => [fn (string $pre, string $post) => [ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))), str_replace('|PatientRegisterBranchIsolation|', '|PatientRegisterBranchIsolation|Extra|', ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post))))))], 'post'],
     'M25-CI plus a job edit' => [fn (string $pre, string $post) => [ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))), preg_replace('/runs-on: ubuntu-latest/', 'runs-on: ubuntu-22.04', ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post))))), 1)], 'post'],
     'M25-CI removed again' => [fn (string $pre, string $post) => [ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post))))), ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post))))], 'post'],
+    'FS16-CI with the major check softened' => [fn (string $pre, string $post) => [ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post))))), ctrgInFullSuite(ctrgFs16Apply(ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))))), 'does not match the server major $smaj"; exit 1; }', 'does not match the server major $smaj"; }')], 'post'],
+    'FS16-CI install step only' => [fn (string $pre, string $post) => [ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post))))), ctrgInFullSuite(ctrgFs16Apply(ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))))), strstr(ctrgOci1Block(), "      - name: Verify the PostgreSQL client and server majors match (O-CI-1)\n"), '')], 'post'],
+    'FS16-CI marked continue-on-error' => [fn (string $pre, string $post) => [ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post))))), ctrgInFullSuite(ctrgFs16Apply(ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))))), "      - name: Install and select the PostgreSQL 16 client (O-CI-1)\n        shell: bash\n", "      - name: Install and select the PostgreSQL 16 client (O-CI-1)\n        continue-on-error: true\n        shell: bash\n")], 'post'],
+    'FS16-CI plus a job edit' => [fn (string $pre, string $post) => [ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post))))), preg_replace('/runs-on: ubuntu-latest/', 'runs-on: ubuntu-22.04', ctrgFs16Apply(ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))))), 1)], 'post'],
+    'FS16-CI removed again' => [fn (string $pre, string $post) => [ctrgFs16Apply(ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))))), ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))))], 'post'],
 ]);
 
 /*
@@ -804,7 +887,7 @@ it('selects the CG-19 suites in both critical variants once REM-1 is applied, an
     preg_match_all("/--filter='([^']+)'/", $raw, $filters);
     $critical = array_values(array_filter($filters[1], fn (string $f): bool => substr_count($f, '|') > 50));
     $selected = in_array($sha, [CTRG_CG19_SHA256, CTRG_CG19_PRE_REMOVAL_SHA256, CTRG_OCI1_SHA256, CTRG_OCI1_PRE_REMOVAL_SHA256, CTRG_PB7_SHA256, CTRG_PB7_PRE_REMOVAL_SHA256,
-        CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256], true);
+        CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256, CTRG_FS16_SHA256, CTRG_FS16_PRE_REMOVAL_SHA256], true);
 
     foreach ($critical as $filter) {
         foreach (CTRG_CG19_TOKENS as $token) {
@@ -838,7 +921,7 @@ it('selects the CG-19 suites in both critical variants once REM-1 is applied, an
 
 it('selects the M2.3 cross-branch lookup suite in both critical variants once M23-CI is applied, and declares it', function () {
     $raw = ctrgWorkflowRaw();
-    $selected = in_array(hash('sha256', $raw), [CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256], true);
+    $selected = in_array(hash('sha256', $raw), [CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256, CTRG_FS16_SHA256, CTRG_FS16_PRE_REMOVAL_SHA256], true);
     preg_match_all("/--filter='([^']+)'/", $raw, $filters);
     $critical = array_values(array_filter($filters[1], fn (string $f): bool => substr_count($f, '|') > 50));
 
@@ -863,7 +946,7 @@ it('selects the M2.3 cross-branch lookup suite in both critical variants once M2
 
 it('selects the M2.5 patient-register suite in both critical variants once M25-CI is applied, and declares it', function () {
     $raw = ctrgWorkflowRaw();
-    $selected = in_array(hash('sha256', $raw), [CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256], true);
+    $selected = in_array(hash('sha256', $raw), [CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256, CTRG_FS16_SHA256, CTRG_FS16_PRE_REMOVAL_SHA256], true);
     preg_match_all("/--filter='([^']+)'/", $raw, $filters);
     $critical = array_values(array_filter($filters[1], fn (string $f): bool => substr_count($f, '|') > 50));
 
@@ -884,9 +967,16 @@ it('selects the M2.5 patient-register suite in both critical variants once M25-C
         ->and(ctrgRegister())->toContain(CTRG_M25_SHA256)->toContain(CTRG_M25_PRE_REMOVAL_SHA256);
 });
 
+it('pins both FS16-CI states in the SPN4 sprint record and the register (Full Suite PostgreSQL 16 client)', function () {
+    expect((string) file_get_contents(base_path('docs/sprints/dms-spn4-ready-pilot-1.md')))
+        ->toContain(CTRG_FS16_SHA256)->toContain(CTRG_FS16_PRE_REMOVAL_SHA256)->toContain(CTRG_OCI1_BLOCK_SHA256)
+        ->and(ctrgRegister())->toContain(CTRG_FS16_SHA256)->toContain(CTRG_FS16_PRE_REMOVAL_SHA256);
+});
+
 it('pins the PB-7 script, which keeps every fail-closed part (independent review of PB-7, finding 1)', function () {
     $sha = hash('sha256', ctrgWorkflowRaw());
-    if (! in_array($sha, [CTRG_PB7_SHA256, CTRG_PB7_PRE_REMOVAL_SHA256, CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256], true)) {
+    if (! in_array($sha, [CTRG_PB7_SHA256, CTRG_PB7_PRE_REMOVAL_SHA256, CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256,
+        CTRG_FS16_SHA256, CTRG_FS16_PRE_REMOVAL_SHA256], true)) {
         expect(file_exists(base_path(CTRG_PB7_SCRIPT)))->toBeFalse('the PB-7 script exists while the workflow has no PB-7 step');
 
         return;
