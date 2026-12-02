@@ -4,7 +4,9 @@ namespace App\Modules\Patient\Policies;
 
 use App\Models\User;
 use App\Modules\Patient\Models\Patient;
+use App\Modules\Patient\Services\PatientRegisterScope;
 use App\Modules\Patient\Services\PatientService;
+use Illuminate\Auth\Access\Response;
 
 class PatientPolicy
 {
@@ -59,5 +61,27 @@ class PatientPolicy
     public function delete(User $user, Patient $patient): bool
     {
         return $user->can('manage patients');
+    }
+
+    /**
+     * MEMO-M25-BRANCH-ISOLATION-1 (R7, CG-05) — the patient register
+     * (`/settings/patients`: edit form, update, activate, deactivate, destroy).
+     * A patient outside the actor's register scope answers 404, so its
+     * existence does not leak; PatientService re-asserts the same scope (CG-06).
+     * Super Admin passes Gate::before and keeps the unscoped register (C-4).
+     *
+     * Deliberately a SEPARATE ability from view/update/delete: the KTP archive
+     * routes (PatientDocumentController) authorize those and carry their own
+     * capture-branch isolation (rule 222), which this decision does not change.
+     */
+    public function manageInRegister(User $user, Patient $patient): Response|bool
+    {
+        if (! $user->can('manage patients')) {
+            return false;
+        }
+
+        return app(PatientRegisterScope::class)->allows($user, $patient)
+            ? true
+            : Response::denyAsNotFound();
     }
 }

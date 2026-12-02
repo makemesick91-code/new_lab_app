@@ -48,7 +48,7 @@ class PatientRepository implements PatientRepositoryInterface
         return Patient::query()->where('is_active', true)->orderBy('name')->get();
     }
 
-    public function paginate(array $filters = [], int $perPage = 10): LengthAwarePaginator
+    public function paginate(array $filters = [], int $perPage = 10, ?array $branchIds = null): LengthAwarePaginator
     {
         $search = $filters['search'] ?? null;
         $clinicId = $filters['clinic_id'] ?? null;
@@ -56,6 +56,11 @@ class PatientRepository implements PatientRepositoryInterface
 
         return Patient::query()
             ->with(['clinic', 'doctor', 'mergedInto:id,medical_record_number,name'])
+            // MEMO-M25-BRANCH-ISOLATION-1 — the register scope (null = unscoped).
+            // whereIn() never matches a NULL branch_id; an empty scope fails closed.
+            ->when($branchIds !== null, fn ($query) => $branchIds === []
+                ? $query->whereRaw('1 = 0')
+                : $query->whereIn('branch_id', $branchIds))
             ->when($search, function ($query, $search) {
                 $term = '%'.mb_strtolower($search).'%';
                 // REVISION-TELKOMAS-BRANCH-CODE-TKM1-TO-TLK1-1 — a full Nomor RM

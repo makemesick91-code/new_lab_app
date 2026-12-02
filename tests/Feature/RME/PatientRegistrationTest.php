@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\User;
 use App\Modules\Branch\Models\Branch;
 use App\Modules\Clinic\Models\Clinic;
 use App\Modules\Doctor\Models\Doctor;
@@ -105,7 +106,9 @@ it('retires the free override: a full number without a branch is refused, not st
 it('displays a legacy patient without a medical record number safely', function () {
     Patient::factory()->create(['medical_record_number' => null, 'name' => 'Tanpa RM']);
 
-    $this->actingAs(userWith(['manage patients']))
+    // MEMO-M25-BRANCH-ISOLATION-1 (OD-M25 C-1): a legacy patient without a branch is listed only in
+    // Super Admin's unscoped register; Super Admin is its reviewer.
+    $this->actingAs(User::factory()->create()->assignRole('Super Admin'))
         ->get(route('settings.patients.index'))
         ->assertOk()
         ->assertSee('Tanpa RM');

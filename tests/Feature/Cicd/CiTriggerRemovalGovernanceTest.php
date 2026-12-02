@@ -91,6 +91,14 @@ const CTRG_M23_SHA256 = '0f2807d9c1068590e5069636e3f2ab811f925bb108dfd6b25b738c0
 const CTRG_M23_PRE_REMOVAL_SHA256 = 'f877f7a93289cebfbd7398691c60c9e766972525d2fe9db66af742ec8863d50e';
 const CTRG_M23_TOKENS = ['CrossBranchRmLookup'];
 const CTRG_M23_ANCHOR = '|RmeClinicalWriteAuthority|';
+// M25-CI (owner decision OD-M25, 2026-12-02; memo M2.5): both critical filters also select the patient-register
+// branch-isolation suite. Like M23-CI it is NOT a CG-16 CI trigger class: it inserts exactly one token after
+// `CrossBranchRmLookup` in BOTH critical filters, released with the memo release candidate. It applies onto the M23-CI
+// file and onto its B5 rollback target. Also pinned in the register and the memo sprint record §13.
+const CTRG_M25_SHA256 = 'dda330f0f81c99693555c6523dccf7a17949daaf7a9cc0beb29931afd27388ea';
+const CTRG_M25_PRE_REMOVAL_SHA256 = 'a9b5ecb1765320bc69271bd43437d898a9672217038f48f67ac53f80d25681d5';
+const CTRG_M25_TOKENS = ['PatientRegisterBranchIsolation'];
+const CTRG_M25_ANCHOR = '|CrossBranchRmLookup|';
 
 const CTRG_PUSH_LINES = [
     '  push:',
@@ -273,17 +281,34 @@ function ctrgM23Strip(string $content): string
     return str_replace($applied, CTRG_M23_ANCHOR, $content);
 }
 
-/** The ten approved contents, derived from the checked-in file in any of its approved states. */
+/** M25-CI: $content with exactly the M25 token inserted after the anchor of BOTH critical filters. */
+function ctrgM25Apply(string $content): string
+{
+    expect(substr_count($content, CTRG_M25_ANCHOR))->toBe(2);
+
+    return str_replace(CTRG_M25_ANCHOR, CTRG_M25_ANCHOR.implode('|', CTRG_M25_TOKENS).'|', $content);
+}
+
+/** The inverse of ctrgM25Apply(), used only to derive the approved states from the checked-in file. */
+function ctrgM25Strip(string $content): string
+{
+    $applied = CTRG_M25_ANCHOR.implode('|', CTRG_M25_TOKENS).'|';
+    expect(substr_count($content, $applied))->toBe(2);
+
+    return str_replace($applied, CTRG_M25_ANCHOR, $content);
+}
+
+/** The twelve approved contents, derived from the checked-in file in any of its approved states. */
 function ctrgStates(): array
 {
     $current = ctrgWorkflowRaw();
     $sha = hash('sha256', $current);
     $approved = [CTRG_PRE_REMOVAL_SHA256, CTRG_POST_REMOVAL_SHA256, CTRG_CG19_SHA256, CTRG_CG19_PRE_REMOVAL_SHA256,
         CTRG_OCI1_SHA256, CTRG_OCI1_PRE_REMOVAL_SHA256, CTRG_PB7_SHA256, CTRG_PB7_PRE_REMOVAL_SHA256,
-        CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256];
+        CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256];
     // (`toContain` is variadic, so the reason lives in `toBeTrue`.)
     expect(in_array($sha, $approved, true))
-        ->toBeTrue("the workflow ({$sha}) must be in one of the ten approved states; any other change needs its own owner-approved re-pin");
+        ->toBeTrue("the workflow ({$sha}) must be in one of the twelve approved states; any other change needs its own owner-approved re-pin");
 
     $post = match ($sha) {
         CTRG_PRE_REMOVAL_SHA256 => ctrgRemove($current),
@@ -296,6 +321,8 @@ function ctrgStates(): array
         CTRG_PB7_PRE_REMOVAL_SHA256 => ctrgDeselect(ctrgRemove(ctrgOci1Strip(ctrgPb7Strip($current)))),
         CTRG_M23_SHA256 => ctrgDeselect(ctrgOci1Strip(ctrgPb7Strip(ctrgM23Strip($current)))),
         CTRG_M23_PRE_REMOVAL_SHA256 => ctrgDeselect(ctrgRemove(ctrgOci1Strip(ctrgPb7Strip(ctrgM23Strip($current))))),
+        CTRG_M25_SHA256 => ctrgDeselect(ctrgOci1Strip(ctrgPb7Strip(ctrgM23Strip(ctrgM25Strip($current))))),
+        CTRG_M25_PRE_REMOVAL_SHA256 => ctrgDeselect(ctrgRemove(ctrgOci1Strip(ctrgPb7Strip(ctrgM23Strip(ctrgM25Strip($current)))))),
     };
 
     return [
@@ -309,6 +336,8 @@ function ctrgStates(): array
         'pb7pre' => ctrgPb7Apply(ctrgOci1Apply(ctrgSelect(ctrgRestore($post)))),
         'm23' => ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))),
         'm23pre' => ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect(ctrgRestore($post))))),
+        'm25' => ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post))))),
+        'm25pre' => ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect(ctrgRestore($post)))))),
     ];
 }
 
@@ -375,6 +404,17 @@ function ctrgClassify(string $before, string $after): string
         || ($from === CTRG_PB7_PRE_REMOVAL_SHA256 && $to === CTRG_M23_PRE_REMOVAL_SHA256))
         && ctrgM23Apply($before) === $after) {
         return 'm23-cross-branch-selection';
+    }
+    if ($from === CTRG_M25_PRE_REMOVAL_SHA256 && $to === CTRG_M25_SHA256 && ctrgRemove($before) === $after) {
+        return 'removal';
+    }
+    if ($from === CTRG_M25_SHA256 && $to === CTRG_M25_PRE_REMOVAL_SHA256 && ctrgRestore($before) === $after) {
+        return 'restoration';
+    }
+    if ((($from === CTRG_M23_SHA256 && $to === CTRG_M25_SHA256)
+        || ($from === CTRG_M23_PRE_REMOVAL_SHA256 && $to === CTRG_M25_PRE_REMOVAL_SHA256))
+        && ctrgM25Apply($before) === $after) {
+        return 'm25-patient-register-selection';
     }
 
     return 'rejected';
@@ -537,7 +577,21 @@ it('keeps the checked-in workflow in one of the pinned states, which differ by e
         ->and(hash('sha256', $states['m23']))->toBe(CTRG_M23_SHA256)
         ->and(hash('sha256', $states['m23pre']))->toBe(CTRG_M23_PRE_REMOVAL_SHA256)
         ->and(ctrgRemove($states['m23pre']))->toBe($states['m23'])
-        ->and(ctrgRestore($states['m23']))->toBe($states['m23pre']);
+        ->and(ctrgRestore($states['m23']))->toBe($states['m23pre'])
+        ->and(hash('sha256', $states['m25']))->toBe(CTRG_M25_SHA256)
+        ->and(hash('sha256', $states['m25pre']))->toBe(CTRG_M25_PRE_REMOVAL_SHA256)
+        ->and(ctrgRemove($states['m25pre']))->toBe($states['m25'])
+        ->and(ctrgRestore($states['m25']))->toBe($states['m25pre']);
+
+    // M25-CI changes exactly the two critical filter lines, and only by its one token.
+    $m23Base = explode("\n", $states['m23']);
+    $m25Lines = explode("\n", $states['m25']);
+    $m25Changed = array_keys(array_diff_assoc($m25Lines, $m23Base));
+    expect(count($m25Lines))->toBe(count($m23Base))
+        ->and($m25Changed)->toHaveCount(2);
+    foreach ($m25Changed as $line) {
+        expect(str_replace('|'.implode('|', CTRG_M25_TOKENS).'|', '|', $m25Lines[$line]))->toBe($m23Base[$line]);
+    }
 
     // M23-CI changes exactly the two critical filter lines, and only by its one token.
     $pb7Lines = explode("\n", $states['pb7']);
@@ -639,7 +693,15 @@ it('accepts only the exact removal and the exact restoration', function () {
         ->and(ctrgClassify($states['m23'], $states['m23pre']))->toBe('restoration')
         // Removing the token again weakens the gate; applying it without PB-7 is outside every class.
         ->and(ctrgClassify($states['m23'], $states['pb7']))->toBe('rejected')
-        ->and(ctrgClassify($states['oci1'], ctrgM23Apply($states['oci1'])))->toBe('rejected');
+        ->and(ctrgClassify($states['oci1'], ctrgM23Apply($states['oci1'])))->toBe('rejected')
+        // M25-CI: the token onto the M23-CI file and onto its rollback target, and the B5 classes after it.
+        ->and(ctrgClassify($states['m23'], $states['m25']))->toBe('m25-patient-register-selection')
+        ->and(ctrgClassify($states['m23pre'], $states['m25pre']))->toBe('m25-patient-register-selection')
+        ->and(ctrgClassify($states['m25pre'], $states['m25']))->toBe('removal')
+        ->and(ctrgClassify($states['m25'], $states['m25pre']))->toBe('restoration')
+        // Removing the token again weakens the gate; applying it without M23-CI is outside every class.
+        ->and(ctrgClassify($states['m25'], $states['m23']))->toBe('rejected')
+        ->and(ctrgClassify($states['pb7'], $states['m25']))->toBe('rejected');
 });
 
 it('rejects every workflow change other than the exact removal or restoration', function (Closure $mutate, string $from) {
@@ -686,6 +748,10 @@ it('rejects every workflow change other than the exact removal or restoration', 
     'M23-CI with a second token' => [fn (string $pre, string $post) => [ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post))), str_replace('|CrossBranchRmLookup|', '|CrossBranchRmLookup|Extra|', ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))))], 'post'],
     'M23-CI plus a job edit' => [fn (string $pre, string $post) => [ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post))), preg_replace('/runs-on: ubuntu-latest/', 'runs-on: ubuntu-22.04', ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))), 1)], 'post'],
     'M23-CI removed again' => [fn (string $pre, string $post) => [ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))), ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))], 'post'],
+    'M25-CI token in one variant only' => [fn (string $pre, string $post) => [ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))), preg_replace('/'.preg_quote(CTRG_M25_ANCHOR, '/').'/', CTRG_M25_ANCHOR.'PatientRegisterBranchIsolation|', ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))), 1)], 'post'],
+    'M25-CI with a second token' => [fn (string $pre, string $post) => [ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))), str_replace('|PatientRegisterBranchIsolation|', '|PatientRegisterBranchIsolation|Extra|', ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post))))))], 'post'],
+    'M25-CI plus a job edit' => [fn (string $pre, string $post) => [ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post)))), preg_replace('/runs-on: ubuntu-latest/', 'runs-on: ubuntu-22.04', ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post))))), 1)], 'post'],
+    'M25-CI removed again' => [fn (string $pre, string $post) => [ctrgM25Apply(ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post))))), ctrgM23Apply(ctrgPb7Apply(ctrgOci1Apply(ctrgSelect($post))))], 'post'],
 ]);
 
 /*
@@ -738,7 +804,7 @@ it('selects the CG-19 suites in both critical variants once REM-1 is applied, an
     preg_match_all("/--filter='([^']+)'/", $raw, $filters);
     $critical = array_values(array_filter($filters[1], fn (string $f): bool => substr_count($f, '|') > 50));
     $selected = in_array($sha, [CTRG_CG19_SHA256, CTRG_CG19_PRE_REMOVAL_SHA256, CTRG_OCI1_SHA256, CTRG_OCI1_PRE_REMOVAL_SHA256, CTRG_PB7_SHA256, CTRG_PB7_PRE_REMOVAL_SHA256,
-        CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256], true);
+        CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256], true);
 
     foreach ($critical as $filter) {
         foreach (CTRG_CG19_TOKENS as $token) {
@@ -772,7 +838,7 @@ it('selects the CG-19 suites in both critical variants once REM-1 is applied, an
 
 it('selects the M2.3 cross-branch lookup suite in both critical variants once M23-CI is applied, and declares it', function () {
     $raw = ctrgWorkflowRaw();
-    $selected = in_array(hash('sha256', $raw), [CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256], true);
+    $selected = in_array(hash('sha256', $raw), [CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256], true);
     preg_match_all("/--filter='([^']+)'/", $raw, $filters);
     $critical = array_values(array_filter($filters[1], fn (string $f): bool => substr_count($f, '|') > 50));
 
@@ -795,9 +861,32 @@ it('selects the M2.3 cross-branch lookup suite in both critical variants once M2
         ->and(ctrgRegister())->toContain(CTRG_M23_SHA256)->toContain(CTRG_M23_PRE_REMOVAL_SHA256);
 });
 
+it('selects the M2.5 patient-register suite in both critical variants once M25-CI is applied, and declares it', function () {
+    $raw = ctrgWorkflowRaw();
+    $selected = in_array(hash('sha256', $raw), [CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256], true);
+    preg_match_all("/--filter='([^']+)'/", $raw, $filters);
+    $critical = array_values(array_filter($filters[1], fn (string $f): bool => substr_count($f, '|') > 50));
+
+    foreach ($critical as $filter) {
+        foreach (CTRG_M25_TOKENS as $token) {
+            expect(in_array($token, explode('|', $filter), true))->toBe($selected, "token {$token} in a critical filter");
+        }
+    }
+
+    if ($selected) {
+        expect(config('ci_runner.critical_gate_mandatory_suites'))
+            ->toContain('tests/Feature/Patient/PatientRegisterBranchIsolationTest.php');
+    }
+
+    // Both states are pinned in the memo sprint record and the register.
+    expect((string) file_get_contents(base_path('docs/sprints/dms-rme-comprehensive-closure-1.md')))
+        ->toContain(CTRG_M25_SHA256)->toContain(CTRG_M25_PRE_REMOVAL_SHA256)
+        ->and(ctrgRegister())->toContain(CTRG_M25_SHA256)->toContain(CTRG_M25_PRE_REMOVAL_SHA256);
+});
+
 it('pins the PB-7 script, which keeps every fail-closed part (independent review of PB-7, finding 1)', function () {
     $sha = hash('sha256', ctrgWorkflowRaw());
-    if (! in_array($sha, [CTRG_PB7_SHA256, CTRG_PB7_PRE_REMOVAL_SHA256, CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256], true)) {
+    if (! in_array($sha, [CTRG_PB7_SHA256, CTRG_PB7_PRE_REMOVAL_SHA256, CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256], true)) {
         expect(file_exists(base_path(CTRG_PB7_SCRIPT)))->toBeFalse('the PB-7 script exists while the workflow has no PB-7 step');
 
         return;

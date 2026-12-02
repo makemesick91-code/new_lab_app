@@ -97,6 +97,13 @@ Nothing else is an exception. In particular:
   giving `f877f7a93289cebfbd7398691c60c9e766972525d2fe9db66af742ec8863d50e`. Between those two the removal and the
   restoration apply as above. A change that removes the token again is outside them.
 
+  The M25-CI critical selection of the internal memo program (`docs/sprints/dms-rme-comprehensive-closure-1.md` §13) is
+  **not** one of these classes either. It inserts exactly one token, `PatientRegisterBranchIsolation`, after
+  `CrossBranchRmLookup` in both critical filters and is released with the memo release candidate. It applies to the
+  M23-CI file, giving `dda330f0f81c99693555c6523dccf7a17949daaf7a9cc0beb29931afd27388ea`, and to its rollback target,
+  giving `a9b5ecb1765320bc69271bd43437d898a9672217038f48f67ac53f80d25681d5`. Between those two the removal and the
+  restoration apply as above. A change that removes the token again is outside them.
+
 ## Registry
 
 ### `dms-biznet-first-production-deploy-infra-1-go`

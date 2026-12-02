@@ -187,6 +187,10 @@ return [
         // (tests/Feature/RME/CrossBranchRmLookupTest.php) is cited as M2.3 evidence but
         // matched no token, so it ran only in the deferred Full Suite.
         'CrossBranchRmLookup',
+
+        // MEMO-M25-BRANCH-ISOLATION-1 (memo M2.5, OD-M25) — the patient register follows the
+        // working-branch scope; tests/Feature/Patient/PatientRegisterBranchIsolationTest.php.
+        'PatientRegisterBranchIsolation',
     ],
 
     /*
@@ -2238,6 +2242,10 @@ return [
         // `CrossBranchRmLookup` token now selects it in BOTH critical variants.
         'tests/Feature/RME/RmeClinicalDocumentReadScopeHttpTest.php',
         'tests/Feature/RME/CrossBranchRmLookupTest.php',
+        // MEMO-M25-BRANCH-ISOLATION-1 (memo M2.5, OD-M25) — list, search, direct access and every
+        // register write follow the working-branch scope; out of scope answers 404. Selected by the
+        // `PatientRegisterBranchIsolation` token in BOTH critical variants.
+        'tests/Feature/Patient/PatientRegisterBranchIsolationTest.php',
     ],
 
     /*

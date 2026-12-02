@@ -90,7 +90,9 @@ it('rejects patient create when ktp belongs to another patient', function () {
 
 it('rejects patient update when ktp belongs to another patient', function () {
     Patient::factory()->create(['ktp_number' => '3201010101010002']);
-    $patient = Patient::factory()->create(['ktp_number' => '3201010101010099']);
+    // MEMO-M25-BRANCH-ISOLATION-1 (OD-M25 C-1): the edited patient has a registration branch, so it is
+    // inside the register scope; the collision partner stays branchless (uniqueness is estate-wide).
+    $patient = Patient::factory()->create(['ktp_number' => '3201010101010099', 'branch_id' => $this->branch->id]);
 
     $this->actingAs(userWith(['manage patients']))
         ->put(route('settings.patients.update', $patient), consentRegistrationPayload([
@@ -106,6 +108,8 @@ it('allows patient update keeping the same ktp number', function () {
         'doctor_id' => $this->doctor->id,
         'ktp_number' => '3201010101010003',
         'name' => 'Pasien KTP Tetap',
+        // MEMO-M25-BRANCH-ISOLATION-1 (OD-M25 C-1): inside the register scope.
+        'branch_id' => $this->branch->id,
     ]);
 
     $this->actingAs(userWith(['manage patients']))
