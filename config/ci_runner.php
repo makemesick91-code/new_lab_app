@@ -1056,6 +1056,12 @@ return [
         // of another room keeps the room 403; permission and print refusals kept;
         // flag OFF and exempt roles unchanged. Same `DoctorPatientScope` token.
         'tests/Feature/RME/DoctorPatientScopeRoomOrderExistenceTest.php',
+        // Rule 243 §2.10 (g), PL-1 — the encounter scope answers before the
+        // prescription completion lock (rule 228 §8): another doctor's visit in any
+        // state, room or branch answers a scoped Doctor's prescription write exactly
+        // like a missing id, with nothing written; a readable closed visit keeps the
+        // lock; flag OFF and exempt roles unchanged. Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopePrescriptionLockExistenceTest.php',
         // Rule 243 §2.10 (f), N-2 (68cz) — consent void and countersign answer an
         // out-of-scope consent (another doctor's, voided, not in progress, another
         // branch) exactly like a missing consent id; the permission 403 first, the

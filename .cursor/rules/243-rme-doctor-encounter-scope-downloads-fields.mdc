@@ -187,8 +187,8 @@ added by their own PRs.
    patient as a whole (`doctorCanAccessPatient()`, patient-level policies, the patient-centric workspace in full) need
    `history`; item 11 (PR A3a) opens the workspace in `own` mode too, limited to the doctor's own sheets. Out-of-scope reads answer **404** (`Response::denyAsNotFound`, plan default 6; revises rule 99 §2 /
    AIR-LRM-25 for native records; the legacy archives follow in item 10, PR A2). An unlinked doctor account keeps its 403 "belum
-   terhubung". Two refusals still answer before the scope and keep their 403, so existence stays visible there: the
-   rule 138 room scope (an active visit of another room) and the prescription `documentLocked` check.
+   terhubung". The rule 138 room scope and the prescription `documentLocked` check used to answer before the scope
+   with their 403, so existence stayed visible there; both now come after it (§2.10 (e) and (g)).
 5. **Writes.** Only on the doctor's OWN encounter while it is in service: `doctorMayWriteVisit()` /
    `authorizeVisitWrite()` (403 "Kunjungan ini ditangani dokter lain…" for another doctor's readable visit, 403
    "sudah selesai dilayani" for the doctor's own visit out of service, 404 when not even readable). Policies:
@@ -496,6 +496,16 @@ added by their own PRs.
       `RmeVisitConsentDoctorCountersignTest` CDS-10 now expects 404). Tests:
       `tests/Feature/RME/DoctorPatientScopeConsentVoidCountersignExistenceTest.php` (token `DoctorPatientScope`,
       declared in `critical_gate_mandatory_suites`).
+      (g) **Prescription completion lock: REMEDIATED (PL-1; owner decision OD-C12-PL-1 "FIX REQUIRED").** Item 4
+      recorded the order as a known limit. `RmePrescriptionPolicy::create` and `::update` refused a completed or
+      cancelled visit (rule 228 §8, 403) before the encounter scope, so with the flag ON a scoped Doctor could tell
+      another doctor's closed visit, in any branch, from a missing id. They now ask the record-independent
+      permission, then `encounterScopeRefusalBeforeRoom()` (a prescription whose visit was deleted answers the same
+      404), and only then the branch, the lock and every later check. A readable closed visit keeps the lock's 403.
+      Flag OFF and the exempt roles keep the old order. Status, headers and body match a missing id; timing is not
+      constant. Routes `rme.visits.prescription.store` and `rme.prescriptions.update`. Tests:
+      `tests/Feature/RME/DoctorPatientScopePrescriptionLockExistenceTest.php` (token `DoctorPatientScope`, declared
+      in `critical_gate_mandatory_suites`).
       **Not covered, recorded (named residuals):**
       - `can:` (`Authorize`) still runs after binding: an account refused by it gets 404 for a missing id but 403 for
         an existing one on the 20 SATUSEHAT record routes behind `can:satusehat.access` (Super Admin only).
@@ -556,7 +566,7 @@ added by their own PRs.
         `e7b0540b`, is general to nested routes and is not changed by (c) or (d).
       - The test comparisons mask only the key each request named, so a 404 naming another record or key fails
         (review 68bk F-3).
-      - The unlinked-doctor 403 and the two 403s of item 4 still answer for existing ids only, by design;
+      - The unlinked-doctor 403 still answers for existing ids only, by design;
         FormRequests outside the four modules of (b) were not part of the question.
       Follow-up owner question (review LOW-1, LOW-2), recorded (CG-22): "Two more existence signals remain by
       design of other rules: (c) ClinicVisitPolicy refuses a visit outside the account's working branch (a branch
