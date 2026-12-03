@@ -17,6 +17,7 @@ use App\Modules\Observability\Middleware\RecordRequestTelemetry;
 use App\Modules\Observability\Services\RequestTelemetryRecorder;
 use App\Modules\Observability\Support\TelemetryCollector;
 use App\Modules\RME\Middleware\RefuseDoctorClinicalPrintBeforeBinding;
+use App\Modules\RME\Middleware\RefuseOutOfBranchClinicalWrite;
 use App\Modules\RME\Services\DoctorPatientScopeService;
 use App\Modules\RmeOnlineContext\Middleware\EnsureRmeOnlineContext;
 use App\Modules\RmeOnlineContext\Middleware\TouchOnlineContextLastSeen;
@@ -198,6 +199,8 @@ return Application::configure(basePath: dirname(__DIR__))
             // Rule 243 §2.10 residual 2 — the doctor print/download refusal, before
             // binding; the parameter names the door (DoctorPrintRefusalService).
             'clinical-print.doctor-deny' => RefuseDoctorClinicalPrintBeforeBinding::class,
+            // Rule 228 §16 — the clinical-document branch scope on record writes.
+            'clinical-document.branch' => RefuseOutOfBranchClinicalWrite::class,
             // Sprint 66.0 — doctor/admin online context gate (alias for selective use).
             'rme.online-context' => EnsureRmeOnlineContext::class,
             // REVISION-DOCTOR-AUTO-DEVICE-APPROVAL-APP-ONLY-LOGIN-1 — the same
