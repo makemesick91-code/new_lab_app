@@ -1,5 +1,5 @@
 ---
-description: RME-LAB-FEE-APPROVAL-1 (rule 245) — PostgreSQL least privilege (R6). Four roles; the runtime role owns nothing; migrations run as the migration role acting as the object owner through an explicit SET ROLE; every table declares its runtime class; role changes are owner-approved provisioning, never a migration. DESIGN LOCKED 2026-11-20, enforcement NOT IMPLEMENTED; production privileges NOT VERIFIED.
+description: RME-LAB-FEE-APPROVAL-1 (rule 245) — PostgreSQL least privilege (R6). Four roles; the runtime role owns nothing; migrations run as the migration role acting as the object owner through an explicit SET ROLE; every table declares its runtime class; role changes are owner-approved provisioning, never a migration. DESIGN LOCKED 2026-11-20; repository enforcement partly implemented (the registry #699 is in the last recorded production release; #712, #713, #714, #715, #716 and #717 are merged but not released, and the migrator switch is OFF unless the host enables it); production privileges NOT VERIFIED; R6-D not authorised.
 globs: database/migrations/**, config/database.php, scripts/deploy-vps.sh
 alwaysApply: false
 ---
@@ -10,7 +10,27 @@ Owner design lock 2026-11-20: DL-R6 (planning baseline only, no permission to ch
 A-21. Sprint record: `docs/sprints/rme-lab-fee-approval-1.md`. Architecture:
 `docs/architecture/database-least-privilege-r6.md`. Findings: Gate 1 R6-01, R6-02, R6-03, R6-04.
 
-## Current state (verified 2026-11-20, repository only)
+## Current state (updated 2026-12-01 against the repository; production NOT VERIFIED)
+
+**In the repository (merged):**
+- #699: the runtime privilege class registry. It is in the last recorded production release (`417d788c`, REL-1).
+- Merged after that release and **not released**:
+  - #712: the fail-closed `pgsql_migrate` migration connection;
+  - #713: per-deploy runtime grants and the read-only `foundation:db-privilege-check`;
+  - #714: the PostgreSQL 16 role-separation CI step (PB-7);
+  - #715: the deploy's migrate step behind the host's migrator switch;
+  - #716: the runtime's exact privilege surface against a pinned PostgreSQL 16 baseline;
+  - #717: `trx_rme_payments` foreign keys RESTRICT, and the check fails on owner-rights actions.
+- The migrator switch (`/etc/dms-r6/migrator.conf`) is OFF unless the host sets it to 1; with it OFF, the deploy
+  migrates exactly as described below.
+
+**On production** (the last recorded state; not re-checked by this text): the paragraph below still describes it.
+The role split (R6-D) is not authorised. Production role attributes and privileges are NOT VERIFIED against the
+locked target and have not been re-checked since the last owner-run evidence: the G4 audit of 2026-11-22
+(`docs/sprints/dms-spn4-ready-pilot-1.md` §12.2–§12.3). That audit found the login-role attributes all false, and the
+runtime owning every application table and sequence and schema `public` with CREATE (R6-01).
+
+**As verified on 2026-11-20 (repository only):**
 
 One database identity migrates (`scripts/deploy-vps.sh` runs `migrate --force` as the runtime user) and serves web,
 queue and scheduler, so it owns the objects it created. Production role attributes are NOT VERIFIED. This is
