@@ -548,6 +548,11 @@ was re-provisioned with `submit-approval` (rule 236 §3). No approval branch, co
 5. **Deploy, verify, smoke, GO:** §6b steps 4–8 through the operator (`start`, `follow`, `verify <deploy-id>` — the
    run record names `approval_contract=3`, the approval id, digests and the CI run id). Outside 02:25–02:40 WITA.
    The deploy's own pre-deploy dump stays mandatory; BK-2 is not a gate (rule 232).
+   **Route middleware check** (read-only, as the runtime user, when a release changes which routes carry a middleware):
+   read the whole table as JSON and filter it there. `route:list --middleware=<name>` is not used: on 2026-12-03 it
+   matched no route and printed an error instead of JSON, although the routes were registered. Doctor print refusal:
+   `php artisan route:list --json --no-ansi | python3 -I -c 'import json,sys; n=sorted(r["name"] for r in json.load(sys.stdin) if any("RefuseDoctorClinicalPrintBeforeBinding" in m or "clinical-print.doctor-deny" in m for m in r["middleware"])); print(*n, sep="\n"); print("DOCTOR_PRINT_REFUSAL_ROUTES=%d" % len(n))'`
+   → 14 at `3276bab8`; 17 from the release that carries O-1 (rule 243 §1.8).
 6. **Withdraw** (administrator, owner's password): `sudo bash scripts/release-approval-withdraw.sh --release-id <id>
    --approval-id <hex>` — the approval can never deploy and no longer blocks a corrected one. Never prune or move the
    store: proofs re-hash it.

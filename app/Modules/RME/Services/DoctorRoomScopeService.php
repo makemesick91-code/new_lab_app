@@ -217,26 +217,30 @@ class DoctorRoomScopeService
         );
     }
 
-    public function auditVisitPrintRejected(User $user, ClinicVisit $visit): void
+    /**
+     * `$action` names an oversight door (`oversight_print`, `oversight_pdf`); the
+     * clinical doors pass none and their payload is unchanged.
+     */
+    public function auditVisitPrintRejected(User $user, ClinicVisit $visit, ?string $action = null): void
     {
         $this->auditLogs->log(
             'trx_clinic_visits',
             (int) $visit->id,
             self::AUDIT_PRINT_RME_REJECTED,
             null,
-            ['visit_status' => $visit->status],
+            ['visit_status' => $visit->status] + ($action === null ? [] : ['action' => $action]),
             $user,
         );
     }
 
-    public function auditOdontogramPrintRejected(User $user, Odontogram $odontogram): void
+    public function auditOdontogramPrintRejected(User $user, Odontogram $odontogram, ?string $action = null): void
     {
         $this->auditLogs->log(
             'trx_odontograms',
             (int) $odontogram->id,
             self::AUDIT_PRINT_ODONTOGRAM_REJECTED,
             null,
-            ['clinic_visit_id' => $odontogram->clinic_visit_id],
+            ['clinic_visit_id' => $odontogram->clinic_visit_id] + ($action === null ? [] : ['action' => $action]),
             $user,
         );
     }

@@ -2846,12 +2846,15 @@ Route::middleware('auth')->prefix('oversight')->name('oversight.')->group(functi
 
         Route::middleware('permission:export_oversight_data')->group(function () {
             Route::get('rme/export', [OversightClinicalRecordController::class, 'export'])->name('rme.export');
+            // O-1 (rule 243 §1.8) — the native prints refuse a Doctor who also holds
+            // an oversight role or permission, before the lookup (one 403). The
+            // prescription print stays open: a Doctor may print prescriptions.
             Route::get('rme/visits/{visit}/print', [OversightClinicalRecordController::class, 'print'])
-                ->where('visit', DatabaseRouteKey::PATTERN)->middleware('cache.headers:private;no_store;max_age=0')->name('rme.visits.print');
+                ->where('visit', DatabaseRouteKey::PATTERN)->middleware(['clinical-print.doctor-deny:oversight.visit.print', 'cache.headers:private;no_store;max_age=0'])->name('rme.visits.print');
             Route::get('rme/visits/{visit}/pdf', [OversightClinicalRecordController::class, 'pdf'])
-                ->where('visit', DatabaseRouteKey::PATTERN)->middleware('cache.headers:private;no_store;max_age=0')->name('rme.visits.pdf');
+                ->where('visit', DatabaseRouteKey::PATTERN)->middleware(['clinical-print.doctor-deny:oversight.visit.pdf', 'cache.headers:private;no_store;max_age=0'])->name('rme.visits.pdf');
             Route::get('rme/visits/{visit}/odontogram/print', [OversightClinicalRecordController::class, 'odontogramPrint'])
-                ->where('visit', DatabaseRouteKey::PATTERN)->middleware('cache.headers:private;no_store;max_age=0')->name('rme.visits.odontogram.print');
+                ->where('visit', DatabaseRouteKey::PATTERN)->middleware(['clinical-print.doctor-deny:oversight.visit.odontogram-print', 'cache.headers:private;no_store;max_age=0'])->name('rme.visits.odontogram.print');
             Route::get('rme/visits/{visit}/prescription/print', [OversightClinicalRecordController::class, 'prescriptionPrint'])
                 ->where('visit', DatabaseRouteKey::PATTERN)->middleware('cache.headers:private;no_store;max_age=0')->name('rme.visits.prescription.print');
 
