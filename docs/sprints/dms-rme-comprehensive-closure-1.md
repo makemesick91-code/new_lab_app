@@ -938,3 +938,48 @@ The flag-OFF refusal changes in rule 243 §2.10 (a), (a′) and (c) are live sin
 context-gated route now gets the same context answer as an existing one, instead of 404. The remaining named
 residuals of rule 243 §2.10 (activation precondition C12) are **not accepted** by this record. They wait for a
 separate owner decision.
+
+## 16. Release C12-REM — `3276bab8` deployed (2026-12-03): technical release record CLOSED
+
+Deploy and host results below are owner-reported from the release session. The approval record, its SHA, the CI run and
+the timestamps were reconciled against the signed bundle and GitHub; no production step was repeated for this record.
+
+| Field | Value |
+|---|---|
+| Commit | `3276bab8d4a556be7da91333b611f9b2948d9955`, over `ba89543b14b4d42922fdf8133aa94c3af47c0623` |
+| Release id / approval | `dms-c12-rem-3276bab8-r1` / `6fe5fafe1358797232971fe9a763844c`: both **SPENT** |
+| Approval bundle SHA-256 | `72a6e8bbd46053c9a7755ce79ab63c56d998a91786d5ac3ad04ea9632a6d0419` |
+| Required CI | run 46975814852, success on this SHA: Full Suite 18270 passed, 192 skipped, 0 failed; critical gate 13585 passed, 187 skipped, 0 failed |
+| Deploy | `20261203-014125`, 09:41:25–09:43:00 WITA (95 s), exit 0; `verify` → `DEPLOY RUNNER OK`, `DEPLOY_APPROVED_TARGET_MATCH=YES` |
+| Host | HEAD equals the approved SHA, 0 tracked modifications; PHP-FPM, nginx, PostgreSQL and both backup timers active; queue worker inactive (baseline); locks idle; privilege drift NONE; sudo LEAST_PRIVILEGE; release guard trust READY |
+| Application | `/up` and `/login` 200; 166 Laravel error lines (unchanged); 239 migrations applied, 0 pending; 45 flags, the same 14 enabled |
+| Storage report | exit 0; 15 top-level directories before and after; every unreadable count 0; 45.84 GiB free, 19.7 % used |
+
+**What each kind of evidence proves:**
+- *Code deployed:* the HEAD match and `verify`.
+- *Production route registration:* the route table lists 14 routes with the Doctor print refusal
+  (`DOCTOR_PRINT_REFUSAL_ROUTES=14`). The first attempt used `route:list --middleware=…`, matched nothing and printed
+  non-JSON output. That was a **verification-command error, not an application failure**; runbook
+  `production-host-identity.md` §6g step 5 now holds the working method.
+- *Behaviour:* automated regression tests on the same SHA only.
+- *NOT EXECUTED:* authenticated production HTTP tests and clinician UAT. Neither is claimed.
+
+No GO tag was created, no flag changed and no database restore happened. Rollback is code only, to `ba89543b`. Memo
+figures are unchanged: closure 15/20, user acceptance 3/20. C12 is **not accepted**; `rme.doctor_encounter_scope`,
+`rme.clinical_photos` and `rme.consent_template_v2026_2` stay OFF.
+
+## 17. O-1 — native oversight prints refuse a Doctor (2026-12-03): IN CODE, NOT RELEASED
+
+Owner directive "RELEASE CLOSURE AND O-1 SECURITY HOTFIX", 2026-12-03, approves implementation, tests, commit and push of
+one scoped PR. Merge, Full Suite dispatch and deployment each need a separate approval.
+
+- **Finding:** rule 243 §1.8 (previously the LOW residual OD-MEMO-B-1). It predates `ba89543b` and is present in
+  production `3276bab8`.
+- **Change:** `oversight.rme.visits.print`, `.pdf` and `.odontogram.print` carry `clinical-print.doctor-deny`, with a
+  re-check in the controller. The visit screen hides those three controls from such an account. Protected routes:
+  14 → 17. No migration, permission, role or flag change.
+- **Status:** O-1 stays **OPEN** until the fix is released and verified.
+- **Timing residual (LOW, statistical, not constant-time):** status, headers and body are identical, but a visit inside
+  the oversight scope also runs the audit sequence. Measured on local PostgreSQL 16: median about 14–15 ms and 15–16
+  queries for such a visit, about 11–12 ms and 13 queries for a missing or out-of-scope id. Only an authenticated Doctor who
+  also holds oversight access, and may already read those visits on screen, could measure it.

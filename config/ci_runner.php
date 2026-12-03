@@ -1035,6 +1035,12 @@ return [
         // the lookup: one 403 for an existing and a missing id, flag ON and OFF;
         // audit rows as before; print-permitted roles unchanged. Same token.
         'tests/Feature/RME/DoctorPatientScopeDocumentPrintExistenceTest.php',
+        // O-1 (rule 138 §6, rule 243 §1.8) — the native oversight RME print, PDF and
+        // odontogram print refuse a Doctor who also holds an oversight role or the
+        // permissions directly: one 403 for any id, flag ON and OFF; oversight and
+        // exempt roles, branch scope and the prescription print unchanged; exactly
+        // seventeen routes carry the refusal. Same token.
+        'tests/Feature/RME/DoctorPatientScopeOversightNativePrintTest.php',
         // Rule 243 §2.10 (c) and (d), owner decisions 2026-12-01 (FIX TO 404) — a
         // visit outside the account's working branch (ClinicVisitPolicy, the visit
         // write requests, the room gate, the service re-assertion) and a

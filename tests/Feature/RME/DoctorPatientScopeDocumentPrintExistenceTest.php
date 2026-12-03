@@ -371,7 +371,14 @@ it('DX-05 the refusal runs before route-model binding, after authentication and 
     $kernel = app(Kernel::class);
     $router = app('router');
 
-    $expected = ['rme.visits.print' => 'visit', 'rme.visits.pdf' => 'visit'];
+    $expected = [
+        'rme.visits.print' => 'visit',
+        'rme.visits.pdf' => 'visit',
+        // O-1: DoctorPatientScopeOversightNativePrintTest.
+        'oversight.rme.visits.print' => DoctorPrintRefusalService::DOOR_OVERSIGHT_VISIT_PRINT,
+        'oversight.rme.visits.pdf' => DoctorPrintRefusalService::DOOR_OVERSIGHT_VISIT_PDF,
+        'oversight.rme.visits.odontogram.print' => DoctorPrintRefusalService::DOOR_OVERSIGHT_VISIT_ODONTOGRAM_PRINT,
+    ];
     foreach (dpdxDoors() as [$route, , $door]) {
         $expected[$route] = $door;
     }

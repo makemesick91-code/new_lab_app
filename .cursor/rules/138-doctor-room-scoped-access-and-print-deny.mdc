@@ -82,6 +82,8 @@ touching the patient-centric workspace resolver.
 
 - `rme.visits.print`, `rme.visits.pdf` (`ClinicVisitPolicy::print`)
 - `rme.odontograms.print` (`OdontogramPolicy::print`)
+- `oversight.rme.visits.print`, `.pdf`, `.odontogram.print` for a Doctor who also holds oversight access (O-1,
+  rule 243 §1.8)
 
 Both Blade actions are already wrapped in `@can('print', …)`, so the policy
 denial hides the buttons automatically — do not add a separate UI-only check.

@@ -103,6 +103,8 @@ added by their own PRs.
    | `oversight.legacy.rme.source`, `.print`, `.pdf` | `DOCTOR_PRINT_LEGACY_RME_REJECTED` | `oversight_source`, `oversight_print`, `oversight_pdf` |
    | `rme.legacy-odontograms.source` | `DOCTOR_PRINT_LEGACY_ODONTOGRAM_REJECTED` | `source` |
    | `oversight.legacy.odontogram.source`, `.print` | `DOCTOR_PRINT_LEGACY_ODONTOGRAM_REJECTED` | `oversight_source`, `oversight_print` |
+   | `oversight.rme.visits.print`, `.pdf` (O-1, item 8) | `DOCTOR_PRINT_RME_REJECTED` | `oversight_print`, `oversight_pdf` (plus `visit_status`) |
+   | `oversight.rme.visits.odontogram.print` (O-1, item 8) | `DOCTOR_PRINT_ODONTOGRAM_REJECTED` | `oversight_print` (plus `clinic_visit_id`) |
    | `rme.consents.print` | `DOCTOR_PRINT_CONSENT_REJECTED` | `print` (plus `clinic_visit_id`) |
 
    Rule 138 §6 stays as it was: `rme.visits.print`, `rme.visits.pdf`, `rme.odontograms.print` are refused;
@@ -145,11 +147,15 @@ added by their own PRs.
    permission and is refused at the route on the staging and oversight doors; a dual-role Doctor is refused by item 3.
    The legacy odontogram staging screen has page images only (no source door). The 404 for a doctor outside the
    encounter scope (plan default 6) belongs to §2.
-   **Residual (LOW, pre-existing, follow-up OD-MEMO-B-1):** a Doctor who also holds Finance Klinik or Data Analyst can
-   still print the native RME and odontogram through `oversight.rme.visits.print`, `oversight.rme.visits.pdf` and
-   `oversight.rme.visits.odontogram.print` — rule 138 §6's surface, never covered on the oversight screens and not
-   changed here; and the oversight legacy-door refusal of item 4 is a single layer (controller + service). The
-   follow-up is a dedicated oversight ability that applies the print-deny on both.
+   **O-1 (owner decision 2026-12-03; was the LOW residual OD-MEMO-B-1): FIXED IN CODE.** A Doctor who also holds
+   Finance Klinik, Data Analyst or the oversight permissions directly could print the native RME and odontogram through
+   `oversight.rme.visits.print`, `.pdf` and `.odontogram.print`. The three routes now carry
+   `clinical-print.doctor-deny:oversight.visit.*` (§2.10 "Residual 2, Doctor print") and
+   `OversightClinicalRecordController` refuses again after the lookup. `oversight.rme.visits.prescription.print` is
+   untouched: a Doctor may print prescriptions. A refused visit outside the oversight scope, a missing id and the
+   odontogram door of a visit with no chart write no audit row. The finding closes only when the fix is released and
+   verified. Not done here: a dedicated oversight ability for the print-deny (the rest of OD-MEMO-B-1).
+   Tests: `tests/Feature/RME/DoctorPatientScopeOversightNativePrintTest.php` (token `DoctorPatientScope`).
 9. **Tests.** `tests/Feature/RME/DoctorRoomScopedArchiveAndConsentPrintDenyTest.php` (critical-gate token
    `DoctorRoomScoped`, declared in `config/ci_runner.php` `critical_gate_mandatory_suites`).
 
@@ -519,15 +525,16 @@ added by their own PRs.
         `clinical-print.doctor-deny:<door>` (`RefuseDoctorClinicalPrintBeforeBinding`, raised above
         `SubstituteBindings` after the account gates and the route permission): `rme.visits.print`/`.pdf`,
         `rme.odontograms.print`, `rme.consents.print`, `rme.legacy-records.source`/`.print`/`.export`,
-        `rme.legacy-odontograms.source`, `settings.rme.legacy-imports.source` and the five `oversight.legacy.*`
-        source/print/pdf routes. `DoctorPrintRefusalService::refuseBeforeLookup()` refuses an account
+        `rme.legacy-odontograms.source`, `settings.rme.legacy-imports.source`, the five `oversight.legacy.*`
+        source/print/pdf routes and, since O-1 (§1.8), the three native `oversight.rme.visits.*` RME/odontogram
+        prints: seventeen routes. `DoctorPrintRefusalService::refuseBeforeLookup()` refuses an account
         `deniesClinicalPrint()` covers with the same 403 for an existing and a missing id (flag ON and OFF); the
         staging door keeps its feature-off 404 first. The record is looked up only to write the audit row the door
         wrote before, under the same conditions (never for a missing, out-of-scope or VOID record), never for the
         answer. So a Doctor on an out-of-scope or VOID archive now gets that 403, not 404. The prohibition is
         unchanged (policies and controllers still refuse after it); print-permitted roles and every other refusal
-        are unchanged. Not covered: the prescription print (a Doctor may print it, rule 243 §1) and the oversight
-        native visit/odontogram/prescription prints (no Doctor refusal exists there today). Recorded timing
+        are unchanged. Not covered: the clinical and oversight prescription prints (a Doctor may print
+        them, rule 243 §1). Recorded timing
         residual: the response is identical, but for an existing record the refusal also runs the door's former
         audit sequence (record lookup, the policy reads it needs, then the audit INSERT), while a missing id stops
         after one lookup; latency can therefore differ (LOW, statistical only). Tests:

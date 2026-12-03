@@ -121,7 +121,9 @@ so the whole surface is **read-only by construction**, not by convention.
     the standalone odontogram print and a prescription print that does **not**
     stamp `printed_at`. Legacy = PUBLISHED only; VOID / non-published / MAIN /
     branchless → 404 on every surface, asserted in the controller (Super Admin
-    passes every gate).
+    passes every gate). A Doctor who also holds an oversight role or permission is
+    refused the native RME/odontogram and legacy prints, never the prescription
+    print (O-1, rule 243 §1.8).
 23. **Never exposed:** KTP images, full NIK, patient documents, consent records,
     storage paths. Exports carry no NIK column; every CSV cell passes the
     formula-injection guard; download names are generic (no patient name/RM).

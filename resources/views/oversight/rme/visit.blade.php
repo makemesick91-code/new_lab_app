@@ -10,15 +10,15 @@
             @if ($patient)
                 <x-ui.button variant="secondary" size="sm" :href="route('oversight.rme.patients.show', $patient->id)">Riwayat RME Pasien</x-ui.button>
             @endif
-            @if ($canExport)
+            @if ($canExport && $canPrintRecord)
                 <x-ui.button variant="primary" size="sm" :href="route('oversight.rme.visits.print', $visit->id)" target="_blank">Cetak RME</x-ui.button>
                 <x-ui.button variant="secondary" size="sm" :href="route('oversight.rme.visits.pdf', $visit->id)">Unduh PDF</x-ui.button>
                 @if ($odontogram)
                     <x-ui.button variant="secondary" size="sm" :href="route('oversight.rme.visits.odontogram.print', $visit->id)" target="_blank">Cetak Odontogram</x-ui.button>
                 @endif
-                @if ($prescription)
-                    <x-ui.button variant="secondary" size="sm" :href="route('oversight.rme.visits.prescription.print', $visit->id)" target="_blank">Cetak Resep</x-ui.button>
-                @endif
+            @endif
+            @if ($canExport && $prescription)
+                <x-ui.button variant="secondary" size="sm" :href="route('oversight.rme.visits.prescription.print', $visit->id)" target="_blank">Cetak Resep</x-ui.button>
             @endif
         </x-slot:actions>
     </x-ui.page-header>

@@ -17,6 +17,8 @@ use App\Modules\MedicalRecord\Services\RmPageOneBiodataRedactor;
 use App\Modules\MedicalRecord\Support\UnifiedMedicalRecordSource;
 use App\Modules\Patient\Services\PatientIdentityPresenter;
 use App\Modules\Prescription\Models\RmePrescription;
+use App\Modules\RME\Services\DoctorPrintRefusalService;
+use App\Modules\RME\Services\DoctorRoomScopeService;
 use App\Support\Storage\ClinicalEvidenceStorage;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -52,6 +54,8 @@ class OversightClinicalRecordController extends Controller
         private readonly OversightAuditService $audit,
         private readonly OversightCsvExporter $csv,
         private readonly ClinicOversightScope $scope,
+        private readonly DoctorRoomScopeService $printDeny,
+        private readonly DoctorPrintRefusalService $printRefusal,
     ) {}
 
     public function index(OversightFilterRequest $request): View
@@ -174,6 +178,8 @@ class OversightClinicalRecordController extends Controller
         return view('oversight.rme.visit', [
             ...$this->records->visitDetail($clinicVisit, $request->user()),
             'canExport' => $request->user()->can('clinic-oversight.export', ClinicOversightScope::PERMISSION_CLINICAL),
+            // Mirrors refuseDoctorPrint(); the prescription print follows canExport alone.
+            'canPrintRecord' => ! $this->printDeny->deniesClinicalPrint($request->user()),
         ]);
     }
 
@@ -181,6 +187,7 @@ class OversightClinicalRecordController extends Controller
     {
         $clinicVisit = $this->resolveVisit($request, $visit);
         $this->authorize('clinic-oversight.export', ClinicOversightScope::PERMISSION_CLINICAL);
+        $this->refuseDoctorPrint($request, $clinicVisit, DoctorPrintRefusalService::DOOR_OVERSIGHT_VISIT_PRINT);
 
         $this->auditOutput(OversightAuditService::NATIVE_RECORD_PRINTED, $clinicVisit, 'print', $request);
 
@@ -195,6 +202,7 @@ class OversightClinicalRecordController extends Controller
     {
         $clinicVisit = $this->resolveVisit($request, $visit);
         $this->authorize('clinic-oversight.export', ClinicOversightScope::PERMISSION_CLINICAL);
+        $this->refuseDoctorPrint($request, $clinicVisit, DoctorPrintRefusalService::DOOR_OVERSIGHT_VISIT_PDF);
 
         $this->auditOutput(OversightAuditService::NATIVE_RECORD_PDF, $clinicVisit, 'pdf', $request);
 
@@ -208,6 +216,7 @@ class OversightClinicalRecordController extends Controller
     {
         $clinicVisit = $this->resolveVisit($request, $visit);
         $this->authorize('clinic-oversight.export', ClinicOversightScope::PERMISSION_CLINICAL);
+        $this->refuseDoctorPrint($request, $clinicVisit, DoctorPrintRefusalService::DOOR_OVERSIGHT_VISIT_ODONTOGRAM_PRINT);
 
         $data = $this->records->odontogramPrintData($clinicVisit);
         abort_if($data === null, 404);
@@ -301,6 +310,24 @@ class OversightClinicalRecordController extends Controller
         }
 
         return $this->stream($handwritingPage->handwriting_path, $request, $record, 'page', (int) $handwritingPage->page_number);
+    }
+
+    /**
+     * O-1 (rule 138 §6, rule 243 §1) — a Doctor never prints the native RME or
+     * odontogram, whatever oversight role or permission the account also holds.
+     * `clinical-print.doctor-deny` refuses first, before the lookup; this is the
+     * re-check behind it. Never asked on the prescription print.
+     */
+    private function refuseDoctorPrint(Request $request, ClinicVisit $visit, string $door): void
+    {
+        $user = $request->user();
+
+        if (! $this->printDeny->deniesClinicalPrint($user)) {
+            return;
+        }
+
+        $this->printRefusal->auditOversightVisitPrintRejected($user, $door, $visit);
+        $this->printDeny->assertClinicalPrintAllowed($user);
     }
 
     private function resolveVisit(Request $request, int $visitId): ClinicVisit

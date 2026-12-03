@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Modules\ClinicOversight\Services\OversightClinicalRecordService;
 use App\Modules\ClinicOversight\Support\ClinicOversightScope;
 use App\Modules\ClinicVisit\Interfaces\ClinicVisitRepositoryInterface;
+use App\Modules\ClinicVisit\Models\ClinicVisit;
 use App\Modules\Consent\Interfaces\RmeVisitConsentRepositoryInterface;
 use App\Modules\LegacyOdontogram\Interfaces\LegacyOdontogramRecordRepositoryInterface;
 use App\Modules\LegacyOdontogram\Models\LegacyOdontogramRecord;
@@ -70,6 +71,12 @@ class DoctorPrintRefusalService
 
     public const DOOR_OVERSIGHT_LEGACY_ODONTOGRAM_PRINT = 'oversight.legacy-odontogram.print';
 
+    public const DOOR_OVERSIGHT_VISIT_PRINT = 'oversight.visit.print';
+
+    public const DOOR_OVERSIGHT_VISIT_PDF = 'oversight.visit.pdf';
+
+    public const DOOR_OVERSIGHT_VISIT_ODONTOGRAM_PRINT = 'oversight.visit.odontogram-print';
+
     /**
      * The route parameter that names the record on each door.
      *
@@ -89,6 +96,9 @@ class DoctorPrintRefusalService
         self::DOOR_OVERSIGHT_LEGACY_RME_PDF => 'record',
         self::DOOR_OVERSIGHT_LEGACY_ODONTOGRAM_SOURCE => 'record',
         self::DOOR_OVERSIGHT_LEGACY_ODONTOGRAM_PRINT => 'record',
+        self::DOOR_OVERSIGHT_VISIT_PRINT => 'visit',
+        self::DOOR_OVERSIGHT_VISIT_PDF => 'visit',
+        self::DOOR_OVERSIGHT_VISIT_ODONTOGRAM_PRINT => 'visit',
     ];
 
     public function __construct(private readonly DoctorRoomScopeService $printDeny) {}
@@ -213,6 +223,13 @@ class DoctorPrintRefusalService
 
                 return;
 
+            case self::DOOR_OVERSIGHT_VISIT_PRINT:
+            case self::DOOR_OVERSIGHT_VISIT_PDF:
+            case self::DOOR_OVERSIGHT_VISIT_ODONTOGRAM_PRINT:
+                $this->auditOversightVisit($user, $door, $id);
+
+                return;
+
             default:
                 $this->auditOversightAsBefore($user, $door, $id);
         }
@@ -250,6 +267,47 @@ class DoctorPrintRefusalService
             $this->printDeny->auditLegacyRmePrintRejected($user, $record, $action);
         } else {
             $this->printDeny->auditLegacyOdontogramPrintRejected($user, $record, $action);
+        }
+    }
+
+    /**
+     * O-1 — the native oversight prints, under the conditions of
+     * OversightClinicalRecordController: resolveVisit (the clinical-records gate,
+     * the oversight branch set, the per-visit gate) → the export gate →
+     * refuseDoctorPrint. A visit with no chart has no odontogram to audit.
+     */
+    private function auditOversightVisit(User $user, string $door, int $id): void
+    {
+        $gate = Gate::forUser($user);
+
+        if (! $gate->allows('clinic-oversight.view-clinical-records')) {
+            return;
+        }
+
+        $visit = app(OversightClinicalRecordService::class)->findVisit($user, $id);
+
+        if ($visit === null
+            || ! $gate->allows('clinic-oversight.view-visit', $visit)
+            || ! $gate->allows('clinic-oversight.export', ClinicOversightScope::PERMISSION_CLINICAL)) {
+            return;
+        }
+
+        $this->auditOversightVisitPrintRejected($user, $door, $visit);
+    }
+
+    /** The one audit row of a refused native oversight print (identifiers only). */
+    public function auditOversightVisitPrintRejected(User $user, string $door, ClinicVisit $visit): void
+    {
+        if ($door !== self::DOOR_OVERSIGHT_VISIT_ODONTOGRAM_PRINT) {
+            $this->printDeny->auditVisitPrintRejected($user, $visit, $door === self::DOOR_OVERSIGHT_VISIT_PDF ? 'oversight_pdf' : 'oversight_print');
+
+            return;
+        }
+
+        $odontogram = app(OdontogramRepositoryInterface::class)->findByClinicVisit((int) $visit->id);
+
+        if ($odontogram !== null) {
+            $this->printDeny->auditOdontogramPrintRejected($user, $odontogram, 'oversight_print');
         }
     }
 
