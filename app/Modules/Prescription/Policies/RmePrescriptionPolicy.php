@@ -46,8 +46,15 @@ class RmePrescriptionPolicy
 
     public function create(User $user, ClinicVisit $clinicVisit): Response|bool
     {
-        if (! $this->canManage($user)
-            || ! $this->belongsToActiveBranch($clinicVisit->branch_id)
+        if (! $this->canManage($user)) {
+            return false;
+        }
+
+        if (($outOfScope = $this->outOfEncounterScope($user, $clinicVisit)) !== null) {
+            return $outOfScope;
+        }
+
+        if (! $this->belongsToActiveBranch($clinicVisit->branch_id)
             || ! $this->mayAuthorAt($user, $clinicVisit->branch_id)) {
             return false;
         }
@@ -75,13 +82,20 @@ class RmePrescriptionPolicy
 
     public function update(User $user, RmePrescription $prescription): Response|bool
     {
-        if (! $this->canManage($user)
-            || ! $this->belongsToActiveBranch($prescription->branch_id)
-            || ! $this->mayAuthorAt($user, $prescription->branch_id)) {
+        if (! $this->canManage($user)) {
             return false;
         }
 
         $visit = $prescription->clinicVisit;
+
+        if (($outOfScope = $this->outOfEncounterScope($user, $visit)) !== null) {
+            return $outOfScope;
+        }
+
+        if (! $this->belongsToActiveBranch($prescription->branch_id)
+            || ! $this->mayAuthorAt($user, $prescription->branch_id)) {
+            return false;
+        }
 
         if ($visit === null || $this->documentLocked($visit)) {
             return Response::deny(PrescriptionAuthoringAuthority::LOCKED_MESSAGE);
@@ -115,6 +129,25 @@ class RmePrescriptionPolicy
         }
 
         return $view;
+    }
+
+    /**
+     * Rule 243 §2.10 (g), PL-1 — while the encounter scope applies to the account
+     * (flag ON, a scoped Doctor), a visit it may not read answers the scope's
+     * neutral 404 before the branch and completion-lock 403s, which told that the
+     * visit exists and has ended. A deleted visit is readable to no scoped Doctor.
+     * Null (order unchanged) with the flag OFF and for the exempt roles; a
+     * readable visit still meets every check afterwards, so nothing is granted.
+     */
+    private function outOfEncounterScope(User $user, ?ClinicVisit $visit): ?Response
+    {
+        $scope = app(DoctorPatientScopeService::class);
+
+        if ($visit === null) {
+            return $scope->encounterScopeAppliesTo($user) ? Response::denyAsNotFound() : null;
+        }
+
+        return $scope->encounterScopeRefusalBeforeRoom($user, $visit);
     }
 
     /**
