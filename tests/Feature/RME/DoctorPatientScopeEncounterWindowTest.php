@@ -593,11 +593,11 @@ it('leaves BranchContext and the room scope exactly as they were', function () {
     expect($decision->status())->toBe(404)
         ->and($decision->message())->toBeNull();
 
-    // ... and with the flag OFF the room rule still answers first, with its own 403.
+    // ... and with the flag OFF the doctor scope answers first too, with its own 403 (§2.10 (h)).
     dpewFlag(false);
     $decision = Gate::forUser($a)->inspect('view', $bOtherRoom);
     expect($decision->status() ?? 403)->toBe(403)
-        ->and($decision->message())->toBe($roomOff->message());
+        ->and($decision->message())->toBe(DoctorPatientScopeService::OUT_OF_SCOPE_MESSAGE);
 });
 
 it('keeps the unlinked-doctor refusal a 403 with its own message', function () {

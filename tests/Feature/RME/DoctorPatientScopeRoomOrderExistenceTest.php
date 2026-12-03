@@ -415,17 +415,17 @@ it('RO-12 (case 11) the doctor print refusal is preserved, flag ON and OFF', fun
 |--------------------------------------------------------------------------
 */
 
-it('RO-13 (case 12) with the flag OFF the room 403 and the doctor-scope 403 answer exactly as before', function () {
+it('RO-13 (case 12) with the flag OFF an unreadable visit gets the doctor-scope 403 whatever its state; the own visit keeps the room 403', function () {
     dproFlag(DoctorPatientScopeService::ENCOUNTER_SCOPE_FLAG, false);
     $viewer = test()->dproDoctorA;
 
-    // Another doctor's ACTIVE visit in another room or branch: the rule 138 room 403 (asked first, as before).
+    // Another doctor's ACTIVE visit in another room or branch: the doctor-scope 403 (§2.10 (h)).
     foreach (['other other room', 'other branch active', 'other prior day'] as $name) {
         dproSend($viewer, 'GET', route('rme.visits.show', dproV($name)), true)
-            ->assertForbidden()->assertJson(['message' => DPRO_ROOM_MESSAGE]);
+            ->assertForbidden()->assertJson(['message' => DoctorPatientScopeService::OUT_OF_SCOPE_MESSAGE]);
         dproSend($viewer, 'PUT', route('rme.visits.update', dproV($name)), true, ['chief_complaint' => 'x'])
-            ->assertForbidden()->assertJson(['message' => DPRO_ROOM_MESSAGE]);
-        expect(Gate::forUser($viewer)->inspect('create', [Odontogram::class, dproV($name)])->message())->toBe(DPRO_ROOM_MESSAGE);
+            ->assertForbidden()->assertJson(['message' => DoctorPatientScopeService::OUT_OF_SCOPE_MESSAGE]);
+        expect(Gate::forUser($viewer)->inspect('create', [Odontogram::class, dproV($name)])->message())->toBe(DoctorPatientScopeService::OUT_OF_SCOPE_MESSAGE);
     }
 
     // A visit the room admits but the flag-OFF doctor scope refuses: its 403.
@@ -445,7 +445,7 @@ it('RO-13 (case 12) with the flag OFF the room 403 and the doctor-scope 403 answ
         ->assertJson(['message' => 'No query results for model ['.ClinicVisit::class.'] '.DPRO_MISSING_ID]);
 });
 
-it('RO-14 (case 12) the policy decisions with the flag OFF are exactly the room-first order', function () {
+it('RO-14 (case 12) the policy decisions with the flag OFF ask the doctor scope before the room', function () {
     dproFlag(DoctorPatientScopeService::ENCOUNTER_SCOPE_FLAG, false);
     $viewer = test()->dproDoctorA;
 
@@ -454,10 +454,12 @@ it('RO-14 (case 12) the policy decisions with the flag OFF are exactly the room-
         $decision = Gate::forUser($viewer)->inspect($ability, dproV('other other room'));
         expect($decision->denied())->toBeTrue($ability)
             ->and($decision->status())->toBeNull($ability) // a plain deny: rendered 403
-            ->and($decision->message())->toBe(DPRO_ROOM_MESSAGE, $ability);
+            ->and($decision->message())->toBe(DoctorPatientScopeService::OUT_OF_SCOPE_MESSAGE, $ability);
     }
 
-    expect(app(DoctorPatientScopeService::class)->encounterScopeRefusalBeforeRoom($viewer, dproV('other other room')))->toBeNull();
+    // A readable visit still meets the room rule.
+    expect(app(DoctorPatientScopeService::class)->encounterScopeRefusalBeforeRoom($viewer, dproV('own other room')))->toBeNull()
+        ->and(Gate::forUser($viewer)->inspect('view', dproV('own other room'))->message())->toBe(DPRO_ROOM_MESSAGE);
 });
 
 /*
@@ -542,7 +544,7 @@ it('RO-18 (N-1) flag OFF: the room-rejection audit is unchanged (another doctor\
 
     foreach (['other other room', 'other branch active', 'other prior day', 'own other room'] as $name) {
         dproSend($viewer, 'GET', route('rme.visits.show', dproV($name)), true)
-            ->assertForbidden()->assertJson(['message' => DPRO_ROOM_MESSAGE]);
+            ->assertForbidden()->assertJson(['message' => $name === 'own other room' ? DPRO_ROOM_MESSAGE : DoctorPatientScopeService::OUT_OF_SCOPE_MESSAGE]);
         expect(dproRoomAuditRows(dproV($name)))->toHaveCount(1, $name);
     }
 

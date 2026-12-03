@@ -407,11 +407,12 @@ it('PL-12 prescription printing is unchanged: a Doctor prints the own prescripti
 |--------------------------------------------------------------------------
 */
 
-it('PL-13 with the flag OFF the lock still answers first, exactly as before', function (string $name, string $door) {
+it('PL-13 with the flag OFF the own closed visit keeps the lock; an unreadable one gets the doctor-scope 403 (§2.10 (h))', function (string $name, string $door) {
     dpplFlag(false);
 
-    dpplSend(test()->dpplDoctorA, $door, dpplV($name), true, true)
-        ->assertForbidden()->assertJson(['message' => PrescriptionAuthoringAuthority::LOCKED_MESSAGE]);
+    dpplSend(test()->dpplDoctorA, $door, dpplV($name), true, true)->assertForbidden()->assertJson([
+        'message' => $name === 'own completed' ? PrescriptionAuthoringAuthority::LOCKED_MESSAGE : DoctorPatientScopeService::OUT_OF_SCOPE_MESSAGE,
+    ]);
 })->with(['own completed', 'other completed', 'other completed other branch'])->with(['store', 'update']);
 
 it('PL-14 with the flag OFF an open visit of another doctor keeps its 403', function (string $door) {

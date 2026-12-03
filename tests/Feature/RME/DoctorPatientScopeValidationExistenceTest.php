@@ -274,13 +274,17 @@ it('DPVE-02 answers a scoped Doctor\'s invalid form on a missing and an out-of-s
 |--------------------------------------------------------------------------
 */
 
-it('DPVE-03 keeps the flag-OFF answers: 404 missing, 422 invalid, 403 out of scope (404 for a sheet of another visit)', function () {
+it('DPVE-03 the flag-OFF answers: 404 missing, 422 invalid (403 behind the room gate), 403 out of scope (404 for a sheet of another visit)', function () {
     dpveFlag(false);
     $a = test()->dpveUserA;
 
     foreach (dpveRoutes(dpveFixture()) as $surface => $r) {
         dpveSend($a, $r['method'], $r['missing'], $r['invalid'])->assertNotFound();
-        dpveSend($a, $r['method'], $r['out'], $r['invalid'])->assertUnprocessable()->assertJsonValidationErrors($r['field']);
+        $invalid = dpveSend($a, $r['method'], $r['out'], $r['invalid']);
+        // §2.10 (h) — behind `visit.room` the doctor scope answers before validation.
+        preg_match('/^(sheet|diagnosis|chart) [a-z]+$/', $surface) === 1
+            ? $invalid->assertForbidden()
+            : $invalid->assertUnprocessable()->assertJsonValidationErrors($r['field']);
         dpveSend($a, $r['method'], $r['out'], $r['valid'])
             ->assertStatus(str_contains($surface, 'another sheet') ? 404 : 403);
     }

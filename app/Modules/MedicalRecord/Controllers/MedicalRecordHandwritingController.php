@@ -74,6 +74,12 @@ class MedicalRecordHandwritingController extends Controller
         $needsCanonicalDraft = $isNewCanonicalPage && $canonicalRecord === null;
 
         if ($needsCanonicalDraft) {
+            // Rule 243 §2.10 (h), §2.11 — the patient-level book decision before the
+            // authoring gate (with the flag OFF `visit.room` already asked the scope).
+            if (app(DoctorPatientScopeService::class)->encounterScopeAppliesTo($request->user())) {
+                $this->authorize('startBook', [MedicalRecord::class, $canonicalVisit]);
+            }
+
             $consents->assertRmeAuthoringAllowedForPatient($clinicVisit->patient_id);
         } else {
             if ($isNewCanonicalPage) {
