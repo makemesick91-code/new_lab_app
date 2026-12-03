@@ -32,6 +32,7 @@ use App\Modules\RmeAmendment\Services\RmeAmendmentService;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
 class MedicalRecordController extends Controller
@@ -159,7 +160,17 @@ class MedicalRecordController extends Controller
         // the opened visit is not an eligible RME-branch visit → 404 as before.
         // Check eligibility before authorize so non-RME visits 404 instead of 403.
         $canonicalVisit = $workspace->resolveCanonicalWorkspaceVisit($patientId);
-        abort_if($canonicalVisit === null, 404);
+
+        if ($canonicalVisit === null) {
+            // Rule 228 §16 — the visit's own not-found answer first.
+            $view = Gate::inspect('view', $clinicVisit);
+
+            if ($view->status() === 404) {
+                $view->authorize();
+            }
+
+            abort(404);
+        }
 
         // Rule 243 §2.11 (PR A3) — the canonical address is the patient's
         // workspace (`viewWorkspace`: exactly the visit's `view` unless the

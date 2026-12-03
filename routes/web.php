@@ -1314,7 +1314,7 @@ Route::middleware('auth')->prefix('rme')->name('rme.')->group(function () {
             ->get('visits/{clinicVisit}/medical-record', [MedicalRecordController::class, 'show'])
             ->name('visits.medical-record.show');
 
-        Route::middleware(['permission:manage_clinic_visits', 'visit.room'])->group(function () {
+        Route::middleware(['permission:manage_clinic_visits', 'clinical-document.branch', 'visit.room'])->group(function () {
             Route::post('visits/{clinicVisit}/medical-record', [MedicalRecordController::class, 'store'])
                 ->name('visits.medical-record.store');
             Route::patch('visits/{clinicVisit}/medical-record/{medicalRecord}', [MedicalRecordController::class, 'update'])
@@ -1489,7 +1489,7 @@ Route::middleware('auth')->prefix('rme')->name('rme.')->group(function () {
         Route::get('visits/{clinicVisit}/pdf', [ClinicVisitController::class, 'pdf'])
             ->middleware(['clinical-print.doctor-deny:visit', 'cache.headers:private;no_store;max_age=0'])->name('visits.pdf');
 
-        Route::middleware(['permission:manage_clinic_visits', 'visit.room'])->group(function () {
+        Route::middleware(['permission:manage_clinic_visits', 'clinical-document.branch', 'visit.room'])->group(function () {
             // POST-RME-ODONTOGRAM-STABILIZATION-1 / FIX-01 — the first save for
             // a visit that has no chart yet. Opening the odontogram no longer
             // creates a row, so the write surface can no longer assume one

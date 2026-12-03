@@ -1888,6 +1888,9 @@ return [
         // and the cross-branch clinical-document read allowlist (owner decisions
         // 2026-11-07, D3 Group 1 and D3-NEW-4).
         'tests/Feature/RME/RmeClinicalWriteAuthorityTest.php',
+        // Rule 228 §16 — the clinical-document branch scope on the record write routes.
+        // Same `RmeClinicalWriteAuthority` token.
+        'tests/Feature/RME/RmeClinicalWriteAuthorityBranchBeforeStateTest.php',
         // Same program, PR5 (rule 237 §12) — a doctor's identity is resolved once per request on the
         // visit list and the patient queue (CC1-PERF; existing `DoctorPatientScope` token), and the
         // Android governance scanner reads the enforcement flag only through FeatureFlagService

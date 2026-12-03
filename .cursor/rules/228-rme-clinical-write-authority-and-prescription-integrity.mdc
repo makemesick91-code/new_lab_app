@@ -184,3 +184,14 @@ declared in `config/ci_runner.php` `critical_gate_mandatory_suites`. Since 8D, `
   written by another clinician, signature not yet added by the named doctor) **keeps printing** without a signature
   image, under the doctor's name (§12.4); doctors may sign on paper. Do not refuse print or the (disabled) WhatsApp
   hand-off for a missing signature without a new owner decision.
+
+## 16. Record writes follow the clinical-document branch scope (OD-C12-BR-1)
+
+1. Every medical-record and odontogram write route carries `clinical-document.branch`
+   (`RefuseOutOfBranchClinicalWrite`), after binding and before `visit.room`. A context-bound account without a clinical
+   role that may not read clinical documents of the bound record's branch (§5) gets a not-found answer. It only refuses;
+   the policy and the service still decide. A new record write route carries it.
+2. The medical-record page of a visit whose patient has no eligible visit asks the visit's `view` first.
+3. Unchanged: same-branch answers, the clinical roles, consent, room, lock and doctor scope rules.
+4. Tests: `tests/Feature/RME/RmeClinicalWriteAuthorityBranchBeforeStateTest.php` (token `RmeClinicalWriteAuthority`,
+   declared in `critical_gate_mandatory_suites`).
