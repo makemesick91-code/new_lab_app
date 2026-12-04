@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Modules\ClinicVisit\Models\ClinicVisit;
 use App\Modules\MedicalRecord\Services\PatientRmWorkspaceResolver;
 use App\Modules\RME\Services\DoctorPatientScopeService;
+use App\Modules\RME\Services\DoctorRoomScopeService;
 use Closure;
 use Illuminate\Auth\Access\Response as AuthorizationResponse;
 use Illuminate\Database\Eloquent\Model;
@@ -34,6 +35,8 @@ class EnsureVisitRoomAssigned
 
     public function handle(Request $request, Closure $next): Response
     {
+        $this->refuseOutOfDoctorScope($request, $this->resolveVisit($request));
+
         $visit = $this->gatedVisit($request, $this->resolveVisit($request));
 
         if ($visit instanceof ClinicVisit && $visit->requiresRoomBeforeExam()) {
@@ -45,6 +48,39 @@ class EnsureVisitRoomAssigned
         }
 
         return $next($request);
+    }
+
+    /**
+     * Rule 243 §2.10 (h) — with the encounter scope flag OFF, a visit the doctor
+     * may not read gets its policy's refusal here, before the room gate and the
+     * controller. It only refuses. The rule 138 §7 row that the redirect's target
+     * used to write is written here instead.
+     */
+    private function refuseOutOfDoctorScope(Request $request, ?ClinicVisit $visit): void
+    {
+        $user = $request->user();
+        $scope = app(DoctorPatientScopeService::class);
+
+        if (! $user instanceof User || ! $visit instanceof ClinicVisit || $scope->encounterScopeAppliesTo($user)) {
+            return;
+        }
+
+        $refusal = $scope->encounterScopeRefusalBeforeRoom($user, $visit);
+
+        if ($refusal === null) {
+            return;
+        }
+
+        // The working branch's 404 first, as in the policy.
+        $this->refuseUnreadable($request, $visit);
+
+        $rooms = app(DoctorRoomScopeService::class);
+
+        if ($visit->requiresRoomBeforeExam() && $rooms->deniesActiveVisitOutsideRoom($user, $visit)) {
+            $rooms->auditRoomAccessRejected($user, $visit);
+        }
+
+        $refusal->authorize();
     }
 
     /**

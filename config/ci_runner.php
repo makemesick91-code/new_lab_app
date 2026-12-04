@@ -1062,6 +1062,10 @@ return [
         // like a missing id, with nothing written; a readable closed visit keeps the
         // lock; flag OFF and exempt roles unchanged. Same `DoctorPatientScope` token.
         'tests/Feature/RME/DoctorPatientScopePrescriptionLockExistenceTest.php',
+        // Rule 243 §2.10 (h), S-OFF — with the flag OFF a visit a Doctor may not read
+        // gets one answer whatever its state; the room-rejection audit row is kept.
+        // Same `DoctorPatientScope` token.
+        'tests/Feature/RME/DoctorPatientScopeStateSignalTest.php',
         // Rule 243 §2.10 (f), N-2 (68cz) — consent void and countersign answer an
         // out-of-scope consent (another doctor's, voided, not in progress, another
         // branch) exactly like a missing consent id; the permission 403 first, the

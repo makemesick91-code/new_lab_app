@@ -38,7 +38,7 @@ class ClinicVisitPolicy
             return $room;
         }
 
-        return app(DoctorPatientScopeService::class)->authorizeVisitAccess($user, $visit);
+        return $this->doctorScopeDecision($user, $visit, write: false);
     }
 
     public function create(User $user): bool
@@ -73,7 +73,7 @@ class ClinicVisitPolicy
             return $room;
         }
 
-        return app(DoctorPatientScopeService::class)->authorizeVisitWrite($user, $visit);
+        return $this->doctorScopeDecision($user, $visit, write: true);
     }
 
     public function transition(User $user, ClinicVisit $visit): Response|bool
@@ -96,7 +96,7 @@ class ClinicVisitPolicy
             return $room;
         }
 
-        return app(DoctorPatientScopeService::class)->authorizeVisitWrite($user, $visit);
+        return $this->doctorScopeDecision($user, $visit, write: true);
     }
 
     /**
@@ -220,7 +220,7 @@ class ClinicVisitPolicy
             return $room;
         }
 
-        return app(DoctorPatientScopeService::class)->authorizeVisitWrite($user, $visit);
+        return $this->doctorScopeDecision($user, $visit, write: true);
     }
 
     /**
@@ -319,12 +319,29 @@ class ClinicVisitPolicy
      * that another doctor's visit exists and is active, in any branch. Asked
      * after the record-independent permission and the working branch; a
      * readable visit still meets the room scope and the scope's own decision
-     * afterwards, so nothing is granted here. Null (order unchanged) with the
-     * flag OFF and for the exempt roles. print() needs none: the clinical print
-     * refusal of every room-scoped account comes first there.
+     * afterwards, so nothing is granted here. With the flag OFF the doctor
+     * scope's own 403 comes first in the same way (§2.10 (h)). Null for the
+     * exempt roles. print() needs none: the clinical print refusal of every
+     * room-scoped account comes first there.
      */
     private function outOfEncounterScope(User $user, ClinicVisit $visit): ?Response
     {
         return app(DoctorPatientScopeService::class)->encounterScopeRefusalBeforeRoom($user, $visit);
+    }
+
+    /**
+     * The doctor scope's own decision, asked after {@see outOfEncounterScope()}.
+     * With the encounter scope flag OFF that call has already given this exact
+     * decision, so the relationship is not read twice for every row of a list.
+     */
+    private function doctorScopeDecision(User $user, ClinicVisit $visit, bool $write): Response|bool
+    {
+        $scope = app(DoctorPatientScopeService::class);
+
+        if (! $scope->encounterScopeEnabled()) {
+            return true;
+        }
+
+        return $write ? $scope->authorizeVisitWrite($user, $visit) : $scope->authorizeVisitAccess($user, $visit);
     }
 }

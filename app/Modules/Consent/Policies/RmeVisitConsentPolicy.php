@@ -184,9 +184,9 @@ class RmeVisitConsentPolicy
      * visit's state, from a missing consent id (404). Asked after the
      * record-independent permission (which keeps its 403) and before every
      * state check: a consent outside the working branch answers the 404 a
-     * missing consent answers (flag ON and OFF, as §2.10 (c)); while the
-     * encounter scope applies, a consent whose visit the doctor may not read
-     * (or that has no visit) answers the scope's 404. Null otherwise, and the
+     * missing consent answers (flag ON and OFF, as §2.10 (c)); a consent whose
+     * visit the doctor may not read answers the scope's own refusal (404 while
+     * the encounter scope applies, 403 otherwise, §2.10 (h)). Null otherwise, and the
      * caller asks every check it asked before, so nothing is granted here.
      */
     private function outOfScopeBeforeState(User $user, RmeVisitConsent $consent): ?Response

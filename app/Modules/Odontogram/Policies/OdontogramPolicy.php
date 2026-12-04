@@ -173,8 +173,8 @@ class OdontogramPolicy
      * the scope's neutral 404 BEFORE the rule 138 room scope, whose 403 told
      * that another doctor's visit exists and is active. A readable visit still
      * meets the room scope and the scope's own decision afterwards (nothing is
-     * granted here); null, order unchanged, with the flag OFF and for the
-     * exempt roles. The same answer as ClinicVisitPolicy and
+     * granted here). With the flag OFF the doctor scope's own 403 comes first in
+     * the same way (§2.10 (h)); null for the exempt roles. The same answer as ClinicVisitPolicy and
      * RmePrescriptionPolicy.
      */
     private function outOfEncounterScope(User $user, ClinicVisit $visit): ?Response

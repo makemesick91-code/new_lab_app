@@ -136,8 +136,9 @@ class RmePrescriptionPolicy
      * (flag ON, a scoped Doctor), a visit it may not read answers the scope's
      * neutral 404 before the branch and completion-lock 403s, which told that the
      * visit exists and has ended. A deleted visit is readable to no scoped Doctor.
-     * Null (order unchanged) with the flag OFF and for the exempt roles; a
-     * readable visit still meets every check afterwards, so nothing is granted.
+     * With the flag OFF the doctor scope's own 403 comes first in the same way
+     * (§2.10 (h)). Null for the exempt roles; a readable visit still meets every
+     * check afterwards, so nothing is granted.
      */
     private function outOfEncounterScope(User $user, ?ClinicVisit $visit): ?Response
     {

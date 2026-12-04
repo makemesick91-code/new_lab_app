@@ -506,6 +506,12 @@ added by their own PRs.
       constant. Routes `rme.visits.prescription.store` and `rme.prescriptions.update`. Tests:
       `tests/Feature/RME/DoctorPatientScopePrescriptionLockExistenceTest.php` (token `DoctorPatientScope`, declared
       in `critical_gate_mandatory_suites`).
+      (h) **Flag OFF: one answer per unreadable visit (owner decision "FIX REQUIRED", 2026-12-04).** Supersedes the
+      flag-OFF order kept by (e), (f) and (g). `encounterScopeRefusalBeforeRoom()` answers every scoped Doctor, and
+      `visit.room` asks it before its own gate, so with the flag OFF the doctor scope's 403 comes before the room, lock
+      and state refusals. The handwriting save asks it before the authoring gate, flag ON and OFF. It only refuses. The
+      rule 138 §7 `DOCTOR_ROOM_ACCESS_REJECTED` row is written as before. Tests:
+      `tests/Feature/RME/DoctorPatientScopeStateSignalTest.php` sweeps the RME routes it can build from the router.
       **Not covered, recorded (named residuals):**
       - `can:` (`Authorize`) still runs after binding: an account refused by it gets 404 for a missing id but 403 for
         an existing one on the 20 SATUSEHAT record routes behind `can:satusehat.access` (Super Admin only).

@@ -577,7 +577,8 @@ class ClinicVisitController extends Controller
      * (it would misclassify the refusal and add an INSERT that a missing id
      * never makes). Rule 243 audits no encounter-scope read refusal. A readable
      * visit in another room, the flag OFF and the exempt roles are audited
-     * exactly as before.
+     * exactly as before: with the flag OFF the row is kept although the doctor
+     * scope now answers first (§2.10 (h)), so no audit coverage is lost.
      */
     private function auditOutOfRoomAttempt(ClinicVisit $clinicVisit): void
     {
@@ -587,7 +588,8 @@ class ClinicVisitController extends Controller
             return;
         }
 
-        if ($this->doctorScope->encounterScopeRefusalBeforeRoom($user, $clinicVisit) !== null) {
+        if ($this->doctorScope->encounterScopeAppliesTo($user)
+            && $this->doctorScope->encounterScopeRefusalBeforeRoom($user, $clinicVisit) !== null) {
             return;
         }
 

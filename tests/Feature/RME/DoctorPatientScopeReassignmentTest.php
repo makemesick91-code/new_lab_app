@@ -569,20 +569,36 @@ it('(c)-01 answers 404, not the room redirect, for another doctor\'s roomless pr
     'prescription write' => ['rme.visits.prescription.store', 'POST'],
 ]);
 
-it('(c)-02 keeps the room redirect for that visit with the flag OFF', function (string $routeName, string $method) {
+it('(c)-02 answers the doctor-scope 403, not the room redirect, for that visit with the flag OFF (§2.10 (h))', function (string $routeName, string $method) {
     dpsrFlag(false);
     dpsrVisit(test()->dpsrDoctorB, ClinicVisit::STATUS_COMPLETED, ['visit_date' => '2026-01-05', 'completed_at' => '2026-01-05 03:00:00']);
     $roomless = dpsrVisit(test()->dpsrDoctorB, ClinicVisit::STATUS_WAITING, ['clinic_room_id' => null]);
 
     test()->actingAs(test()->dpsrUserA)
         ->call($method, route($routeName, $roomless))
-        ->assertRedirect(route('rme.visits.show', $roomless));
+        ->assertForbidden();
 })->with([
     'odontogram page' => ['rme.visits.odontogram.show', 'GET'],
     'prescription page' => ['rme.visits.prescription.show', 'GET'],
     'RM page (not the anchor)' => ['rme.visits.medical-record.show', 'GET'],
     'prescription write' => ['rme.visits.prescription.store', 'POST'],
 ]);
+
+it('(c)-05 saves the first page of a book anchored on another doctor\'s visit, from the doctor\'s own examination', function (bool $on) {
+    dpsrFlag($on);
+    $anchor = dpsrVisit(test()->dpsrDoctorB, ClinicVisit::STATUS_WAITING, ['visit_date' => '2026-11-17']);
+    $own = dpsrVisit(test()->dpsrDoctorA, ClinicVisit::STATUS_IN_PROGRESS);
+    rmeSignedConsentFor($own);
+    $sheet = MedicalRecord::factory()->create([
+        'branch_id' => $own->branch_id, 'patient_id' => $own->patient_id, 'clinic_visit_id' => $own->id, 'canonical_visit_id' => $anchor->id,
+    ]);
+
+    test()->actingAs(test()->dpsrUserA)
+        ->post(route('rme.visits.medical-record.handwriting.store', [$anchor, $sheet]), ['handwriting_data' => validPodSignatureData(), 'page_number' => 1])
+        ->assertRedirect()->assertSessionHasNoErrors();
+
+    expect(MedicalRecord::query()->where('clinic_visit_id', $anchor->id)->exists())->toBeTrue();
+})->with(['flag ON' => true, 'flag OFF' => false]);
 
 it('(c)-03 keeps the room redirect on the doctor\'s own roomless visit, and 404 on a placed one they may not read (flag ON)', function () {
     dpsrFlag(true);
