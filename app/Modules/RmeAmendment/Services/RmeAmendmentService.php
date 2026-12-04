@@ -898,6 +898,7 @@ final class RmeAmendmentService
             'correction_page' => $this->correctionPageDetail($amendment),
             // Rule 240 §6.11 — information only; no action above consults it.
             'original_ptm' => $this->originalPtmFor($amendment),
+            'recordUrl' => $subject !== null ? $this->afterServiceRecordUrl($subject, $user) : null,
         ];
 
         // Rule 135 — a correction page that fails its integrity check would be
@@ -1007,6 +1008,7 @@ final class RmeAmendmentService
             'isChart' => $subject instanceof Odontogram,
             'versions' => $this->amendments->versionSummaries($type, $id),
             'amendmentCount' => $this->versionService->amendmentCount($subject),
+            'recordUrl' => $this->afterServiceRecordUrl($subject, $user),
         ];
     }
 
@@ -2131,5 +2133,21 @@ final class RmeAmendmentService
 
         return in_array((string) ($e->errorInfo[0] ?? $e->getCode()), ['23505', '23000'], true)
             && (str_contains($message, 'trx_rme_amd_one_pending_uq') || str_contains($message, 'trx_rme_amendments.subject_id'));
+    }
+
+    /**
+     * Rule 243 §2.11 — where the amendment pages send a doctor out of service: the
+     * record's own visit page. The RM workspace lists no book then and would open
+     * another sheet of the patient. Null: the workspace, as before.
+     */
+    private function afterServiceRecordUrl(MedicalRecord|Odontogram $subject, User $user): ?string
+    {
+        $scope = app(DoctorPatientScopeService::class);
+
+        return $subject instanceof MedicalRecord
+            && $scope->encounterScopeAppliesTo($user)
+            && $scope->readModeFor($user, (int) $subject->patient_id) === DoctorPatientScopeService::READ_OWN
+                ? route('rme.visits.show', $subject->clinic_visit_id)
+                : null;
     }
 }

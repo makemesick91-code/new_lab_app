@@ -911,3 +911,36 @@ it('resolves the book a bounded number of times for a patient without a book', f
     expect($large['book'])->toBe($small['book'])
         ->and($large['readMode'])->toBe($small['readMode']);
 });
+
+it('offers the amendment of a first record on the visit page once its doctor is out of service (flag ON only)', function (bool $on) {
+    dpswFlag($on);
+    $a = test()->dpswUserA;
+    $visit = dpswCompleted(test()->dpswDoctorA, '2026-11-10 03:00:00');
+    $book = dpswSheet($visit);
+    $book->forceFill(['status' => MedicalRecord::STATUS_FINAL, 'finalized_at' => '2026-11-10 04:00:00', 'finalized_by' => $a->id])->save();
+
+    // The workspace lists no book in `own` mode, so the request lives on the visit page.
+    expect(str_contains((string) dpswOpen($a, $visit)->assertOk()->getContent(), 'data-amendment-request'))->toBe(! $on);
+
+    $page = $this->actingAs($a)->get(route('rme.visits.show', $visit))->assertOk();
+    $on
+        ? $page->assertSee('data-amendment-request', false)->assertSee(route('rme.amendments.create-sheet', $book), false)
+        : $page->assertDontSee('data-amendment-panel', false);
+    $this->actingAs($a)->get(route('rme.amendments.create-sheet', $book))->assertOk();
+    // The amendment pages lead back to this record, never to another sheet.
+    $this->actingAs($a)->get(route('rme.amendments.versions.sheet', $book))->assertOk()
+        ->assertSee('href="'.($on ? route('rme.visits.show', $visit) : route('rme.visits.medical-record.show', [$visit, 'sheet' => $book->id])).'"', false);
+})->with(['flag ON' => [true], 'flag OFF' => [false]]);
+
+it('offers "Buat Kontrol" only while the patient is in this doctor\'s scope', function (bool $on) {
+    dpswFlag($on);
+    $a = test()->dpswUserA;
+    $old = dpswCompleted(test()->dpswDoctorA, '2026-11-10 03:00:00');
+    $page = fn () => (string) $this->actingAs($a)->get(route('rme.visits.show', $old))->assertOk()->getContent();
+
+    expect(str_contains($page(), 'Buat Kontrol'))->toBe(! $on);
+
+    // Served again today: offered, flag ON and OFF.
+    dpswCompleted(test()->dpswDoctorA, now('UTC')->toDateTimeString());
+    expect($page())->toContain('Buat Kontrol');
+})->with(['flag ON' => [true], 'flag OFF' => [false]]);

@@ -123,8 +123,8 @@ transaction.
    the worst measured case (5 workers ≈ 2.3–2.7 GB). Measured in the final backend review (corrected in PTM PR5; the
    earlier 200–380 MB figure was low): a crafted 7000×7000 4:4:4 progressive JPEG (287 KB, accepted) +468 MB
    resident (535 MB peak), a 7071×7071 16-bit RGBA PNG +382 MB, a 49.8 MP baseline JPEG +208 MB (and 251 MB peak,
-   0.8 s, for a 50.0 MP JPEG). A per-user upload rate limit is a recommended follow-up before the flag is turned on
-   (§10.6; not built). The
+   0.8 s, for a 50.0 MP JPEG). A per-user upload rate limit (§10.6) bounds the rate, not the
+   concurrency: the host is still sized for five decodes at once. The
    temporary file sits in the PHP-FPM pool's temporary directory (systemd `PrivateTmp` where the unit sets it); a
    worker killed mid-decode can leave it behind until that directory is cleaned, holding no more than the upload
    PHP itself already keeps there. A truncated PNG fails to decode; drawn onto a fresh opaque canvas,
@@ -247,8 +247,8 @@ Plan PR split item 5 ("Photos UI"). The plan names no host page, so the UI lives
    `uploadRefusal()` is null (rule 135). An account that may upload here at all but is refused by the encounter
    state (not in examination, PTM awaiting the patient or the doctor, documentation TIDAK) sees a disabled control
    and the server's reason; an account that is not an uploader (Supervisor RME, Owner) sees neither.
-4. **Gallery.** `visibleForVisit()` (live photos only), each `<img loading="lazy">` from `rme.clinical-photos.image`
-   (private, no-store, each load audited `RME_CLINICAL_PHOTO_VIEWED`), linked to the same route; uploader and
+4. **Gallery.** `visibleForVisit()` (live photos only), each a "Lihat foto" link to `rme.clinical-photos.image`
+   (private, no-store, each load audited `RME_CLINICAL_PHOTO_VIEWED`); uploader and
    `uploaded_at` — a ClinicalClock wall-clock value, formatted as stored and labelled WITA, as the PTM signature
    times are. Never the object key, a hash, a storage URL or a data URI.
 5. **Void.** Per photo, an `x-ui.modal` confirm step with the `void_reason` form (10–1000 characters, POST
@@ -258,8 +258,8 @@ Plan PR split item 5 ("Photos UI"). The plan names no host page, so the UI lives
    read deliberately for holders only (§7); it appears nowhere else.
 6. **Before the flag is turned ON** (owner decision, CG-22): the HARD precondition of §0/§8 (a backup of the private
    clinical-evidence disk and a tested restore); size the PHP-FPM host for the §4.1 memory (about 200–470 MB per
-   upload, 5 workers ≈ 2.3–2.7 GB); **recommended follow-up: a per-user upload rate limit** on
-   `rme.visits.clinical-photos.store` (not built); WATCH the audit volume (every thumbnail load is a view row) and
+   upload, 5 workers ≈ 2.3–2.7 GB); the per-user upload rate limit is **built**
+   (`UPLOADS_PER_MINUTE` = 20, asked in `upload()` after every authorization and before the decode); WATCH
    the `MESSAGE_RESAVE` rate. No new Tailwind utility: every class in the partial is already used elsewhere.
    **Open owner decision before ON (PR5 review, LOW):** every Detail Kunjungan view downloads each live photo at full
    stored size (up to a 2560 px JPEG, `no-store`, so never cached) and writes one `RME_CLINICAL_PHOTO_VIEWED` row per
@@ -267,7 +267,8 @@ Plan PR split item 5 ("Photos UI"). The plan names no host page, so the UI lives
    count. Before the flag is turned on the owner decides between (a) small stored thumbnails (~320 px, written with
    the photo as one more private object) served with a lighter audit or one gallery-view row per page, the full image
    audited only when opened, or (b) click-to-view (no image until a photo is opened, each opening audited). Until
-   then the gallery stays as built, behind the OFF flag.
+   then the flag stays OFF. **Built as (b)**, click-to-view, proposed for that decision: no image loads with the page
+   (CPG-02b); the owner's choice is still needed before ON.
 7. **Tests.** `tests/Feature/RME/RmeClinicalEvidencePhotoGalleryUiTest.php` (token `ClinicalEvidence`, declared in
    `critical_gate_mandatory_suites`): flag OFF renders nothing for every role, the upload form and the refusal
    reasons, live photos only, the voided list and the void form for holders only (never on the viewer's own

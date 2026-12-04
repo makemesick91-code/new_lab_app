@@ -12,7 +12,7 @@
         RmeRecordVersion::KIND_AMENDMENT => 'Amandemen',
     ];
     $subjectLabel = $isChart ? 'Odontogram' : 'Rekam Medis';
-    $recordUrl = $isChart
+    $recordUrl ??= $isChart
         ? route('rme.visits.odontogram.show', $subject->clinic_visit_id)
         : route('rme.visits.medical-record.show', [$subject->clinic_visit_id, 'sheet' => $subject->id]);
     $versionRoute = $isChart ? 'rme.amendments.versions.chart.show' : 'rme.amendments.versions.sheet.show';

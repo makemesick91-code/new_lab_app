@@ -11,7 +11,7 @@
     use App\Modules\RmeAmendment\Models\RmeRecordVersion;
 
     $isChart = $amendment->subject_type === RmeRecordVersion::SUBJECT_ODONTOGRAM;
-    $recordUrl = $isChart
+    $recordUrl ??= $isChart
         ? route('rme.visits.odontogram.show', $amendment->clinic_visit_id)
         : route('rme.visits.medical-record.show', [$amendment->clinic_visit_id, 'sheet' => $amendment->subject_id]);
 @endphp

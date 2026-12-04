@@ -3,6 +3,7 @@
 namespace App\Modules\ClinicVisit\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use App\Modules\Branch\Services\BranchService;
 use App\Modules\ClinicalPhoto\Support\ClinicalPhotoGalleryPresenter;
 use App\Modules\ClinicRoom\Models\ClinicRoom;
@@ -37,6 +38,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
 class ClinicVisitController extends Controller
@@ -439,14 +441,41 @@ class ClinicVisitController extends Controller
             'canCreateRecordHere' => $this->recordAuthorableHere($clinicVisit),
             // DMS-RME-COMPREHENSIVE-CLOSURE-1 (OD-5-10a) — a cancelled visit is no
             // prior visit, so the page offers no "Buat Kontrol" from it.
-            'canStartKontrolFromHere' => $clinicVisit->status !== ClinicVisit::STATUS_CANCELLED,
+            // Rule 243 (flag ON) — nor to a doctor whose scope no longer holds the
+            // patient (out of service): Front Office registers that follow-up.
+            'canStartKontrolFromHere' => $clinicVisit->status !== ClinicVisit::STATUS_CANCELLED
+                && (! $this->doctorScope->encounterScopeAppliesTo($viewer)
+                    || app(PatientSelectorSearchService::class)->isSelectable($viewer, (int) $clinicVisit->patient_id)),
             // DMS memo M4.4, PTM PR5 (rule 242 §10) — the "Foto Klinis" card,
             // decided here: null (nothing rendered, no photo route) while
             // `rme.clinical_photos` is OFF or for an account that may neither
             // read nor upload this visit's photos. RmeClinicalPhotoService
             // decides every upload, image read and void again.
             'clinicalPhotoGallery' => $this->clinicalPhotos->forVisit($clinicVisit, request()->user()),
+            'amendmentPanel' => $this->afterServiceAmendmentPanel($clinicVisit, $viewer),
         ] + $this->ptmPresentationFor($clinicVisit));
+    }
+
+    /**
+     * Rule 243 §2.11 — a doctor out of service opens the RM workspace in `own`
+     * mode, which lists no book (a patient's first record), so the "Amandemen"
+     * block of the visit's record is offered here: the request the services accept
+     * from its doctor of record stays reachable. Null everywhere else (encounter scope OFF, exempt accounts, in service).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function afterServiceAmendmentPanel(ClinicVisit $clinicVisit, ?User $viewer): ?array
+    {
+        if (! $this->doctorScope->encounterScopeAppliesTo($viewer)
+            || $this->doctorScope->readModeFor($viewer, (int) $clinicVisit->patient_id) !== DoctorPatientScopeService::READ_OWN) {
+            return null;
+        }
+
+        $record = $clinicVisit->medicalRecord;
+
+        return $record !== null && Gate::forUser($viewer)->allows('viewAnchorContent', $record)
+            ? app(RmeAmendmentService::class)->panelFor($record, $viewer)
+            : null;
     }
 
     /**
