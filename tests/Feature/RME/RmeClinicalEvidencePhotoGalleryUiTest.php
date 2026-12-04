@@ -17,8 +17,8 @@ declare(strict_types=1);
 |    upload here at all but is refused by the encounter state (PTM awaiting the
 |    doctor, documentation TIDAK, a finished visit) sees the server's reason and
 |    a disabled control, never a form the server would refuse (rule 135);
-|  - the gallery lists live photos only, thumbnails through the private image
-|    route (lazy, never base64, never a storage URL), uploader and WITA time;
+|  - the gallery lists live photos only, links to the private image
+|    route (never an embedded image, never base64, never a storage URL), uploader and WITA time;
 |  - the "Foto dibatalkan" list only for void-permission holders, with who and
 |    when, and the reason (rule 242 §7: read deliberately for holders only);
 |  - the void form (with a confirm step) only for holders, never on a photo the
@@ -242,11 +242,18 @@ it('CPG-02 the uploader gets the upload form, the form posts to the server, and 
 
     $card = rcpgCard(rcpgPage($this->doctor, $visit)->assertOk()->getContent());
 
-    expect($card)->toContain('src="'.rcpgImageUrl($photo).'"')
-        ->and($card)->toContain('loading="lazy"')
+    expect($card)->toContain('href="'.rcpgImageUrl($photo).'"')
         ->and($card)->toContain(rcpgDomText($this->doctor->name))
         ->and($card)->toContain('18/11/2026 10:30 WITA')
         ->and($card)->not->toContain('Belum ada foto klinis');
+});
+
+it('CPG-02b no photo loads with the page: the card carries links only, so each audited view is a deliberate look', function () {
+    $visit = rcpgEncounter();
+    $photo = rcpgUpload($visit);
+    $card = rcpgCard(rcpgPage($this->doctor, $visit)->assertOk()->getContent());
+
+    expect($card)->not->toContain('<img')->and($card)->toContain('Lihat foto #'.$photo->id);
 });
 
 it('CPG-03 a refused account sees the server reason and a disabled control, never a form; a non-uploader sees neither', function () {
@@ -278,7 +285,7 @@ it('CPG-03 a refused account sees the server reason and a disabled control, neve
     DB::table('trx_clinic_visits')->where('id', $finished->id)->update(['status' => ClinicVisit::STATUS_CASHIER_PENDING]);
     $card = rcpgCard(rcpgPage($this->doctor, $finished->fresh())->assertOk()->getContent());
     expect($card)->toContain(e(RmeVisitConsentService::MESSAGE_PHOTO_NOT_IN_EXAMINATION))
-        ->and($card)->toContain('src="'.rcpgImageUrl($photo).'"')
+        ->and($card)->toContain('href="'.rcpgImageUrl($photo).'"')
         ->and($card)->not->toContain($storeUrl($finished));
 
     // Supervisor RME reads but never uploads: no form, no refusal noise.
@@ -301,7 +308,7 @@ it('CPG-04 the gallery lists live photos only', function () {
     foreach ([$this->doctor, $this->perawat, $this->supervisor] as $user) {
         $gallery = rcpgSection(rcpgPage($user->fresh(), $visit)->assertOk()->getContent(), 'clinical-photos-gallery');
 
-        expect($gallery)->toContain('src="'.rcpgImageUrl($live).'"')
+        expect($gallery)->toContain('href="'.rcpgImageUrl($live).'"')
             ->and($gallery)->not->toContain(rcpgImageUrl($voided))
             ->and($gallery)->not->toContain(RCPG_REASON);
     }
@@ -386,21 +393,18 @@ it('CPG-07 the void reason never reaches a non-holder, the live gallery or a pag
     rcpgPage($this->supervisor, $visit)->assertOk()->assertDontSee(RCPG_REASON);
 });
 
-it('CPG-08 every thumbnail and link uses the private image route: never base64, a storage URL or the object key', function () {
+it('CPG-08 every link uses the private image route: never base64, a storage URL or the object key', function () {
     $visit = rcpgEncounter();
     $photos = collect([rcpgUpload($visit), rcpgUpload($visit, $this->perawat)]);
     $voided = rcpgVoid(rcpgUpload($visit));
 
     $card = rcpgCard(rcpgPage($this->supervisor, $visit)->assertOk()->getContent());
 
-    preg_match_all('/<img\b[^>]*\bsrc="([^"]+)"/', $card, $sources);
     preg_match_all('/<a\b[^>]*\bhref="([^"]+)"/', $card, $links);
 
-    expect($sources[1])->toHaveCount(2)
-        ->and($sources[1])->toEqualCanonicalizing($photos->map(fn ($p) => rcpgImageUrl($p))->all())
-        ->and($links[1])->toContain(rcpgImageUrl($voided));
+    expect($links[1])->toEqualCanonicalizing($photos->push($voided)->map(fn ($p) => rcpgImageUrl($p))->all());
 
-    foreach ([...$sources[1], ...$links[1]] as $url) {
+    foreach ($links[1] as $url) {
         expect($url)->toMatch('#/rme/clinical-photos/\d+/image$#');
     }
 

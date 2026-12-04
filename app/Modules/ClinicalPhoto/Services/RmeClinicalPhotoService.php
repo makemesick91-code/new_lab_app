@@ -21,6 +21,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Throwable;
@@ -92,6 +93,11 @@ class RmeClinicalPhotoService
     public const MESSAGE_VOID_ALREADY = 'Foto klinis ini sudah dibatalkan.';
 
     public const MESSAGE_VOID_REASON = 'Alasan pembatalan wajib diisi, 10–1000 karakter.';
+
+    /** Decodes one account may start per minute (rule 242 §4.1: each can hold hundreds of MB). */
+    public const UPLOADS_PER_MINUTE = 20;
+
+    public const MESSAGE_UPLOAD_RATE = 'Terlalu banyak unggahan foto. Coba lagi dalam :seconds detik.';
 
     private const JPEG_MAGIC = "\xFF\xD8\xFF";
 
@@ -208,7 +214,7 @@ class RmeClinicalPhotoService
      *     the 404 of a missing visit, rule 243 §2.10 (d));
      *  3. the encounter authority, unlocked (live encounter, PTM executed,
      *     documentation YA) — so a refused upload is never decoded;
-     *  4. the image normalized: bounded, sniffed, re-encoded (422);
+     *  4. the account's upload rate (422), then the image normalized: bounded, sniffed, re-encoded (422);
      *  5. one transaction: the visit row locked FIRST and step 3 re-decided on
      *     it, the object written under a fresh random key, the row inserted,
      *     the upload audited with ids only. A failure before the body finished
@@ -229,6 +235,8 @@ class RmeClinicalPhotoService
         if ((int) $photo->getSize() > ClinicalPhotoNormalizer::MAX_UPLOAD_BYTES) {
             throw ValidationException::withMessages(['photo' => ClinicalPhotoNormalizer::MESSAGE_TOO_LARGE]);
         }
+
+        $this->assertUploadRate($actor);
 
         // Review H-1 — a failed read throws (FileException); it is never folded
         // into empty content, which would read as "no photo".
@@ -493,5 +501,22 @@ class RmeClinicalPhotoService
                 Log::warning('An uncommitted clinical photo object could not be removed.', ['type' => $e::class]);
             }
         }
+    }
+
+    /**
+     * Rule 242 §10.6 — asked after every authorization, so a refused upload is
+     * neither counted nor answered differently, and before the decode it bounds.
+     */
+    private function assertUploadRate(User $actor): void
+    {
+        $key = 'clinical-photo-upload|'.$actor->getKey();
+
+        if (RateLimiter::tooManyAttempts($key, self::UPLOADS_PER_MINUTE)) {
+            throw ValidationException::withMessages([
+                'photo' => str_replace(':seconds', (string) RateLimiter::availableIn($key), self::MESSAGE_UPLOAD_RATE),
+            ]);
+        }
+
+        RateLimiter::hit($key, 60);
     }
 }

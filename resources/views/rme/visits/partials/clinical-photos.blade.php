@@ -10,8 +10,9 @@
     - The upload form exists only when the server would accept it (rule 135); an
       uploader refused by the encounter state sees the server's reason and a
       disabled control instead.
-    - Images come only from the private, no-store image route (each view audited),
-      lazily; never a public URL, never inlined.
+    - No image loads with the page: "Lihat foto" opens it from the private, no-store
+      image route, so each audited view is one deliberate look (§10.6 (b)); never a
+      public URL, never inlined.
     - The void form (a confirm step) is per photo and only when the viewer holds the
       void permission and did not upload it (maker ≠ checker, decided server-side).
     - "Foto dibatalkan" is the holders' list; the reason is shown only there (§7).
@@ -59,17 +60,7 @@
                 <ul class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                     @foreach ($gallery['photos'] as $photo)
                         <li class="space-y-1">
-                            <a href="{{ route('rme.clinical-photos.image', $photo['id']) }}" target="_blank" rel="noopener" class="block rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500">
-                                <img
-                                    src="{{ route('rme.clinical-photos.image', $photo['id']) }}"
-                                    alt="Foto klinis #{{ $photo['id'] }}"
-                                    width="{{ $photo['width'] }}"
-                                    height="{{ $photo['height'] }}"
-                                    loading="lazy"
-                                    decoding="async"
-                                    class="h-32 w-full rounded-lg border border-hairline bg-navy-50 object-cover"
-                                >
-                            </a>
+                            <a href="{{ route('rme.clinical-photos.image', $photo['id']) }}" target="_blank" rel="noopener" class="font-medium text-brand-700 hover:text-brand-800">Lihat foto #{{ $photo['id'] }}</a>
                             <p class="text-xs font-medium text-ink">{{ $photo['uploader'] }}</p>
                             <p class="text-xs text-ink-muted">{{ $photo['uploadedAt'] }}</p>
                             @if ($photo['mayVoid'])

@@ -55,6 +55,7 @@ use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
@@ -1085,6 +1086,30 @@ it('CPU-13 authorizes before it validates: a refused account never has its paylo
     // The probe counts: an authorized upload decodes once.
     rcpuServiceUpload($visit);
     expect($probe->decoded)->toBe(1);
+});
+
+it('CPU-13b bounds the decodes one account may start per minute; a refused upload is not counted and other accounts are unaffected', function () {
+    $visit = rcpuEncounter();
+    $key = 'clinical-photo-upload|'.$this->doctor->getKey();
+
+    // Refused by the account, then by the encounter state: neither is counted.
+    $superAdmin = userInRole('Super Admin');
+    rcpuPost($superAdmin, $visit, rcpuJpeg())->assertForbidden();
+    expect(rcpuRefusal(fn () => rcpuServiceUpload(rcpuVisit(), $this->doctor))[0])->toBe(ValidationException::class)
+        ->and(RateLimiter::attempts('clinical-photo-upload|'.$superAdmin->getKey()))->toBe(0)
+        ->and(RateLimiter::attempts($key))->toBe(0);
+
+    foreach (range(1, RmeClinicalPhotoService::UPLOADS_PER_MINUTE) as $ignored) {
+        RateLimiter::hit($key, 60);
+    }
+
+    expect(fn () => rcpuServiceUpload($visit, $this->doctor))->toThrow(ValidationException::class, 'Terlalu banyak unggahan foto.')
+        ->and(rcpuObjects())->toBe([]);
+
+    rcpuServiceUpload($visit, $this->perawat);
+    RateLimiter::clear($key);
+    rcpuServiceUpload($visit, $this->doctor);
+    expect(rcpuObjects())->toHaveCount(2);
 });
 
 it('CPU-14b a patient merge knows the photos table and moves a photo with its patient, content untouched', function () {
