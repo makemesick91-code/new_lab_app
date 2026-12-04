@@ -638,6 +638,8 @@ added by their own PRs.
       a page row's `doctor_id` is its storage visit's doctor, not its writer, so the book has no reliable per-page
       author until M3.3 PR2's author stamp (rule 240 §4) — revisit then. Nothing is writable (every write needs an
       own in-service encounter, item 5). Without an own sheet the empty state names nobody and offers nothing.
+      The doctor's own visit page then carries the "Amandemen" block (`afterServiceAmendmentPanel()`), because the book
+      it corrects is not listed here, and no "Buat Kontrol": the registration refuses a patient out of service.
     - **Consent banner.** The workspace and its empty state pass the patient's current examination only when
       `listsVisitFor()` admits it; otherwise the doctor reads "Belum ada pemeriksaan Anda yang berjalan", which is
       true whether or not another doctor is examining, so the banner reveals nothing.

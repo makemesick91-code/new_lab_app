@@ -504,6 +504,9 @@
             @include('rme.visits.partials.clinical-photos', ['gallery' => $clinicalPhotoGallery, 'visit' => $visit])
         @endif
 
+        {{-- Rule 243 §2.11 — only for a doctor out of service; null renders nothing. --}}
+        @include('rme.amendments.partials.record-panel')
+
         @include('rme.visits.partials.patient-visit-history', [
             'patientVisitHistory' => $patientVisitHistory,
             'currentVisitId' => $visit->id,
