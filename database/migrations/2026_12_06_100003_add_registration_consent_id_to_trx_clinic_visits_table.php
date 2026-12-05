@@ -41,6 +41,9 @@ return new class extends Migration
                 ->restrictOnDelete();
         });
 
+        // Not CONCURRENTLY (not allowed inside the migration transaction): the build scans
+        // trx_clinic_visits under a SHARE lock (writes wait for it); the column is all NULL
+        // here, so the index itself starts empty.
         DB::statement('CREATE UNIQUE INDEX trx_clinic_visits_registration_consent_unique ON trx_clinic_visits (registration_consent_id) WHERE registration_consent_id IS NOT NULL');
     }
 

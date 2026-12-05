@@ -111,8 +111,13 @@ function fgpcgFixture(): array
     return [$branch, Patient::factory()->create(['branch_id' => $branch->id])];
 }
 
-/** A synthetic merge case row in $status, source -> canonical. */
-function fgpcgMergeCase(Patient $source, Patient $canonical, string $status): int
+/**
+ * A synthetic merge case row in $status, source -> canonical, whose manifest lists
+ * $movedConsentIds as the General Consents the merge moved.
+ *
+ * @param  array<int, int>  $movedConsentIds
+ */
+function fgpcgMergeCase(Patient $source, Patient $canonical, string $status, array $movedConsentIds = []): int
 {
     return (int) DB::table('trx_patient_merge_cases')->insertGetId([
         'uuid' => (string) Str::uuid(),
@@ -125,6 +130,7 @@ function fgpcgMergeCase(Patient $source, Patient $canonical, string $status): in
         'requested_by' => User::factory()->create()->id,
         'requested_at' => now(),
         'request_reason' => 'Synthetic merge case for the guard test.',
+        'moved_records' => json_encode(['tables' => ['trx_rme_registration_consents' => $movedConsentIds]]),
         'created_at' => now(),
         'updated_at' => now(),
     ]);
@@ -160,6 +166,7 @@ it('installs the gate, link, consent and switch guards, pinned and not SECURITY 
     $expect = [
         'trx_clinic_visits_previsit_consent_insert_guard' => ['trx_clinic_visits', 'dms_previsit_consent_insert_guard', 1 | 2 | 4],
         'trx_clinic_visits_registration_consent_link_guard' => ['trx_clinic_visits', 'dms_previsit_consent_link_guard', 1 | 2 | 16],
+        'trx_clinic_visits_registration_consent_delete_guard' => ['trx_clinic_visits', 'dms_previsit_consent_link_guard', 1 | 2 | 8],
         'trx_rme_registration_consents_guard' => ['trx_rme_registration_consents', 'dms_registration_consent_guard', 1 | 2 | 8 | 16],
         'trx_rme_registration_consents_guard_trunc' => ['trx_rme_registration_consents', 'dms_registration_consent_guard', 2 | 32],
         'sys_enforcement_switches_guard' => ['sys_enforcement_switches', 'dms_enforcement_switch_guard', 1 | 2 | 8 | 16],
@@ -363,6 +370,28 @@ it('keeps the visit link insert-only: no change, no unlink, no retro-link', func
     expect([$key->confupdtype ?? null, $key->confdeltype ?? null])->toBe(['r', 'r']);
 })->skip(fn () => ! fgpcgPg(), 'PostgreSQL triggers');
 
+it('never hard-deletes a visit that consumed a consent, so the consent is never freed (review L-1)', function () {
+    [$branch, $patient] = fgpcgFixture();
+    $consent = fgpcgConsent($branch, $patient);
+    $linked = fgpcgVisit($branch, $patient, $consent);
+    $historical = fgpcgVisit($branch, $patient, null);
+
+    $raw = fgpcgRefusal(fn () => DB::table('trx_clinic_visits')->where('id', $linked->id)->delete());
+    $model = fgpcgRefusal(fn () => $linked->fresh()->forceDelete());
+    foreach ([$raw, $model] as $refusal) {
+        expect($refusal[0] ?? null)->toBe('DMG07')->and($refusal[1] ?? '')->toContain('is never deleted (policy P1)');
+    }
+
+    // Soft delete is an UPDATE; a visit without a link still hard-deletes.
+    $linked->fresh()->delete();
+    DB::table('trx_clinic_visits')->where('id', $historical->id)->delete();
+    expect(DB::table('trx_clinic_visits')->where('id', $linked->id)->value('registration_consent_id'))->toBe($consent)
+        ->and(DB::table('trx_clinic_visits')->where('id', $historical->id)->exists())->toBeFalse();
+
+    // The consent therefore stays consumed.
+    expect(fgpcgRefusal(fn () => fgpcgVisit($branch, $patient, $consent))[0] ?? null)->toBe('23505');
+})->skip(fn () => ! fgpcgPg(), 'PostgreSQL triggers');
+
 // --- Consent immutability -------------------------------------------------------------
 
 it('refuses DELETE and TRUNCATE of a General Consent', function () {
@@ -450,7 +479,7 @@ it('changes patient_id only for the merge case the transaction names, in its own
     $merging = fgpcgMergeCase($source, $canonical, PatientMergeStatus::MERGING);
     $completed = fgpcgMergeCase($source, $canonical, PatientMergeStatus::COMPLETED);
     $pending = fgpcgMergeCase($source, $canonical, PatientMergeStatus::PENDING_REVIEW);
-    $reversal = fgpcgMergeCase($source, $canonical, PatientMergeStatus::REVERSAL_REQUIRED);
+    $reversal = fgpcgMergeCase($source, $canonical, PatientMergeStatus::REVERSAL_REQUIRED, [$consent]);
 
     foreach ([
         [$merging + 1000000, $canonical->id],
@@ -482,10 +511,48 @@ it('changes patient_id only for the merge case the transaction names, in its own
     DB::transaction($move($source->id));
     expect(DB::table('trx_rme_registration_consents')->where('id', $consent)->value('patient_id'))->toBe($source->id);
 
+    // Review M-1: a committed reversal_required case moves back only the consents
+    // its manifest lists; one signed for the canonical patient after the merge stays.
+    $later = fgpcgConsent($branch, $canonical);
+    fgpcgMergeSetting($reversal);
+    $unlisted = fgpcgRefusal(fn () => DB::table('trx_rme_registration_consents')->where('id', $later)->update(['patient_id' => $source->id]));
+    expect($unlisted[0] ?? null)->toBe('DMG05')->and($unlisted[1] ?? '')->toContain('does not authorise patient')
+        ->and(DB::table('trx_rme_registration_consents')->where('id', $later)->value('patient_id'))->toBe($canonical->id);
+
+    // A manifest whose consent list is not an array authorises nothing (fail closed).
+    DB::table('trx_patient_merge_cases')->where('id', $reversal)->update(['moved_records' => json_encode(['tables' => ['trx_rme_registration_consents' => ['x' => $later]]])]);
+    expect(fgpcgRefusal(fn () => DB::table('trx_rme_registration_consents')->where('id', $later)->update(['patient_id' => $source->id]))[0] ?? null)->toBe('DMG05');
+
     // Cleared: refused again.
     fgpcgMergeSetting(null);
     expect(fgpcgRefusal($move($canonical->id))[0] ?? null)->toBe('DMG05');
 })->skip(fn () => ! fgpcgPg(), 'PostgreSQL triggers');
+
+it('sets the merge setting for the current transaction only (review L-4)', function () {
+    $source = (string) file_get_contents(app_path('Modules/PatientMerge/Repositories/PatientMergeOwnershipRepository.php'));
+    expect($source)->toContain("SELECT set_config('\".self::MERGE_CASE_SETTING.\"', ?, true)");
+
+    // Behaviour, on a second connection outside the test transaction: inside a
+    // committed transaction the setting is visible; after COMMIT it is gone.
+    config(['database.connections.fgpcg_second' => config('database.connections.'.config('database.default'))]);
+    $default = config('database.default');
+    $second = DB::connection('fgpcg_second');
+
+    try {
+        config(['database.default' => 'fgpcg_second']);
+        $inside = $second->transaction(function () use ($second): ?string {
+            fgpcgMergeSetting(424242);
+
+            return $second->scalar("SELECT current_setting('dms.patient_merge_case_id', true)");
+        });
+        $after = $second->scalar("SELECT current_setting('dms.patient_merge_case_id', true)");
+    } finally {
+        config(['database.default' => $default]);
+        DB::purge('fgpcg_second');
+    }
+
+    expect($inside)->toBe('424242')->and($after)->toBeIn([null, '']);
+})->skip(fn () => ! fgpcgPg(), 'PostgreSQL settings');
 
 // --- Switch guard ---------------------------------------------------------------------
 
@@ -518,12 +585,12 @@ it('reverses the guard migration cleanly and installs it again', function () {
     $path = database_path('migrations/2026_12_06_100004_install_previsit_consent_gate_guards.php');
     $count = fn (): int => (int) DB::scalar("SELECT count(*) FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid WHERE NOT t.tgisinternal AND p.proname IN ('dms_previsit_consent_insert_guard', 'dms_previsit_consent_link_guard', 'dms_registration_consent_guard', 'dms_enforcement_switch_guard')");
 
-    expect($count())->toBe(6);
+    expect($count())->toBe(7);
     (require $path)->down();
     expect($count())->toBe(0);
     (require $path)->up();
     (require $path)->up();
-    expect($count())->toBe(6);
+    expect($count())->toBe(7);
 })->skip(fn () => ! fgpcgPg(), 'PostgreSQL triggers');
 
 it('is declared a critical-gate suite (CG-19)', function () {

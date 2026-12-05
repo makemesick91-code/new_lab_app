@@ -427,6 +427,19 @@ class PatientMergeOwnershipRepository implements PatientMergeOwnershipRepository
         DB::select("SELECT set_config('".self::MERGE_CASE_SETTING."', ?, true)", [$caseId === null ? '' : (string) $caseId]);
     }
 
+    public function visitsLinkedToRegistrationConsents(array $consentIds): array
+    {
+        $visits = [];
+
+        foreach (array_chunk(array_values(array_map('intval', $consentIds)), 500) as $chunk) {
+            foreach (DB::table('trx_clinic_visits')->whereIn('registration_consent_id', $chunk)->orderBy('id')->pluck('id') as $id) {
+                $visits[] = (int) $id;
+            }
+        }
+
+        return $visits;
+    }
+
     private function assertRegistered(string $table, string $column): void
     {
         if ((PatientOwnedRecordRegistry::REASSIGN[$table]['column'] ?? null) !== $column) {

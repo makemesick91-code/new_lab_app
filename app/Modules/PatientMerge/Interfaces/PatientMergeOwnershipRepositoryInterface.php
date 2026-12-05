@@ -99,4 +99,13 @@ interface PatientMergeOwnershipRepositoryInterface
      * `merging` / `reversal_required` state, and clear it once ownership moved.
      */
     public function authorizeMergeCaseRepointing(?int $caseId): void;
+
+    /**
+     * RME-PREVISIT-CONSENT-GATE-1 — ids of the visits that consumed any of these
+     * General Consents (trx_clinic_visits.registration_consent_id).
+     *
+     * @param  array<int, int>  $consentIds
+     * @return array<int, int>
+     */
+    public function visitsLinkedToRegistrationConsents(array $consentIds): array;
 }

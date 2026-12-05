@@ -1,8 +1,10 @@
 <?php
 
 use App\Models\User;
+use App\Modules\ClinicVisit\Models\ClinicVisit;
 use App\Modules\LabOrder\Models\AuditLog;
 use App\Modules\Patient\Models\Patient;
+use App\Modules\PatientMerge\Exceptions\PatientMergeBlockedException;
 use App\Modules\PatientMerge\Interfaces\PatientMergeOwnershipRepositoryInterface;
 use App\Modules\PatientMerge\Services\PatientMergeCaseService;
 use App\Modules\PatientMerge\Services\PatientMergeReversalService;
@@ -133,6 +135,43 @@ it('moves them back exactly in a safe reversal and audits the restored ids', fun
     $audit = AuditLog::query()->where('entity_type', PatientMergeCaseService::AUDIT_ENTITY)->where('entity_id', $case->id)
         ->where('action', 'PATIENT_MERGE_REVERSED')->sole();
     expect($audit->new_values['restored_registration_consent_ids'])->toBe([$consent]);
+});
+
+it('refuses an automatic reversal while a moved consent is used by a visit the merge did not move (review L-2)', function (): void {
+    $a = pmPatient();
+    $b = pmPatient();
+    $consent = pmrcConsent($a);
+    $case = pmMerge(pmSubmittedCase($a, $b, $this->requester, $b), $this->approver);
+
+    // After the merge the consent is the canonical patient's, and a visit consumes it.
+    $visit = ClinicVisit::factory()->create(['branch_id' => $b->branch_id, 'patient_id' => $b->id, 'registration_consent_id' => $consent]);
+
+    $reversals = app(PatientMergeReversalService::class);
+    $case = $reversals->request($case, $this->approver, 'Ternyata dua orang berbeda.');
+
+    expect($case->reversal_assessment['mode'])->toBe(PatientMergeReversalService::MODE_SUPERVISED)
+        ->and(implode(' ', $case->reversal_assessment['reasons']))->toContain('Persetujuan Umum yang dipindahkan sudah dipakai oleh kunjungan yang tidak ikut dipindahkan (1 kunjungan)');
+    expect(fn () => $reversals->execute($case, $this->requester))->toThrow(PatientMergeBlockedException::class);
+    expect(DB::table('trx_rme_registration_consents')->where('id', $consent)->value('patient_id'))->toBe($b->id)
+        ->and($visit->fresh()->patient_id)->toBe($b->id);
+});
+
+it('reverses a consent together with the visit the merge moved with it', function (): void {
+    $a = pmPatient();
+    $b = pmPatient();
+    $consent = pmrcConsent($a);
+    $visit = ClinicVisit::factory()->completed()->create(['branch_id' => $a->branch_id, 'patient_id' => $a->id, 'registration_consent_id' => $consent]);
+
+    $case = pmMerge(pmSubmittedCase($a, $b, $this->requester, $b), $this->approver);
+    $reversals = app(PatientMergeReversalService::class);
+    $case = $reversals->request($case, $this->approver, 'Ternyata dua orang berbeda.');
+    expect($case->reversal_assessment['mode'])->toBe(PatientMergeReversalService::MODE_SAFE);
+
+    $reversals->execute($case, $this->requester);
+
+    expect(DB::table('trx_rme_registration_consents')->where('id', $consent)->value('patient_id'))->toBe($a->id)
+        ->and($visit->fresh()->patient_id)->toBe($a->id)
+        ->and($visit->fresh()->registration_consent_id)->toBe($consent);
 });
 
 it('rolls a merge back whole when a General Consent cannot be moved, leaving nothing authorised', function (): void {

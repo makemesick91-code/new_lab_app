@@ -248,13 +248,15 @@ it('agrees with the guards PostgreSQL already enforces: a table that refuses UPD
         FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE NOT t.tgisinternal AND n.nspname = current_schema()
           AND (t.tgtype & 2) = 2 AND (t.tgtype & 1) = 1 AND (t.tgtype & 24) <> 0
-          AND t.tgname NOT IN (
-              -- RME-PREVISIT-CONSENT-GATE-1 PR-B (68jm §5): an UPDATE OF one column
-              -- (the insert-only visit link); every other column of trx_clinic_visits
-              -- stays updatable, so the table stays FULL_DML. Named, not inferred, so
-              -- any other column-scoped guard still needs its own decision here.
-              'trx_clinic_visits_registration_consent_link_guard'
-          )
+          -- RME-PREVISIT-CONSENT-GATE-1 PR-B (68jm §5): trx_clinic_visits stays FULL_DML.
+          -- Each exclusion names one trigger AND pins its shape, so a widened guard is
+          -- caught again: the insert-only link is UPDATE OF one column only (every
+          -- other column stays updatable); the delete guard is DELETE only and refuses
+          -- just a visit that consumed a consent (any other visit deletes as before).
+          AND NOT (t.tgname = 'trx_clinic_visits_registration_consent_link_guard'
+              AND t.tgtype = (1 | 2 | 16) AND cardinality(t.tgattr::int2[]) = 1)
+          AND NOT (t.tgname = 'trx_clinic_visits_registration_consent_delete_guard'
+              AND t.tgtype = (1 | 2 | 8) AND cardinality(t.tgattr::int2[]) = 0)
         SQL))->pluck('relname');
 
     expect($guarded)->not->toBeEmpty();

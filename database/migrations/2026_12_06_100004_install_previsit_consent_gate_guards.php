@@ -24,8 +24,13 @@ use Illuminate\Support\Facades\DB;
 |      (Asia/Makassar), else SQLSTATE DMG02. The consent row is share-locked, so
 |      a concurrent void waits for this insert and then re-decides.
 |    Any other state (impossible under the CHECK) fails closed as DMG01.
-| 2. dms_previsit_consent_link_guard, BEFORE UPDATE OF registration_consent_id ON
-|    trx_clinic_visits: the link is insert-only, SQLSTATE DMG03.
+| 2. dms_previsit_consent_link_guard on trx_clinic_visits:
+|    - BEFORE UPDATE OF registration_consent_id: the link is insert-only,
+|      SQLSTATE DMG03;
+|    - BEFORE DELETE: a visit that consumed a consent is never hard-deleted, so
+|      the consent can never be freed for a second visit (policy P1), SQLSTATE
+|      DMG07. A visit without a link deletes as before; soft delete (deleted_at)
+|      is an UPDATE and is not affected.
 | 3. dms_registration_consent_guard on trx_rme_registration_consents: DELETE and
 |    TRUNCATE refused; an UPDATE may change only
 |    - the void columns, once, from all-NULL to all-set, never with patient_id;
@@ -33,7 +38,12 @@ use Illuminate\Support\Facades\DB;
 |    - patient_id, only when the transaction has set dms.patient_merge_case_id
 |      (transaction-local) to a merge case that is `merging` with
 |      source -> canonical = OLD -> NEW, or `reversal_required` with
-|      canonical -> source = OLD -> NEW (68jn B). Patient merge sets it in
+|      canonical -> source = OLD -> NEW AND the row listed in that case's
+|      moved_records manifest (tables.trx_rme_registration_consents), 68jn B.
+|      `merging` exists only inside the merge transaction; `reversal_required`
+|      is committed and can last, so the manifest bounds a reversal to exactly
+|      the consents the merge moved: a consent signed for the canonical patient
+|      after the merge is never re-pointed. Patient merge sets the setting in
 |      PatientMergeExecutionService and PatientMergeReversalService.
 |    Evidence refusals are SQLSTATE DMG04, patient_id refusals DMG05. Every other
 |    column, including one added later, is immutable.
@@ -54,6 +64,7 @@ return new class extends Migration
     private const TRIGGERS = [
         'trx_clinic_visits_previsit_consent_insert_guard' => ['trx_clinic_visits', 'BEFORE INSERT', 'FOR EACH ROW EXECUTE FUNCTION dms_previsit_consent_insert_guard()'],
         'trx_clinic_visits_registration_consent_link_guard' => ['trx_clinic_visits', 'BEFORE UPDATE OF registration_consent_id', 'FOR EACH ROW EXECUTE FUNCTION dms_previsit_consent_link_guard()'],
+        'trx_clinic_visits_registration_consent_delete_guard' => ['trx_clinic_visits', 'BEFORE DELETE', 'FOR EACH ROW EXECUTE FUNCTION dms_previsit_consent_link_guard()'],
         'trx_rme_registration_consents_guard' => ['trx_rme_registration_consents', 'BEFORE UPDATE OR DELETE', 'FOR EACH ROW EXECUTE FUNCTION dms_registration_consent_guard()'],
         'trx_rme_registration_consents_guard_trunc' => ['trx_rme_registration_consents', 'BEFORE TRUNCATE', 'FOR EACH STATEMENT EXECUTE FUNCTION dms_registration_consent_guard()'],
         'sys_enforcement_switches_guard' => ['sys_enforcement_switches', 'BEFORE UPDATE OR DELETE', 'FOR EACH ROW EXECUTE FUNCTION dms_enforcement_switch_guard()'],
@@ -125,6 +136,15 @@ return new class extends Migration
             SET search_path = pg_catalog, pg_temp
             AS $$
             BEGIN
+                IF TG_OP = 'DELETE' THEN
+                    IF OLD.registration_consent_id IS NOT NULL THEN
+                        RAISE EXCEPTION USING ERRCODE = 'DMG07',
+                            MESSAGE = format('%s row %s: a visit that consumed registration consent %s is never deleted (policy P1)', TG_TABLE_NAME, OLD.id, OLD.registration_consent_id);
+                    END IF;
+
+                    RETURN OLD;
+                END IF;
+
                 IF NEW.registration_consent_id IS DISTINCT FROM OLD.registration_consent_id THEN
                     RAISE EXCEPTION USING ERRCODE = 'DMG03',
                         MESSAGE = format('%s row %s: registration_consent_id is insert-only (OD-PVC-11)', TG_TABLE_NAME, OLD.id);
@@ -145,6 +165,7 @@ return new class extends Migration
                 merge_status text;
                 merge_source bigint;
                 merge_canonical bigint;
+                merge_moved boolean;
             BEGIN
                 IF TG_OP <> 'UPDATE' THEN
                     RAISE EXCEPTION USING ERRCODE = 'DMG04',
@@ -184,12 +205,17 @@ return new class extends Migration
                             MESSAGE = format('%s row %s: patient_id changes only inside a patient merge or its reversal (68jn B)', TG_TABLE_NAME, OLD.id);
                     END IF;
 
-                    EXECUTE format('SELECT status, source_patient_id, canonical_patient_id FROM %I.trx_patient_merge_cases WHERE id = $1', TG_TABLE_SCHEMA)
-                        INTO merge_status, merge_source, merge_canonical USING merge_setting::bigint;
+                    EXECUTE format(
+                        'SELECT status, source_patient_id, canonical_patient_id,'
+                        ' EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(moved_records::jsonb -> ''tables'' -> %L) = ''array'''
+                        ' THEN moved_records::jsonb -> ''tables'' -> %L ELSE ''[]''::jsonb END) AS moved(id) WHERE moved.id = $2)'
+                        ' FROM %I.trx_patient_merge_cases WHERE id = $1',
+                        TG_TABLE_NAME, TG_TABLE_NAME, TG_TABLE_SCHEMA
+                    ) INTO merge_status, merge_source, merge_canonical, merge_moved USING merge_setting::bigint, OLD.id::text;
 
                     IF NOT COALESCE(
                         (merge_status = 'merging' AND OLD.patient_id = merge_source AND NEW.patient_id = merge_canonical)
-                        OR (merge_status = 'reversal_required' AND OLD.patient_id = merge_canonical AND NEW.patient_id = merge_source),
+                        OR (merge_status = 'reversal_required' AND OLD.patient_id = merge_canonical AND NEW.patient_id = merge_source AND merge_moved),
                         false
                     ) THEN
                         RAISE EXCEPTION USING ERRCODE = 'DMG05',

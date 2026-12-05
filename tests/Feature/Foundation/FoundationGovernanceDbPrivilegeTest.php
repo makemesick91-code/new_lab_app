@@ -278,7 +278,7 @@ it('lists exactly the guard triggers of the migrated schema (review round 1, fin
     sort($live);
     sort($expected);
 
-    expect($expected)->toHaveCount(28)->and($live)->toBe($expected);
+    expect($expected)->toHaveCount(29)->and($live)->toBe($expected);
 })->skip(fn () => DB::connection()->getDriverName() !== 'pgsql', 'needs PostgreSQL as the test database');
 
 it('pins exactly the guard function bodies of the migrated schema (review round 2, N4)', function () {
