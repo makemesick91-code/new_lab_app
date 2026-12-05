@@ -65,6 +65,9 @@ class SatusehatRehearsalService
      * rolled back, so candidate generation, issue sync and the audit row it
      * would write never persist. A savepoint when the caller already holds a
      * transaction. No queue job, event or file write happens in these stages.
+     * PostgreSQL sequences are not transactional: the rolled-back inserts still
+     * advance the id sequences (e.g. trx_satusehat_audit_logs), so id gaps after
+     * a read-only rehearsal are expected and never mean a deleted row.
      *
      * @return array{final_state: string, internal_pipeline_clean: bool, stages: list<array{stage: string, status: string, detail: string}>}
      */

@@ -284,3 +284,29 @@ it('keeps local and testing synthetic fixtures usable: seed, persisted run and p
     expect(DB::table('trx_satusehat_pilot_rehearsal_runs')->where('branch_id', $branch->id)->count())->toBe(2);
     Http::assertNothingSent();
 });
+
+it('keeps the wave dry run write-free in production on the web route and the console, audit row included (review finding 1)', function () {
+    // An existing synthetic pack, so each branch's rehearsal reaches its writes
+    // (rolled back) and the wave-level audit row would otherwise be committed.
+    app(SatusehatSyntheticPilotService::class)->seed(superAdmin());
+    $branch = praRmeBranch();
+    $actor = User::factory()->create();
+    $wave = app(SatusehatRolloutWaveService::class)->createWave(['name' => 'PR-A dry wave'], $actor);
+    app(SatusehatRolloutWaveService::class)->enrollBranch($wave, $branch, $actor);
+    $admin = superAdmin();
+    praAsProduction();
+    $before = praSyntheticCounts();
+
+    $this->actingAs($admin)
+        ->withoutMiddleware(praUntestedMiddleware())
+        ->post(route('satusehat.waves.rehearse', $wave->id))
+        ->assertRedirect();
+
+    $this->artisan('satusehat:multi-branch-rehearse', ['--wave' => $wave->id]);
+
+    $result = app(SatusehatMultiBranchRehearsalService::class)->run($wave, $admin, true);
+    expect($result['dry_run'])->toBeTrue()
+        ->and($result['branch_results'])->toHaveCount(1)
+        ->and(praSyntheticCounts())->toBe($before);
+    Http::assertNothingSent();
+});

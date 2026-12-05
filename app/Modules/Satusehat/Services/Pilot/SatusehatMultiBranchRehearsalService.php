@@ -98,6 +98,22 @@ class SatusehatMultiBranchRehearsalService
             ? self::WAVE_BLOCKED_EXTERNAL_CREDENTIAL
             : self::WAVE_INCOMPLETE;
 
+        // PR-A (review finding 1) — a dry run where synthetic writes are refused
+        // (production) persists nothing, not even this wave-level audit row: the
+        // per-branch dry runs are already rolled back, so a read-only rehearsal is
+        // write-free end to end. A persisted run never reaches here outside
+        // local/testing (refused above).
+        if ($dryRun && ! $this->environmentGuard->writesAllowed()) {
+            return [
+                'wave_id' => (int) $wave->id,
+                'dry_run' => $dryRun,
+                'branch_results' => $results,
+                'all_clean' => $allClean,
+                'final_wave_state' => $finalState,
+                'external_submitted' => false,
+            ];
+        }
+
         $this->audit->log(
             'satusehat_rollout_wave',
             (int) $wave->id,
