@@ -2304,6 +2304,12 @@ return [
         // register write follow the working-branch scope; out of scope answers 404. Selected by the
         // `PatientRegisterBranchIsolation` token in BOTH critical variants.
         'tests/Feature/Patient/PatientRegisterBranchIsolationTest.php',
+        // RME-PREVISIT-CONSENT-GATE-1 PR-D (68jx §4, OD-PVC-10/12) — the General Consent screens:
+        // route permissions, 403 / out-of-branch 404, masked identity only, the exact blocked
+        // message, the Register button, nothing sensitive flashed, PTM screens byte-frozen.
+        // Selected by the existing `FrontOffice` token in BOTH critical variants.
+        'tests/Feature/RME/FrontOfficeRegistrationConsentUiTest.php',
+        'tests/Feature/RME/FrontOfficeRegistrationConsentVisitPanelTest.php',
     ],
 
     /*
