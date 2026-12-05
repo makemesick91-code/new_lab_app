@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Modules\Satusehat\Exceptions\SyntheticRehearsalWriteRefusedException;
 use App\Modules\Satusehat\Models\SatusehatRolloutWave;
 use App\Modules\Satusehat\Services\Pilot\SatusehatMultiBranchRehearsalService;
 use Illuminate\Console\Command;
@@ -39,7 +40,14 @@ class SatusehatMultiBranchRehearseCommand extends Command
         // Dry-run unless --confirm is explicitly passed (write path is guarded).
         $dryRun = ! $this->option('confirm');
 
-        $result = $svc->run($wave, null, $dryRun);
+        try {
+            $result = $svc->run($wave, null, $dryRun);
+        } catch (SyntheticRehearsalWriteRefusedException $e) {
+            // RME-PREVISIT-CONSENT-GATE-1 PR-A — refused before any write.
+            $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
 
         if ($this->option('json')) {
             $this->line(json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
