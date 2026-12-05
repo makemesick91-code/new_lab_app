@@ -24,6 +24,7 @@ use App\Modules\ClinicOversight\Controllers\OversightRefundSettlementController;
 use App\Modules\ClinicOversight\Controllers\OversightZeroValueClosureController;
 use App\Modules\ClinicRoom\Controllers\ClinicRoomController;
 use App\Modules\ClinicVisit\Controllers\ClinicVisitController;
+use App\Modules\Consent\Controllers\RmeRegistrationConsentController;
 use App\Modules\Consent\Controllers\RmeVisitConsentController;
 use App\Modules\Delivery\Controllers\DeliveryController;
 use App\Modules\Doctor\Controllers\DoctorAccountLinkController;
@@ -1426,6 +1427,33 @@ Route::middleware('auth')->prefix('rme')->name('rme.')->group(function () {
         Route::get('consents/{consent}/signature/{kind}', [RmeVisitConsentController::class, 'signature'])
             ->middleware('permission:view_rme_consents|manage_rme_consents')
             ->name('consents.signature');
+
+        /*
+         * RME-PREVISIT-CONSENT-GATE-1 PR-D (68jx §4, OD-PVC-12) — the pre-visit
+         * General Consent ("Persetujuan Umum"), signed at registration before a
+         * visit exists. Route permission first; RmeRegistrationConsentPolicy
+         * (branch scope: 404) and RegistrationConsentServiceInterface decide
+         * again. `{patient}` is a generic name, constrained per route (rule 222
+         * §1.6); `{consent}` is constrained globally (AIR-RMC-37). The image and
+         * every page answer no-store.
+         */
+        Route::get('patients/{patient}/registration-consent/create', [RmeRegistrationConsentController::class, 'create'])
+            ->middleware(['permission:manage_registration_consents', 'cache.headers:private;no_store;max_age=0'])
+            ->where('patient', DatabaseRouteKey::PATTERN)
+            ->name('registration-consents.create');
+        Route::post('patients/{patient}/registration-consent', [RmeRegistrationConsentController::class, 'store'])
+            ->middleware('permission:manage_registration_consents')
+            ->where('patient', DatabaseRouteKey::PATTERN)
+            ->name('registration-consents.store');
+        Route::get('registration-consents/{consent}', [RmeRegistrationConsentController::class, 'show'])
+            ->middleware(['permission:view_registration_consents|manage_registration_consents', 'cache.headers:private;no_store;max_age=0'])
+            ->name('registration-consents.show');
+        Route::get('registration-consents/{consent}/signature', [RmeRegistrationConsentController::class, 'signature'])
+            ->middleware('permission:manage_registration_consents')
+            ->name('registration-consents.signature');
+        Route::post('registration-consents/{consent}/void', [RmeRegistrationConsentController::class, 'void'])
+            ->middleware('permission:void_rme_consents')
+            ->name('registration-consents.void');
 
         /*
          * DMS memo M4.4 / M1.x, PTM PR4 (rule 242) — clinical photos. Three
