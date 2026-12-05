@@ -2,14 +2,18 @@
 
 namespace App\Modules\Consent\Exceptions;
 
+use App\Modules\ClinicVisit\Models\ClinicVisit;
 use App\Modules\Consent\Support\RegistrationConsentStatus;
 use Illuminate\Database\QueryException;
 use Illuminate\Validation\ValidationException;
 
 /**
  * RME-PREVISIT-CONSENT-GATE-1 PR-C — the database guard's refusals (PR-B,
- * SQLSTATE DMG01–DMG06) and the one-consent-one-visit UNIQUE violation, turned
- * into an Indonesian ValidationException on `registration_consent_id`.
+ * SQLSTATE DMG01–DMG07) and the one-consent-one-visit UNIQUE violation, turned
+ * into an Indonesian ValidationException on `registration_consent_id`. DMG07
+ * (a hard delete of a visit that consumed a consent, PR-B review L-1) was added
+ * to PR-B after PR-C branched; the integration maps it with the model's own
+ * message, so no guard refusal reaches a caller as raw database text.
  *
  * The application refuses first; reaching one of these means the database
  * caught what the service did not (a race, or a bypass writer — a stop
@@ -40,6 +44,7 @@ final class RegistrationConsentDatabaseRefusal
         'DMG04' => self::MESSAGE_EVIDENCE_IMMUTABLE,
         'DMG05' => self::MESSAGE_PATIENT_IMMUTABLE,
         'DMG06' => self::MESSAGE_SWITCH,
+        'DMG07' => ClinicVisit::MESSAGE_LINKED_HARD_DELETE,
     ];
 
     private function __construct() {}

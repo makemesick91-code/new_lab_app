@@ -11,7 +11,8 @@
 | the visit with it over HTTP; the visit is linked. Then: the same consent is
 | refused a second time, a consent of another branch is refused, SUSPENDED
 | refuses even a valid consent, the gate off leaves registration unchanged,
-| and the signature image answers 403 to Kasir.
+| the signature image answers 403 to Kasir, and every database guard
+| SQLSTATE (DMG01–DMG07) maps to an Indonesian message.
 |
 | Synthetic template (tests/Fixtures/consent, loaded through a test config
 | override) and synthetic identities only (region code 99 does not exist).
@@ -30,6 +31,7 @@ use App\Modules\Consent\Support\RegistrationConsentStatus;
 use App\Modules\Patient\Models\Patient;
 use App\Modules\Treatment\Models\Treatment;
 use Carbon\Carbon;
+use Illuminate\Database\QueryException;
 
 require_once __DIR__.'/../../Fixtures/consent/previsit-consent-gate-helpers.php';
 
@@ -214,4 +216,25 @@ it('streams the signature to the capture role and answers 403 to Kasir', functio
         ->get(route('rme.registration-consents.show', $consent))
         ->assertOk()
         ->assertDontSee(route('rme.registration-consents.signature', $consent), false);
+});
+
+it('maps every database guard SQLSTATE DMG01 to DMG07, and the UNIQUE violation, to an Indonesian message', function () {
+    $refusal = function (string $state, string $text = 'synthetic') {
+        $pdo = new PDOException($text);
+        $pdo->errorInfo = [$state, null, $text];
+
+        return RegistrationConsentDatabaseRefusal::from(new QueryException('pgsql', 'insert', [], $pdo));
+    };
+
+    foreach (['DMG01', 'DMG02', 'DMG03', 'DMG04', 'DMG05', 'DMG06', 'DMG07'] as $state) {
+        $mapped = $refusal($state);
+        expect($mapped)->not->toBeNull($state)
+            ->and($mapped->errors()['registration_consent_id'][0])->not->toContain('synthetic');
+    }
+
+    expect($refusal('DMG07')->errors()['registration_consent_id'][0])->toBe(ClinicVisit::MESSAGE_LINKED_HARD_DELETE)
+        ->and($refusal('23505', 'trx_clinic_visits_registration_consent_unique')->errors()['registration_consent_id'][0])
+        ->toBe(RegistrationConsentDatabaseRefusal::MESSAGE_USED)
+        ->and($refusal('23505', 'another_index'))->toBeNull()
+        ->and($refusal('42501'))->toBeNull();
 });
