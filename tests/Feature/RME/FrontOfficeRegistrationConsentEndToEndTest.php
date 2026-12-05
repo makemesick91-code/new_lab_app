@@ -28,6 +28,7 @@ use App\Modules\Consent\Exceptions\RegistrationConsentDatabaseRefusal;
 use App\Modules\Consent\Models\RmeRegistrationConsent;
 use App\Modules\Consent\Services\RmeRegistrationConsentService;
 use App\Modules\Consent\Support\RegistrationConsentStatus;
+use App\Modules\Doctor\Models\Doctor;
 use App\Modules\Patient\Models\Patient;
 use App\Modules\Treatment\Models\Treatment;
 use Carbon\Carbon;
@@ -238,3 +239,53 @@ it('maps every database guard SQLSTATE DMG01 to DMG07, and the UNIQUE violation,
         ->and($refusal('23505', 'another_index'))->toBeNull()
         ->and($refusal('42501'))->toBeNull();
 });
+
+it('answers 404 to a Front Office account of another branch and 403 to a Doctor for the signature (review LOW-3)', function () {
+    $consent = frceSignOverHttp($this->fo, $this->patient);
+
+    // Branch B's Front Office holds the capture permission, but the record is
+    // out of its branch: existence must not leak (CG-05).
+    $this->actingAs(frceFrontOffice($this->b))
+        ->get(route('rme.registration-consents.signature', $consent))
+        ->assertNotFound();
+
+    // A Doctor online at the same branch reads the status only (OD-PVC-12).
+    $doctor = rmeMakeDoctorOnline(Doctor::factory()->create(), $this->a);
+    expect($doctor->can(RmeRegistrationConsentService::PERMISSION_VIEW))->toBeTrue()
+        ->and($doctor->can(RmeRegistrationConsentService::PERMISSION_MANAGE))->toBeFalse();
+
+    $this->actingAs($doctor)
+        ->get(route('rme.registration-consents.signature', $consent))
+        ->assertForbidden();
+});
+
+it('disables Register with the right message on the visit form when no working branch can be resolved (review LOW-1, LOW-3)', function (string $switch, string $message, string $notMessage) {
+    pcgFlag(true);
+    if ($switch !== 'INACTIVE') {
+        pcgSwitch($switch);
+    }
+
+    // A registrar with the permissions but no branch of its own and no live
+    // context: BranchContext falls back to the default branch, MAIN, which is
+    // not an RME branch, so the real service refuses the status
+    // (AuthorizationException) and the presenter must fail closed without
+    // failing the page.
+    $registrar = userWith(['view_clinic_visits', 'manage_clinic_visits', 'view_registration_consents', 'manage_registration_consents']);
+    $registrar->forceFill(['branch_id' => null])->save();
+
+    $response = $this->actingAs($registrar->refresh())
+        ->get(route('rme.visits.create', ['patient_id' => $this->patient->id]))
+        ->assertOk()
+        ->assertSee('data-registration-consent-panel', false)
+        ->assertSee('Belum ada persetujuan umum')
+        ->assertDontSee('Persetujuan umum valid. Kunjungan dapat didaftarkan.')
+        ->assertSee($message)
+        ->assertDontSee($notMessage)
+        ->assertDontSee('name="registration_consent_id"', false)
+        ->assertDontSee(FRCE_FULL_NIK);
+
+    expect($response->getContent())->toMatch('/<button\s+type="submit"\s+disabled aria-disabled="true"[^>]*data-register-visit-submit/');
+})->with([
+    'enforced' => ['INACTIVE', RegistrationConsentStatus::BLOCKED_MESSAGE, RegistrationConsentStatus::SUSPENDED_MESSAGE],
+    'suspended' => ['SUSPENDED', RegistrationConsentStatus::SUSPENDED_MESSAGE, RegistrationConsentStatus::BLOCKED_MESSAGE],
+]);
