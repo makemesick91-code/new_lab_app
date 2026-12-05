@@ -6,10 +6,10 @@ kb_updated: 2026-12-06
 
 # RME-PREVISIT-CONSENT-GATE-1 — Pre-visit General Consent gate
 
-> **DRAFT — reconcile with PR-B/PR-C/PR-D before merge.** This record is prepared in PR-E (governance) while PR-B is
-> being implemented in parallel. It records the owner-approved design and the state of the programme on 2026-12-06.
-> Implementation facts (class, table, column, command and flag names; test file names; CI tokens) are design names
-> until the implementing PR lands; sections or rows marked **[DRAFT]** must be reconciled before this PR merges.
+> **Reconciled with the code (2026-12-06).** Prepared in PR-E (governance) and reconciled on the local integration
+> branch `integration/rme-previsit-consent-gate-1`, which combines PR-B, PR-C, PR-D and PR-E. Class, table, column,
+> command, flag and permission names, test files and CI tokens below are the shipped ones. Nothing is pushed, merged,
+> deployed or activated. **DRAFT** remains only where an owner decision is open (OD-PVC-2 wording, emergency SOP).
 
 | Field | Value |
 |---|---|
@@ -100,18 +100,20 @@ The binding text is rule 252. In short:
 | PR | Content | Status (2026-12-06) |
 |---|---|---|
 | **PR-A** | Bypass remediation: SATUSEHAT synthetic writes refused outside local/testing (service, controller default dry run, production button, CLI); smoke seeder refusal + `ClinicalClock`; stress-seed refusal tests | **PR #750 OPEN**, head `8d775e60`, CI pending at a read-only check on 2026-12-06 (re-check before any merge decision). `sprint:scope-audit` NO-GO, accepted by the Owner as disposition S-1 (not a PASS). **Not merged, not deployed** |
-| **PR-B** | Schema + database guards (switch `INACTIVE`): consent table, switch table, link column + partial UNIQUE, three guard functions/triggers, runtime privilege classes, clinical asset-map row, `PatientOwnedRecordRegistry` entry | **[DRAFT]** implementation in progress locally in a parallel session; not pushed |
-| **PR-C** | Domain + gate: model, repository, `RmeRegistrationConsentService`, number generator, policy, `ClinicVisitService` gate, `StoreClinicVisitRequest`, flag (OFF), template (`wording_status=pending`), owner command, read-only check | NOT STARTED (as known at drafting) |
-| **PR-D** | UI + access: routes, controller, FormRequests, views, consent panel, two-step new-patient flow, masked identity, patient-facing capture, `dontFlash`, permission and role seeders | NOT STARTED (as known at drafting) |
-| **PR-E** | Governance: rule 252, the `rme-clinical` index line, this record, capture SOP, activation runbook, SPN4 register entries | **LOCAL DRAFT** (branch `docs/rme-previsit-consent-gate-1-governance`); not pushed |
+| **PR-B** | Schema + database guards (switch `INACTIVE`): consent table, switch table, link column + partial UNIQUE, four guard functions (seven triggers, DMG01–DMG07), runtime privilege classes, clinical asset-map row, `PatientOwnedRecordRegistry` entry, merge re-pointing | **LOCAL**, head `2b6538d1` (two independent review rounds: 0 HIGH, 0 MEDIUM; IR-1 applied); not pushed |
+| **PR-C** | Domain + gate: model, repository, `RmeRegistrationConsentService`, number generator, policy, `ClinicVisitService` gate, `StoreClinicVisitRequest`, flag (OFF), template (`wording_status=pending`), owner command, read-only check | **LOCAL**, head `55881508` (one independent review round: 0 HIGH; fixes applied); not pushed |
+| **PR-D** | UI + access: routes, controller, FormRequests, views, consent panel, two-step new-patient flow, masked identity, patient-facing capture, `dontFlash`, permission and role seeders | **LOCAL**, head `eb1498b7` (one independent review round: 0 HIGH; M-1 = merge order B → C → D); not pushed |
+| **PR-E** | Governance: rule 252, the `rme-clinical` index line, this record, capture SOP, activation runbook, SPN4 register entries | **LOCAL**, head `7abc80d1`, reconciled on the integration branch; not pushed |
+| **Integration** | B → C → D → E merged with `--no-ff`; PR-D stand-ins removed; end-to-end suite on the real service; DMG07 mapped; this reconciliation | **LOCAL** branch `integration/rme-previsit-consent-gate-1`; PostgreSQL 16 focused runs; not pushed |
 
 Each PR: focused tests on PostgreSQL 16, required gates green on the exact candidate SHA (CG-17), new suites selected
 in both critical variants (CG-19), separate owner merge decision. Release only through the signed §6g path (rule 236).
 
-**[DRAFT] CI selection.** The approved plan put the CI tokens `RmeRegistrationConsent` and `PrevisitConsent` (both
-runner variants and `critical_gate_mandatory_suites`) in PR-E. This PR-E draft edits neither the workflow nor
-`config/ci_runner.php`. Reconcile: either each of PR-B/C/D adds the token for its own suites, or PR-E is extended
-under a separate decision. A suite no token selects never runs in CI.
+**CI selection (resolved).** No new token was added and the workflow is unchanged: each suite is named so that an
+EXISTING literal token in both critical runner variants selects it, and each owning PR declares its files in
+`config/ci_runner.php` `critical_gate_mandatory_suites` — `FoundationGovernance` (PR-B schema suite, the three PR-C
+suites), `PatientMerge` (PR-B merge suite), `FrontOffice` (the two PR-D suites and the integration end-to-end suite).
+The planned tokens `RmeRegistrationConsent` / `PrevisitConsent` are not used.
 
 ## 5. Ten-step tracker
 
@@ -119,7 +121,7 @@ under a separate decision. A suite no token selects never runs in CI.
 |---|---|---|---|
 | 1 | Requirements acceptance | DONE (declared) | OD-PVC-APPROVE-1 rev.1 opening clause, received 2026-12-05 22:27:27 WITA; signature not inspected |
 | 2 | Architecture approval | DONE (declared) | rev.1 (a) + safeguards A–D change note + AM-1, same record |
-| 3 | Implementation | OPEN | PR-A open; PR-B in progress; PR-C/PR-D not started |
+| 3 | Implementation | OPEN | PR-A open; PR-B, PR-C, PR-D and PR-E complete locally and combined on the local integration branch; nothing pushed |
 | 4 | Automated tests | OPEN | §7 matrix |
 | 5 | Security review | OPEN | PR-A reviewed (three independent read-only rounds); PR-B…D pending |
 | 6 | CI PASS | OPEN | none on a candidate SHA yet |
@@ -157,8 +159,14 @@ evidence (screenshot with identity masked, consent number, visit number, WITA ti
 ## 7. Test traceability T01–T53
 
 Sources: requirement audit §9 (T01–T32), decision package §6 (T33–T41), safeguards addendum (T42–T53). PostgreSQL 16;
-synthetic fixtures; CI and local only, never against production. "PR" = the PR that owns the test. **[DRAFT]** — test
-file names are fixed by the owning PR; reconcile this table before merge.
+synthetic fixtures; CI and local only, never against production. "PR" = the PR that owns the test. Suites (under
+`tests/Feature/`): **B** = `Foundation/FoundationGovernancePrevisitConsentGateSchemaTest.php` and
+`PatientMerge/PatientMergeRegistrationConsentTest.php`; **C** = `Foundation/FoundationGovernancePrevisitConsentGate`
+`ServiceTest.php`, `…RegistrationTest.php`, `…CommandsTest.php` (test names carry the T-numbers); **D** =
+`RME/FrontOfficeRegistrationConsentUiTest.php`, `RME/FrontOfficeRegistrationConsentVisitPanelTest.php`; integration =
+`RME/FrontOfficeRegistrationConsentEndToEndTest.php` (automated analogues of U1–U3, U5 and U14 plus the Kasir signature
+403, on the real service; never UAT evidence); **A** =
+PR #750's suites.
 
 | # | Case | Expect | PR |
 |---|---|---|---|
@@ -185,7 +193,7 @@ file names are fixed by the owning PR; reconcile this table before merge.
 | T21 | Duplicate submit | one visit; second refused | C |
 | T22 | Forced failure after validation | no visit; consent not consumed | C |
 | T23 | Historical visits (NULL link) | readable, payable, PTM unchanged; never shown as compliant | C |
-| T24 | Pre-activation `registered`/`waiting` visit at activation | **[DRAFT]** re-scoped: the original case ("blocked at Mulai Pemeriksaan until consent") predates amended OD-PVC-7, under which activation is refused while such a visit exists (T52); reconcile which assertion PR-C keeps | C |
+| T24 | Pre-activation `registered`/`waiting` visit at activation | re-scoped under amended OD-PVC-7: activation is refused while such a visit exists (T52, Commands suite); PR-C keeps the other half — a pre-gate visit (NULL link) stays readable but cannot start "Mulai Pemeriksaan" while the gate binds (test "T23 T24 OD-PVC-7", Registration suite) | C |
 | T25 | No publication field; PTM clause 8 TIDAK still treats and pays | pass | C |
 | T26 | Doctor flow Mulai → PTM → countersign → RME → Selesai | unchanged | C |
 | T27 | General Consent voided after registration | "Mulai Pemeriksaan" refused | C |
@@ -248,8 +256,8 @@ WITA day; enforced in the service and the database; tested on PostgreSQL 16; act
 
 ## 10. Holds
 
-Production `fd517f34`. Flag `rme.previsit_consent_gate` does not exist yet (planned OFF). Database enforcement
-`INACTIVE` (not yet built). General Consent wording PENDING (OD-PVC-2). Emergency SOP PENDING. M4.4 DEPLOYED,
+Production `fd517f34`. Flag `rme.previsit_consent_gate` exists only in local code (default OFF), not on production.
+Database enforcement exists only in local code (switch row absent = `INACTIVE`), not on production. General Consent wording PENDING (OD-PVC-2). Emergency SOP PENDING. M4.4 DEPLOYED,
 INACTIVE. R6-C2 / R6-D BLOCKED. Full Suite DEFERRED. BC/DR 0/8. **SPN4 Pilot NO-GO.**
 
 ## 11. Progress report (rule 251)

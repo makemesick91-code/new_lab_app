@@ -6,12 +6,11 @@ kb_updated: 2026-12-06
 
 # Runbook — Pre-visit General Consent gate: activation, suspension, rollback
 
-> **DRAFT — reconcile with PR-B/PR-C/PR-D before merge.** This runbook describes the owner-approved design of
-> RME-PREVISIT-CONSENT-GATE-1 (rule 252). On the base branch at the time of writing, **none of the commands, tables or
-> flags below exists yet**: PR-B (schema and database guards), PR-C (domain, gate, owner command, check) and PR-D (UI,
-> permissions) are not merged. Command names, options, the flag's environment key and the expected output lines are
-> design names marked **[DRAFT]**; the implementing PR replaces them with the shipped values. **Nothing in this
-> runbook is authorised by being written down.** Every step in §3–§6 needs its own explicit owner decision (CG-22).
+> **Reconciled with the code (2026-12-06).** The commands, options, flag key, environment key and output lines below
+> are the ones shipped by PR-B (schema and database guards), PR-C (domain, gate, owner command, check) and PR-D (UI,
+> permissions), as combined on the local integration branch; none is merged or deployed yet, so they do not exist on
+> production. **DRAFT** remains only on the emergency SOP (below) and on the OD-PVC-2 wording (AP-1). **Nothing in
+> this runbook is authorised by being written down.** Every step in §3–§6 needs its own explicit owner decision (CG-22).
 
 **Sprint:** [RME-PREVISIT-CONSENT-GATE-1](../sprints/rme-previsit-consent-gate-1.md).
 **Rule:** `.cursor/rules/252-rme-previsit-general-consent-gate.mdc`.
@@ -25,8 +24,8 @@ write-frozen legacy host. Never an interactive REPL on production (CG-14).
 
 | Control | Where | Who changes it | Default |
 |---|---|---|---|
-| Flag `rme.previsit_consent_gate` | config, read through `FeatureFlagService`; environment override captured at config build (CG-08). Environment key **[DRAFT]** `FEATURE_RME_PREVISIT_CONSENT_GATE` | Owner, by editing the environment file and rebuilding the config cache as the runtime user | OFF |
-| Switch row `previsit_consent_gate` in `sys_enforcement_switches` | database, read by the application and by the database insert guard | Owner only, through the owner command **[DRAFT]** `rme:previsit-consent-gate:enforce` (dry run, then `--apply`) over the owner connection | `INACTIVE` |
+| Flag `rme.previsit_consent_gate` | config, read through `FeatureFlagService`; environment override captured at config build (CG-08). Environment key `FEATURE_RME_PREVISIT_CONSENT_GATE` | Owner, by editing the environment file and rebuilding the config cache as the runtime user | OFF |
+| Switch row `previsit_consent_gate` in `sys_enforcement_switches` | database, read by the application and by the database insert guard | Owner only, through the owner command `rme:previsit-consent-gate:enforce` (dry run, then `--apply --actor=<id>`) over the owner connection `pgsql_migrate` | `INACTIVE` |
 
 | Switch | Flag | Result |
 |---|---|---|
@@ -72,33 +71,47 @@ Any failure is a NO-GO for the step that follows.
 
 ## 3. Activation (owner; order is mandatory: switch, then flag)
 
-**A1 — switch dry run [DRAFT command].**
+Options of the owner command: `--state=ACTIVE|SUSPENDED` (never `INACTIVE`), `--reason=` (10–1000 characters),
+`--activation-ref=` (optional owner decision reference), `--actor=` (id of an active user account; **required with
+`--apply`**, so the audit row names who changed the switch), `--apply` (without it nothing is written). With `--apply`
+it writes the switch row and an append-only audit row in one transaction over the owner connection `pgsql_migrate`, and
+refuses if that connection is not configured. Exit 0 on a dry run, "no change" or an apply; exit 1 on any `REFUSED:`
+line.
+
+**A1 — switch dry run.**
 
 ```bash
-php artisan rme:previsit-consent-gate:enforce --state=ACTIVE --reason="<owner decision ref>"
+php artisan rme:previsit-consent-gate:enforce --state=ACTIVE --reason="<owner decision ref>" --activation-ref="<owner decision ref>"
 ```
 
-Expect a dry-run report: current state `INACTIVE`, open `registered`/`waiting` visits = 0, template wording approved,
-"no change written". Anything else → STOP.
+Expect, exit 0: `Switch previsit_consent_gate: INACTIVE -> ACTIVE`, `General Consent wording activatable: yes`,
+`Open queue (registered/waiting) at RME branches: 0`, `DRY RUN: nothing written.` Any `REFUSED:` line → STOP.
 
-**A2 — switch apply [DRAFT command].**
+**A2 — switch apply.**
 
 ```bash
-php artisan rme:previsit-consent-gate:enforce --state=ACTIVE --reason="<owner decision ref>" --apply
+php artisan rme:previsit-consent-gate:enforce --state=ACTIVE --reason="<owner decision ref>" --activation-ref="<owner decision ref>" --actor=<owner account id> --apply
 ```
 
-From this moment the database refuses a consent-less visit insert, and the application reads the switch as enforcing.
+Expect, exit 0: `APPLIED: previsit_consent_gate INACTIVE -> ACTIVE (audited).` The queue is counted again under a
+write lock in the same transaction. From this moment the database refuses a consent-less visit insert (SQLSTATE
+DMG02), and the application reads the switch as enforcing.
 
 **A3 — flag ON.** Set the flag's environment key to `true` in the environment file; re-assert the file's ownership and
 mode required by CG-15; rebuild the config cache **as the runtime user**. Never edit the deployed code tree.
 
-**A4 — check [DRAFT command].**
+**A4 — check.**
 
 ```bash
 php artisan foundation:previsit-consent-gate-check
 ```
 
-PASS = exit 0, flag ON, switch `ACTIVE`, zero anomalies. Exit non-zero → §5 stop conditions.
+Read-only (a READ ONLY transaction, rolled back); `--json` prints the same report as JSON. PASS = exit 0 with
+`Flag rme.previsit_consent_gate: ON`, `Switch previsit_consent_gate: ACTIVE`, `Consistency: CONSISTENT_ON`, zero
+visits without consent, zero mismatches, zero evidence failures, and `OK: no drift, no anomaly.` Any `FINDING:` line
+(for example `DRIFT_FLAG_OFF_SWITCH_ACTIVE`, `ENFORCED_WITHOUT_APPROVED_WORDING`,
+`VISITS_WITHOUT_CONSENT_AFTER_ACTIVATION`, `CONSENT_VISIT_MISMATCH`, `EVIDENCE_VERIFICATION_FAILED`) and exit 1 →
+§5 stop conditions.
 
 **A5 — smoke (rule 221).** With a dedicated test identity only: register without consent → refused with the block
 message; sign → register → linked. Never a real patient. Record in WITA.
@@ -112,14 +125,17 @@ all new visit registrations.** It never reopens registration without consent.
 cache as the runtime user. With the switch still `ACTIVE` the gate stays on (fail closed); no consent-less window
 opens.
 
-**R2 — switch dry run, then apply [DRAFT command].**
+**R2 — switch dry run, then apply.**
 
 ```bash
 php artisan rme:previsit-consent-gate:enforce --state=SUSPENDED --reason="<incident ref, ≥ 10 characters>"
-php artisan rme:previsit-consent-gate:enforce --state=SUSPENDED --reason="<incident ref, ≥ 10 characters>" --apply
+php artisan rme:previsit-consent-gate:enforce --state=SUSPENDED --reason="<incident ref, ≥ 10 characters>" --actor=<owner account id> --apply
 ```
 
-**R3 — check.** `foundation:previsit-consent-gate-check` reports `SUSPENDED`, consistent. Every registration attempt
+`SUSPENDED` is always allowed (no wording or queue precondition). From then on the database refuses every visit insert
+(SQLSTATE DMG01) and the service refuses with the suspension message.
+
+**R3 — check.** `foundation:previsit-consent-gate-check` reports `Switch previsit_consent_gate: SUSPENDED` and, with the flag OFF, `Consistency: SUSPENDED` (flag ON while suspended is `DRIFT_FLAG_ON_SWITCH_SUSPENDED`). Every registration attempt
 is refused (verify with a test identity only).
 
 **R4 — record.** Incident, reason, actor, WITA time. Signed consents, visit links and audit rows are **never removed**.

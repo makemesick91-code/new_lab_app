@@ -6,16 +6,16 @@ kb_updated: 2026-12-06
 
 # SOP — Pengambilan Persetujuan Umum (General Consent) sebelum pendaftaran kunjungan
 
-> **DRAFT — reconcile with PR-B/PR-C/PR-D before merge.** Dokumen ini menjelaskan desain yang telah disetujui Owner
-> untuk RME-PREVISIT-CONSENT-GATE-1 (rule 252). Fitur ini **belum** diimplementasikan di cabang dasar, belum
-> di-deploy, dan **belum aktif**. Nama tombol, label layar, dan pesan di bawah adalah rancangan; PR-D menetapkan teks
-> final dan memperbarui SOP ini. Teks Persetujuan Umum (OD-PVC-2) masih **TERBUKA**; SOP ini tidak memuat dan tidak
-> boleh dianggap memuat teks klinis.
+> **Disesuaikan dengan kode (2026-12-06).** Nama tombol, label layar, dan pesan di bawah adalah teks yang dikirim
+> PR-C/PR-D (cabang integrasi lokal). Fitur ini **belum** di-merge, belum di-deploy, dan **belum aktif**. **DRAFT**
+> tersisa pada: teks Persetujuan Umum (OD-PVC-2, masih **TERBUKA**; SOP ini tidak memuat dan tidak boleh dianggap
+> memuat teks klinis), SOP darurat (OD-PVC-5, **PENDING**), dan skrip penolakan klinik.
 
 **Sprint:** RME-PREVISIT-CONSENT-GATE-1 — [sprint record](../sprints/rme-previsit-consent-gate-1.md).
 **Aturan:** `.cursor/rules/252-rme-previsit-general-consent-gate.mdc`.
-**Berlaku untuk:** Front Office, Admin Klinik, Supervisor RME (cadangan) di cabang RME. **Tidak** untuk Dokter atau
-Kasir (OD-PVC-12, rancangan).
+**Berlaku untuk:** Front Office, Admin Klinik, Supervisor RME (izin `manage_registration_consents`) di cabang RME.
+Kasir dan Dokter hanya melihat status dan dokumen (izin `view_registration_consents`), **tanpa** gambar tanda tangan
+(OD-PVC-12). Pembatalan (void) hanya oleh Supervisor RME (`void_rme_consents`), tidak oleh akun yang mencatatnya.
 **Status klinis:** draf untuk ditinjau Clinic Management dan Clinical Lead sebelum aktivasi.
 
 ---
@@ -43,15 +43,18 @@ Kasir (OD-PVC-12, rancangan).
 4. **Pilih penanda tangan.**
    - Pasien sendiri: hanya bila pasien berusia ≥ 18 tahun pada hari ini. Pasien tanpa tanggal lahir harus dilengkapi
      tanggal lahirnya dulu (sistem menolak).
-   - Anak di bawah umur atau pasien yang tidak dapat menandatangani: pilih hubungan (wali, orang tua, pasangan, …),
-     isi nama penanda tangan dan dasar kewenangan wali; nomor identitas penanda tangan bila tersedia.
+   - Anak di bawah umur atau pasien yang tidak dapat menandatangani: pilih hubungan ("Istri", "Suami", "Anak",
+     "Ayah", "Ibu", "Wali (kuasa hukum)"), isi nama penanda tangan; untuk wali isi juga "Dasar kewenangan wali"; nomor
+     identitas penanda tangan bila tersedia (tidak pernah ditampilkan utuh, tidak disimpan di sesi).
 5. **Serahkan tablet ke pasien** (mode menghadap pasien). Pasien (atau wali) membaca seluruh teks di layar; berikan
    salinan cetak bila diminta.
 6. **Pasien menandatangani sendiri.** Petugas **tidak pernah** menyentuh kanvas. Bila tersentuh tidak sengaja:
    hapus dan ulangi.
-7. **Konfirmasi.** Pasien mencentang konfirmasi telah membaca; petugas menekan "Simpan". Layar menampilkan nomor
-   persetujuan dan status "Persetujuan umum valid (berlaku hari ini)".
-8. **Daftarkan kunjungan.** Tombol pendaftaran aktif hanya dengan persetujuan yang valid; server tetap memeriksa ulang.
+7. **Konfirmasi.** Pasien mencentang konfirmasi telah membaca; petugas menekan "Simpan Persetujuan Umum". Layar
+   menampilkan "Persetujuan umum tersimpan dengan nomor …", status "Persetujuan umum valid", dan tombol
+   "Lanjut daftarkan kunjungan".
+8. **Daftarkan kunjungan.** Di "Daftar Kunjungan Baru", tombol "Daftarkan" aktif hanya dengan persetujuan yang valid;
+   server tetap memeriksa ulang.
    Bila sistem menolak, bacakan pesannya kepada pasien:
    "Pendaftaran kunjungan tidak dapat dilakukan karena pasien belum menandatangani formulir persetujuan yang
    diwajibkan."
