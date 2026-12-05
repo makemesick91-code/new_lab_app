@@ -202,6 +202,7 @@ classification feature (rule 221 §19 forbids one). The database stays **TESTING
 | **A-1** | Doctor access and UAT devices | UAT only on dedicated non-operational devices, with a 1:1 test doctor account. **If a trusted Android device is needed, D4 (CC1 §10.7) must PASS.** Enforcement is not weakened (global OFF, `global_permitted` false). Frozen clinic devices are not used | Mode set, and D4 PASS where needed |
 | **O-1** | Operational readiness | The eight read-only VPS checks at baseline; backup verified; code rollback; monitoring without new ERROR lines | Baseline |
 | **O-2** | Release, only if runtime changes | PR CI with the critical tests run; dispatch on the tip; installed-guard replay PASS; contract 3; `verify` → `DEPLOY RUNNER OK` | Release verified |
+| **C-2** | RME-PREVISIT-CONSENT-GATE-1: no clinical visit without a valid pre-visit General Consent (P0). Added 2026-12-05; source: Owner approval, pack 68jo. Record: [rme-previsit-consent-gate-1](rme-previsit-consent-gate-1.md) | Ten-step tracker (requirements … Owner acceptance); rule 252 | 10/10, including activation and Owner acceptance |
 
 **CC1 items that do not block:**
 - D5 for TLK1, LDK2 and ATG3;
@@ -229,6 +230,7 @@ All criteria start as NOT RUN.
 | **AT-6** | DEVFLOW GO with `--manifest=.sprint/dms-spn4-ready-pilot-1.yml`; Full Suite DEFERRED (CG-18) |
 | **AT-7** | For every runtime change: PR CI with the critical tests run, dispatch, guard replay, and a verified release (O-2) |
 | **AT-8** | O-1 PASS (VPS baseline, backup, smoke) |
+| **AT-9** | No clinical visit can be created without a valid, patient- or guardian-signed General Consent of the same WITA day; enforced in the service and the database; tested on PostgreSQL 16; activated; Owner-accepted. Added 2026-12-05; source: Owner approval, pack 68jo |
 | **AO-1** | §0.8 transition plan approved (D-1); D-2 PASS |
 | **AO-2** | C-1 (D5 for SPN4) recorded |
 | **AO-3** | A-1: doctor access mode, dedicated devices, 1:1 test account, and D4 where needed |
@@ -1928,6 +1930,29 @@ Full Suite run.
   (environmental WARN).
 
 **Full Suite:** deferred (CG-18), not passed.
+
+### 13.21 C-2 / AT-9 — RME-PREVISIT-CONSENT-GATE-1 added to the register (2026-12-05)
+
+Source: Owner approval, pack 68jo (OD-PVC-APPROVE-1 rev.1, declared 2026-12-05 22:25 WITA, received 22:27:27 WITA;
+the physical signature was not inspected). Append-only: every earlier row and figure in this document stays as
+recorded; the revised denominators apply from 2026-12-05.
+
+| Metric | Before | From 2026-12-05 | Change |
+|---|---|---|---|
+| SPN4 blockers | 7/13 | 7/14 | + C-2, OPEN |
+| SPN4 pilot acceptance | 7/15 | 7/16 | + AT-9, NOT MET |
+| RME Fast-Track | 12/21 | 12/22 | + RME-PREVISIT-CONSENT-GATE-1 |
+| Internal Memo | 20/20/17/14/3 of 20 | unchanged | not a memo item |
+| RME-PREVISIT-CONSENT-GATE-1 | 0/10 | 2/10 | steps 1–2 (declared) |
+
+| Item | Status (2026-12-06) |
+|---|---|
+| C-2 | OPEN — 2/10; PR-A #750 open (not merged, not deployed); PR-B…PR-E local; OD-PVC-2 wording OPEN (target 2026-12-07); emergency SOP PENDING |
+| AT-9 | NOT MET |
+| Pilot | NO-GO |
+
+Sprint record: [rme-previsit-consent-gate-1](rme-previsit-consent-gate-1.md). Rule:
+`.cursor/rules/252-rme-previsit-general-consent-gate.mdc`.
 
 ## Annex A — Supplementary query pack R1-S (read-only; owner-run as the application login role)
 
