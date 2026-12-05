@@ -38,6 +38,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Tests\Support\Database\AppendOnlyOwnerWrite;
 
 require_once __DIR__.'/../../Fixtures/consent/previsit-consent-gate-helpers.php';
 
@@ -234,13 +235,14 @@ it('T10 refuses a consent whose signature file is missing or altered, or whose d
     match ($tamper) {
         'missing file' => ClinicalEvidenceStorage::disk()->delete($path),
         'altered file' => ClinicalEvidenceStorage::disk()->put($path, ClinicalEvidenceStorage::disk()->get($path).'x'),
-        // Simulates a writer with owner rights (before R6-D the runtime could):
-        // the guard trigger is disabled inside this test's transaction only.
-        'altered document' => (function () use ($consent): void {
-            DB::statement('ALTER TABLE trx_rme_registration_consents DISABLE TRIGGER trx_rme_registration_consents_guard');
-            DB::table('trx_rme_registration_consents')->where('id', $consent->id)->update(['consenter_name' => 'Nama Diubah']);
-            DB::statement('ALTER TABLE trx_rme_registration_consents ENABLE TRIGGER trx_rme_registration_consents_guard');
-        })(),
+        // Simulates a writer with owner rights (before R6-D the runtime could),
+        // through the rule 248 test-owner helper, inside the test transaction.
+        'altered document' => AppendOnlyOwnerWrite::update(
+            DB::connection(),
+            'trx_rme_registration_consents',
+            fn ($q) => $q->where('id', $consent->id),
+            ['consenter_name' => 'Nama Diubah'],
+        ),
     };
 
     expect(pcgrRefusal(fn () => pcgRegister($this->a, $this->patient, $this->fo, $consent->id)))
@@ -434,7 +436,17 @@ it('B1 refuses a hard delete of a linked visit through every Eloquent path; soft
 |--------------------------------------------------------------------------
 */
 
-it('T20 serialises two sessions on one consent: the row lock holds the second, the UNIQUE index refuses it', function () {
+/*
+| T20 proves the DATABASE PRIMITIVES the service relies on, with two real
+| PostgreSQL sessions: the consent row lock the service takes (FOR UPDATE)
+| holds a second session, a second visit on the same consent waits on the
+| partial UNIQUE index and is then refused with 23505, which maps to the
+| Indonesian "already used" refusal. Two concurrent ClinicVisitService::create()
+| calls are not run: one PHP process cannot hold one call open inside its
+| transaction while a second blocks on the lock (the second would block the
+| test itself). The service's own lock statement is the one used here.
+*/
+it('T20 database primitives: the consent row lock holds a second session, and the UNIQUE index refuses its visit with 23505 (mapped)', function () {
     $base = config('database.connections.'.config('database.default'));
     config()->set('database.connections.pcgr_writer', $base);
     config()->set('database.connections.pcgr_probe', $base);
@@ -444,6 +456,7 @@ it('T20 serialises two sessions on one consent: the row lock holds the second, t
     $p = DB::connection('pcgr_probe');
     $suffix = substr(uniqid(), -6);
     $ids = [];
+    $bodyPassed = false;
 
     try {
         // Committed synthetic rows (the test transaction of the default connection is invisible to other sessions).
@@ -504,25 +517,47 @@ it('T20 serialises two sessions on one consent: the row lock holds the second, t
             ->and((string) $duplicate->errorInfo[0])->toBe('23505')
             ->and(RegistrationConsentDatabaseRefusal::from($duplicate)?->errors())->toBe(['registration_consent_id' => [RegistrationConsentDatabaseRefusal::MESSAGE_USED]])
             ->and($p->table('trx_clinic_visits')->where('registration_consent_id', $ids['consent'])->count())->toBe(1);
+
+        $bodyPassed = true;
     } finally {
         if ($w->transactionLevel() > 0) {
             $w->rollBack();
         }
 
-        // Cleanup of committed synthetic rows. The consent guard refuses DELETE by
-        // design, so it is disabled for this one statement inside a transaction.
-        $w->transaction(function () use ($w, $ids): void {
-            $w->table('trx_clinic_visits')->where('patient_id', $ids['patient'] ?? 0)->delete();
-            $w->statement('ALTER TABLE trx_rme_registration_consents DISABLE TRIGGER trx_rme_registration_consents_guard');
-            $w->table('trx_rme_registration_consents')->where('id', $ids['consent'] ?? 0)->delete();
-            $w->statement('ALTER TABLE trx_rme_registration_consents ENABLE TRIGGER trx_rme_registration_consents_guard');
-            $w->table('mst_patients')->where('id', $ids['patient'] ?? 0)->delete();
-            $w->table('users')->where('id', $ids['user'] ?? 0)->delete();
-            $w->table('mst_branches')->where('id', $ids['branch'] ?? 0)->delete();
-        });
+        // Cleanup of the committed synthetic rows, each step on its own so one
+        // failure never skips the others. The guarded tables go through the rule
+        // 248 test-owner helper (the guards refuse DELETE by design).
+        $failures = [];
+        $steps = [
+            'visits' => fn () => AppendOnlyOwnerWrite::delete($w, 'trx_clinic_visits', fn ($q) => $q->where('patient_id', $ids['patient'] ?? 0)),
+            'consent' => fn () => AppendOnlyOwnerWrite::delete($w, 'trx_rme_registration_consents', fn ($q) => $q->where('id', $ids['consent'] ?? 0)),
+            'patient' => fn () => $w->table('mst_patients')->where('id', $ids['patient'] ?? 0)->delete(),
+            'user' => fn () => $w->table('users')->where('id', $ids['user'] ?? 0)->delete(),
+            'branch' => fn () => $w->table('mst_branches')->where('id', $ids['branch'] ?? 0)->delete(),
+        ];
+
+        foreach ($steps as $step => $cleanup) {
+            try {
+                $cleanup();
+            } catch (Throwable $e) {
+                $failures[] = $step.': '.$e->getMessage();
+            }
+        }
+
+        // Nothing may be left behind.
+        $left = $ids === [] ? 0 : $w->table('trx_rme_registration_consents')->where('id', $ids['consent'] ?? 0)->count()
+            + $w->table('trx_clinic_visits')->where('patient_id', $ids['patient'] ?? 0)->count()
+            + $w->table('mst_patients')->where('id', $ids['patient'] ?? 0)->count()
+            + $w->table('mst_branches')->where('id', $ids['branch'] ?? 0)->count();
 
         DB::purge('pcgr_writer');
         DB::purge('pcgr_probe');
+
+        // Report a cleanup failure only when the test body itself passed, so an
+        // original failure is never masked by its cleanup.
+        if (($failures !== [] || $left !== 0) && $bodyPassed) {
+            throw new RuntimeException('T20 cleanup left committed rows behind: '.implode('; ', $failures).' (rows left: '.$left.')');
+        }
     }
 });
 

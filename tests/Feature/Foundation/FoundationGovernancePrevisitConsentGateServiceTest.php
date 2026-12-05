@@ -28,10 +28,12 @@ use App\Modules\Consent\Policies\RmeRegistrationConsentPolicy;
 use App\Modules\Consent\Services\RmeRegistrationConsentService;
 use App\Modules\Consent\Support\RegistrationConsentDocument;
 use App\Modules\Consent\Support\RegistrationConsentStatus;
+use App\Modules\Doctor\Models\Doctor;
 use App\Modules\DoctorDevice\Models\DoctorDevice;
 use App\Modules\FrontOfficeDevice\Services\FrontOfficeBranchDeviceLockService;
 use App\Modules\LabOrder\Models\AuditLog;
 use App\Modules\Prescription\Models\RmePrescription;
+use App\Modules\RME\Models\PatientDoctorAssignment;
 use App\Support\Storage\ClinicalEvidenceStorage;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -474,7 +476,8 @@ it('T44 T45 refuses the void from in_progress onward and records a discrepancy e
     $visit->forceFill(['status' => $status])->save();
 
     expect(pcgsMessage(fn () => app(RmeRegistrationConsentService::class)->void($consent, userInRole('Supervisor RME'), 'Pasien menarik persetujuan (sintetis).'), 'consent'))
-        ->toBe(RmeRegistrationConsentService::MESSAGE_VOID_WINDOW)
+        // L-2 — a cancelled visit gets its own, accurate refusal.
+        ->toBe($status === ClinicVisit::STATUS_CANCELLED ? RmeRegistrationConsentService::MESSAGE_VOID_CANCELLED : RmeRegistrationConsentService::MESSAGE_VOID_WINDOW)
         ->and($consent->fresh()->isVoided())->toBeFalse();
 
     $event = AuditLog::query()->where('action', RmeRegistrationConsentService::AUDIT_DISCREPANCY)->sole();
@@ -607,4 +610,72 @@ it('isGateEnforced is read-only and follows the effective rule', function () {
     pcgFlag(false);
     pcgSwitch('SUSPENDED');
     expect(pcgService()->isGateEnforced())->toBeTrue();
+});
+
+/*
+|--------------------------------------------------------------------------
+| Review round 1 (L-1, L-3, L-6)
+|--------------------------------------------------------------------------
+*/
+
+it('L-1 voids a consent whose consuming visit was soft-deleted with a definite answer, never a retry loop', function () {
+    pcgFlag(true);
+    $supervisor = userInRole('Supervisor RME');
+
+    $registered = pcgSign($this->patient, $this->fo);
+    pcgRegister($this->a, $this->patient, $this->fo, $registered->id)->delete();
+
+    expect(app(RmeRegistrationConsentService::class)->void($registered, $supervisor, 'Kunjungan terhapus, persetujuan dibatalkan.')->isVoided())->toBeTrue();
+
+    $cancelled = pcgSign($this->patient, $this->fo);
+    $visit = pcgRegister($this->a, $this->patient, $this->fo, $cancelled->id);
+    pcgVisits()->transitionStatus($visit, ClinicVisit::STATUS_CANCELLED, $this->fo);
+    $visit->fresh()->delete();
+
+    expect(pcgsMessage(fn () => app(RmeRegistrationConsentService::class)->void($cancelled, $supervisor, 'Kunjungan terhapus, persetujuan dibatalkan.'), 'consent'))
+        ->toBe(RmeRegistrationConsentService::MESSAGE_VOID_CANCELLED);
+});
+
+it('L-3 counts a manual, shared or reassigned doctor assignment of the visit as an artefact, the automatic one not', function () {
+    pcgFlag(true);
+    $consent = pcgSign($this->patient, $this->fo);
+    $visit = pcgRegister($this->a, $this->patient, $this->fo, $consent->id);
+    $doctor = Doctor::factory()->create();
+    $row = fn (string $type) => [
+        'patient_id' => $this->patient->id, 'doctor_id' => $doctor->id, 'branch_id' => $this->a->id,
+        'source_visit_id' => $visit->id, 'assigned_by' => $this->fo->id, 'assigned_at' => now(),
+        'assignment_type' => $type, 'created_at' => now(), 'updated_at' => now(),
+    ];
+    $service = app(RmeRegistrationConsentService::class);
+    $key = 'trx_rme_patient_doctor_assignments.source_visit_id';
+
+    DB::table('trx_rme_patient_doctor_assignments')->insert($row(PatientDoctorAssignment::TYPE_AUTO_VISIT));
+    expect($service->visitArtefactSummary((int) $visit->id)['counts'])->not->toHaveKey($key);
+
+    DB::table('trx_rme_patient_doctor_assignments')->insert(array_merge($row(PatientDoctorAssignment::TYPE_MANUAL), ['unassigned_at' => now()]));
+    expect($service->visitArtefactSummary((int) $visit->id)['counts'][$key] ?? null)->toBe(1);
+
+    // And the cancel of its voided-consent visit is refused for it.
+    $service->void($consent, userInRole('Supervisor RME'), 'Ketidaksesuaian pemberi persetujuan (sintetis).');
+    expect(pcgsMessage(fn () => pcgVisits()->transitionStatus($visit->fresh(), ClinicVisit::STATUS_CANCELLED, $this->fo), 'status'))
+        ->toBe(RmeRegistrationConsentService::MESSAGE_CANCEL_WITH_ARTEFACTS);
+});
+
+it('L-6 record abilities and the service enforce the patient scope as well as the branch', function () {
+    $consent = pcgSign($this->patient, $this->fo);
+    $supervisor = userInRole('Supervisor RME');
+    $policy = new RmeRegistrationConsentPolicy;
+
+    expect(Gate::forUser($this->fo)->allows('view', $consent))->toBeTrue();
+
+    // The patient leaves every selectable scope (merged into another record).
+    $this->patient->forceFill(['merged_into_patient_id' => pcgPatient($this->a, ['ktp_number' => null])->id])->save();
+    $consent = $consent->fresh();
+
+    expect($policy->view($this->fo, $consent)->status())->toBe(404)
+        ->and($policy->viewSignature($this->fo, $consent)->status())->toBe(404)
+        ->and($policy->void($supervisor, $consent)->status())->toBe(404)
+        ->and(fn () => pcgService()->signaturePng($consent, $this->fo))->toThrow(AuthorizationException::class)
+        ->and(fn () => pcgService()->void($consent, $supervisor, 'Alasan pembatalan sintetis.'))->toThrow(AuthorizationException::class)
+        ->and($consent->fresh()->isVoided())->toBeFalse();
 });

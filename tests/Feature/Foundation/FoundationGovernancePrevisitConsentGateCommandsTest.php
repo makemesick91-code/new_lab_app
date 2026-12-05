@@ -20,10 +20,12 @@
 use App\Modules\ClinicVisit\Models\ClinicVisit;
 use App\Modules\Consent\Models\RmeRegistrationConsent;
 use App\Modules\Consent\Repositories\RmeRegistrationConsentRepository;
+use App\Modules\Consent\Services\PrevisitConsentGateOwnerService;
 use App\Modules\Consent\Support\RegistrationConsentStatus;
 use App\Modules\LabOrder\Models\AuditLog;
 use App\Support\Storage\ClinicalEvidenceStorage;
 use Carbon\Carbon;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -53,6 +55,14 @@ function pcgcSwitchRow(): ?object
 /** [exit code, output] of an artisan call. */
 function pcgcRun(string $command, array $options = []): array
 {
+    // --actor is required with --apply (L-5). An explicit null leaves it out,
+    // to test the refusal; otherwise a synthetic Owner account is named.
+    if (! empty($options['--apply']) && ! array_key_exists('--actor', $options)) {
+        $options['--actor'] = (string) userInRole('Owner')->id;
+    }
+
+    $options = array_filter($options, fn ($value) => $value !== null);
+
     $code = Artisan::call($command, $options);
 
     return [$code, Artisan::output()];
@@ -214,15 +224,19 @@ it('T36 the check exits non-zero on drift and on every post-activation anomaly, 
         ->and($report['findings'])->toContain('DRIFT_FLAG_ON_SWITCH_INACTIVE')
         ->and($report['enforced'])->toBeTrue();
 
+    // The trace a bypass writer would leave (a visit without a consent dated after
+    // the activation). It is written while the switch is still INACTIVE, so no
+    // guard is disabled; its created_at places it after the activation.
+    $bypass = ClinicVisit::factory()->create([
+        'branch_id' => $this->a->id,
+        'patient_id' => $this->patient->id,
+        'status' => ClinicVisit::STATUS_CANCELLED,
+        'created_at' => now()->addMinutes(5),
+    ]);
+
     pcgcRun(PCGC_ENFORCE, ['--state' => 'ACTIVE', '--reason' => 'Aktivasi uji sintetis.', '--apply' => true]);
     $consent = pcgSign($this->patient, $this->fo);
     pcgRegister($this->a, $this->patient, $this->fo, $consent->id);
-
-    // A bypass writer (the insert guard disabled, as an owner-rights writer could
-    // before R6-D) leaves a visit without a consent after activation.
-    DB::statement('ALTER TABLE trx_clinic_visits DISABLE TRIGGER trx_clinic_visits_previsit_consent_insert_guard');
-    $bypass = ClinicVisit::factory()->create(['branch_id' => $this->a->id, 'patient_id' => $this->patient->id, 'status' => ClinicVisit::STATUS_CANCELLED]);
-    DB::statement('ALTER TABLE trx_clinic_visits ENABLE TRIGGER trx_clinic_visits_previsit_consent_insert_guard');
 
     // And a consent file disappears from the evidence disk.
     ClinicalEvidenceStorage::disk()->delete(DB::table('trx_rme_registration_consents')->where('id', $consent->id)->value('signature_path'));
@@ -240,4 +254,79 @@ it('T36 the check exits non-zero on drift and on every post-activation anomaly, 
         ->and($report['findings'])->toContain('EVIDENCE_VERIFICATION_FAILED')
         ->and($output)->not->toContain($this->patient->name)
         ->and([ClinicVisit::withTrashed()->count(), RmeRegistrationConsent::count(), AuditLog::count(), DB::table('sys_enforcement_switches')->count()])->toBe($counts);
+});
+
+/*
+|--------------------------------------------------------------------------
+| Review round 1 (L-4, L-5, L-7)
+|--------------------------------------------------------------------------
+*/
+
+it('L-5 --apply requires an actor, so every audit row names who changed the switch', function () {
+    [$code, $output] = pcgcRun(PCGC_ENFORCE, ['--state' => 'SUSPENDED', '--reason' => 'Penghentian uji sintetis.', '--actor' => null, '--apply' => true]);
+
+    expect($code)->toBe(1)->and($output)->toContain('--actor')
+        ->and(pcgcSwitchRow())->toBeNull()
+        ->and(AuditLog::query()->where('entity_type', 'sys_enforcement_switches')->count())->toBe(0);
+
+    // A dry run needs none.
+    [$code] = pcgcRun(PCGC_ENFORCE, ['--state' => 'SUSPENDED', '--reason' => 'Penghentian uji sintetis.']);
+    expect($code)->toBe(0);
+
+    [$code] = pcgcRun(PCGC_ENFORCE, ['--state' => 'SUSPENDED', '--reason' => 'Penghentian uji sintetis.', '--apply' => true]);
+    expect($code)->toBe(0)
+        ->and(AuditLog::query()->where('entity_type', 'sys_enforcement_switches')->sole()->performed_by)->not->toBeNull();
+});
+
+it('L-4 apply() and applySwitch() assert the target state and the wording themselves, without plan()', function () {
+    $owner = app(PrevisitConsentGateOwnerService::class);
+    $actor = (int) userInRole('Owner')->id;
+    $connection = (string) config('database.default');
+
+    expect(fn () => $owner->apply('INACTIVE', 'Kembali ke awal sintetis.', $actor, null, $connection))->toThrow(RuntimeException::class)
+        ->and(fn () => $owner->apply('ACTIVE', 'pendek', $actor, null, $connection))->toThrow(RuntimeException::class)
+        ->and(fn () => $owner->apply('SUSPENDED', 'Penghentian uji sintetis.', null, null, $connection))->toThrow(RuntimeException::class)
+        ->and(fn () => app(RmeRegistrationConsentRepository::class)->applySwitch($connection, 'previsit_consent_gate', 'INACTIVE', 'Kembali ke awal sintetis.', $actor, null, [], false))->toThrow(RuntimeException::class);
+
+    config()->set('rme_consent.registration_template', 'PERSETUJUAN_UMUM');
+    config()->set('rme_consent.registration_templates', (require config_path('rme_consent.php'))['registration_templates']);
+    expect(fn () => $owner->apply('ACTIVE', 'Aktivasi uji sintetis.', $actor, null, $connection))->toThrow(RuntimeException::class, 'OD-PVC-2')
+        ->and(pcgcSwitchRow())->toBeNull();
+});
+
+it('L-7 the open-queue count runs while the visit table is locked against writes', function () {
+    $base = config('database.connections.'.config('database.default'));
+    config()->set('database.connections.pcgc_probe', $base);
+    DB::purge('pcgc_probe');
+    $probe = DB::connection('pcgc_probe');
+    $outcomes = [];
+
+    // A probe from a second session at the moment the count runs: an insert
+    // into trx_clinic_visits must wait for the activation's SHARE lock. The row
+    // is deliberately invalid, so without the lock it would fail on a constraint
+    // instead (and nothing can ever be committed).
+    DB::listen(function ($query) use ($probe, &$outcomes): void {
+        if (! str_contains($query->sql, 'count(*)') || ! str_contains($query->sql, 'trx_clinic_visits')) {
+            return;
+        }
+
+        try {
+            $probe->statement("SET lock_timeout = '300ms'");
+            $probe->table('trx_clinic_visits')->insert(['visit_number' => null]);
+            $outcomes[] = 'inserted';
+        } catch (QueryException $e) {
+            $outcomes[] = (string) ($e->errorInfo[0] ?? '');
+        }
+    });
+
+    try {
+        app(RmeRegistrationConsentRepository::class)->applySwitch(
+            (string) config('database.default'), 'previsit_consent_gate', 'ACTIVE', 'Aktivasi uji sintetis.', (int) userInRole('Owner')->id, null, [(int) $this->a->id], true,
+        );
+    } finally {
+        DB::purge('pcgc_probe');
+    }
+
+    expect($outcomes)->toBe(['55P03'])
+        ->and(pcgcSwitchRow()->state)->toBe('ACTIVE');
 });
