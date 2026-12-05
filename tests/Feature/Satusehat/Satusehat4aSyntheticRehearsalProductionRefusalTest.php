@@ -332,10 +332,14 @@ it('refuses a console `--env=local` override on a production configuration (fina
         ->and(fn () => app(SatusehatSyntheticPilotService::class)->seed(superAdmin()))
         ->toThrow(SyntheticRehearsalWriteRefusedException::class);
 
-    $this->artisan('satusehat:synthetic-pilot', ['action' => 'seed', '--confirm' => true])->assertExitCode(1);
-    $this->artisan('satusehat:pilot-rehearse', ['--branch' => $branch->id, '--confirm' => true])->assertExitCode(1);
-    $this->artisan('satusehat:multi-branch-rehearse', ['--wave' => $wave->id, '--confirm' => true])->assertExitCode(1);
-    $this->artisan('satusehat:rehearse', ['--synthetic' => true, '--prepare-batch' => true, '--confirm' => true])->assertExitCode(1);
+    $this->artisan('satusehat:synthetic-pilot', ['action' => 'seed', '--confirm' => true])
+        ->expectsOutputToContain('hanya diizinkan di lingkungan local/testing')->assertExitCode(1);
+    $this->artisan('satusehat:pilot-rehearse', ['--branch' => $branch->id, '--confirm' => true])
+        ->expectsOutputToContain('hanya diizinkan di lingkungan local/testing')->assertExitCode(1);
+    $this->artisan('satusehat:multi-branch-rehearse', ['--wave' => $wave->id, '--confirm' => true])
+        ->expectsOutputToContain('hanya diizinkan di lingkungan local/testing')->assertExitCode(1);
+    $this->artisan('satusehat:rehearse', ['--synthetic' => true, '--prepare-batch' => true, '--confirm' => true])
+        ->expectsOutputToContain('hanya diizinkan di lingkungan local/testing')->assertExitCode(1);
 
     config(['app.env' => 'testing']);
     expect(praSyntheticCounts())->toBe($before);
