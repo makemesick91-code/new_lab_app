@@ -114,7 +114,10 @@ class RmeRegistrationConsentController extends Controller
     /** The signature PNG from the private disk; never a public URL. */
     public function signature(Request $request, RmeRegistrationConsent $consent): Response
     {
-        $this->authorize('view', $consent);
+        // Integration (I1): the real policy's own ability for the image (the
+        // capture roles only, branch scope 404); the route and the service
+        // decide again.
+        $this->authorize('viewSignature', $consent);
 
         $png = $this->consents->signaturePng($consent, $request->user());
 

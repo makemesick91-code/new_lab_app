@@ -5,13 +5,14 @@ namespace App\Modules\Consent\Services;
 use App\Models\User;
 use App\Modules\Consent\Interfaces\RegistrationConsentServiceInterface;
 use App\Modules\Consent\Models\RmeRegistrationConsent;
+use App\Modules\Consent\Support\RegistrationConsentStatus;
 use App\Modules\Patient\Interfaces\PatientRepositoryInterface;
 use App\Modules\Patient\Models\Patient;
 use App\Modules\Patient\Services\PatientDataCompletenessService;
 use App\Support\Clinical\ClinicalClock;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
-use Illuminate\Contracts\Container\Container;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Gate;
 use Throwable;
 
@@ -31,18 +32,18 @@ use Throwable;
  */
 final class RegistrationConsentPanelPresenter
 {
-    /** The directive text, exact (68jl §5.1). PR-C's DTO normally carries it. */
-    public const BLOCKED_MESSAGE = 'Pendaftaran kunjungan tidak dapat dilakukan karena pasien belum menandatangani formulir persetujuan yang diwajibkan.';
+    /** The directive text, exact (68jl §5.1): the DTO's own constant (PR-C). */
+    public const BLOCKED_MESSAGE = RegistrationConsentStatus::BLOCKED_MESSAGE;
 
-    public const STATE_NONE = 'NONE';
+    public const STATE_NONE = RegistrationConsentStatus::NONE;
 
-    public const STATE_VALID_UNUSED = 'VALID_UNUSED';
+    public const STATE_VALID_UNUSED = RegistrationConsentStatus::VALID_UNUSED;
 
-    public const STATE_USED = 'USED';
+    public const STATE_USED = RegistrationConsentStatus::USED;
 
-    public const STATE_VOIDED = 'VOIDED';
+    public const STATE_VOIDED = RegistrationConsentStatus::VOIDED;
 
-    public const STATE_LAPSED = 'LAPSED';
+    public const STATE_LAPSED = RegistrationConsentStatus::LAPSED;
 
     private const STATE_LABELS = [
         self::STATE_NONE => 'Belum ada persetujuan umum',
@@ -72,35 +73,22 @@ final class RegistrationConsentPanelPresenter
     ];
 
     public function __construct(
-        private readonly Container $container,
+        private readonly RegistrationConsentServiceInterface $consents,
         private readonly PatientRepositoryInterface $patients,
         private readonly PatientDataCompletenessService $completeness,
         private readonly ClinicalClock $clock,
     ) {}
 
     /**
-     * The consent service (PR-C) when it is bound; null otherwise, so a screen
-     * that only DISPLAYS the panel never fails because of it. The capture,
-     * show, signature and void routes inject the interface directly.
-     */
-    public function consentService(): ?RegistrationConsentServiceInterface
-    {
-        if (! $this->container->bound(RegistrationConsentServiceInterface::class)) {
-            return null;
-        }
-
-        return $this->container->make(RegistrationConsentServiceInterface::class);
-    }
-
-    /**
      * Whether "Daftar Kunjungan Baru" offers the "periksa persetujuan umum"
-     * link for a patient chosen on the page (the consent service exists and the
-     * viewer may read General Consent status; the policy decides per patient).
+     * link for a patient chosen on the page (the viewer may read General
+     * Consent status; the policy decides per patient). Integration (I1): the
+     * PR-C service is always bound (RepositoryServiceProvider), so it is
+     * injected directly; the former "service not bound" fallback is gone.
      */
     public function availableFor(User $viewer): bool
     {
-        return $this->consentService() !== null
-            && ($viewer->can('view_registration_consents') || $viewer->can('manage_registration_consents'));
+        return $viewer->can('view_registration_consents') || $viewer->can('manage_registration_consents');
     }
 
     /**
@@ -112,9 +100,7 @@ final class RegistrationConsentPanelPresenter
      */
     public function forVisitRegistration(?int $patientId, ?int $branchId, User $actor): ?array
     {
-        $service = $this->consentService();
-
-        if ($service === null || $patientId === null || $patientId <= 0) {
+        if ($patientId === null || $patientId <= 0) {
             return null;
         }
 
@@ -136,16 +122,39 @@ final class RegistrationConsentPanelPresenter
 
         if ($branchId === null) {
             // No working branch: the status cannot be decided for any branch, so
-            // nothing claims "valid". The server still decides on submit.
-            return $panel + $this->statusView(null) + ['show_url' => null];
+            // nothing claims "valid"; whether the gate binds is still shown. The
+            // server decides on submit.
+            return $panel + $this->undecidedView() + ['show_url' => null];
         }
 
-        $status = $service->statusFor($patient, $branchId, $actor);
+        try {
+            $status = $this->consents->statusFor($patient, $branchId, $actor);
+        } catch (AuthorizationException) {
+            // The service refused the status for this branch (e.g. not a
+            // workable branch for this account): a display never fails the
+            // page and never claims "valid". The server decides on submit.
+            return $panel + $this->undecidedView() + ['show_url' => null];
+        }
+
         $view = $this->statusView($status);
 
         return $panel + $view + [
             'show_url' => $view['consent_id'] !== null ? route('rme.registration-consents.show', $view['consent_id']) : null,
         ];
+    }
+
+    /**
+     * The status block when no status could be decided: NONE, with the gate's
+     * enforcement read from the service (read-only, no scope, no data).
+     *
+     * @return array<string, mixed>
+     */
+    private function undecidedView(): array
+    {
+        return $this->statusView((object) [
+            'state' => self::STATE_NONE,
+            'gateEnforced' => $this->consents->isGateEnforced(),
+        ]);
     }
 
     /**
@@ -212,11 +221,10 @@ final class RegistrationConsentPanelPresenter
     {
         $voided = $consent->getAttribute('voided_at') !== null;
         $status = null;
-        $service = $this->consentService();
         $patient = $this->patients->findById((int) $consent->getAttribute('patient_id'));
 
-        if (! $voided && $service !== null && $patient instanceof Patient) {
-            $status = $service->statusFor($patient, (int) $consent->getAttribute('branch_id'), $viewer);
+        if (! $voided && $patient instanceof Patient) {
+            $status = $this->consents->statusFor($patient, (int) $consent->getAttribute('branch_id'), $viewer);
         }
 
         $current = $status !== null && isset($status->consentId) && (int) $status->consentId === (int) $consent->getKey();

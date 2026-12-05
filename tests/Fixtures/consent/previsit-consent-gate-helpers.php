@@ -43,8 +43,10 @@ function pcgUseFixtureTemplate(array $overrides = []): void
 }
 
 /**
- * The PR-D permissions are seeded by PR-D; until then these suites create
- * them with the 68jx §3 grants.
+ * The 68jx §3 grants are seeded by PermissionSeeder and RoleSeeder (PR-D).
+ * Integration (I1): these suites no longer create them; they assert that the
+ * seeded access control carries exactly the grants the service assumes, so a
+ * seeder regression fails here instead of being papered over.
  */
 function pcgGrantPermissions(): void
 {
@@ -53,15 +55,17 @@ function pcgGrantPermissions(): void
         RmeRegistrationConsentService::PERMISSION_VIEW => ['Front Office', 'Admin Klinik', 'Supervisor RME', 'Kasir', 'Doctor'],
     ];
 
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+
     foreach ($grants as $permission => $roles) {
-        Permission::findOrCreate($permission, 'web');
+        expect(Permission::query()->where(['name' => $permission, 'guard_name' => 'web'])->exists())
+            ->toBeTrue("{$permission} must be seeded by PermissionSeeder");
 
         foreach ($roles as $role) {
-            Role::findByName($role, 'web')->givePermissionTo($permission);
+            expect(Role::findByName($role, 'web')->hasPermissionTo($permission))
+                ->toBeTrue("RoleSeeder must grant {$permission} to {$role}");
         }
     }
-
-    app(PermissionRegistrar::class)->forgetCachedPermissions();
 }
 
 /** Branches A and B (RME), MAIN not RME, permissions, fixture template, fake clinical evidence disk. */

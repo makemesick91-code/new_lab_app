@@ -2,8 +2,6 @@
 
 namespace Tests\Support\RegistrationConsent;
 
-require_once __DIR__.'/contract-stand-ins.php';
-
 use App\Models\User;
 use App\Modules\Branch\Services\BranchContext;
 use App\Modules\Consent\Models\RmeRegistrationConsent;
@@ -35,6 +33,15 @@ final class FakeRegistrationConsentPolicy
         }
 
         return $this->inBranch($user, $subject->getAttribute('branch_id')) ? Response::allow() : Response::denyAsNotFound();
+    }
+
+    public function viewSignature(User $user, RmeRegistrationConsent $consent): Response
+    {
+        if (! $user->can('manage_registration_consents') && ! $user->can('void_rme_consents')) {
+            return Response::deny();
+        }
+
+        return $this->inBranch($user, $consent->getAttribute('branch_id')) ? Response::allow() : Response::denyAsNotFound();
     }
 
     public function void(User $user, RmeRegistrationConsent $consent): Response

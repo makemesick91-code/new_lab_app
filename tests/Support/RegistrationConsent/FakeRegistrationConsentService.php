@@ -2,8 +2,6 @@
 
 namespace Tests\Support\RegistrationConsent;
 
-require_once __DIR__.'/contract-stand-ins.php';
-
 use App\Models\User;
 use App\Modules\Consent\Interfaces\RegistrationConsentServiceInterface;
 use App\Modules\Consent\Models\RmeRegistrationConsent;
@@ -18,6 +16,11 @@ use Throwable;
  * controller, views) is tested on its own. It decides nothing real: each test
  * sets what the "server" answers and reads back what the UI handed over. The
  * template is synthetic, never clinical wording.
+ *
+ * Integration (I1): it implements the REAL PR-C interface and builds the REAL
+ * DTO; the former contract stand-ins are gone, so nothing here can shadow an
+ * application class. The service itself is proved end to end, without fakes,
+ * in FrontOfficeRegistrationConsentEndToEndTest.
  */
 final class FakeRegistrationConsentService implements RegistrationConsentServiceInterface
 {
@@ -38,6 +41,8 @@ final class FakeRegistrationConsentService implements RegistrationConsentService
     ];
 
     public ?RegistrationConsentStatus $status = null;
+
+    public bool $gateEnforced = false;
 
     /** @var list<array{patient: int, branch: int, actor: int}> */
     public array $statusCalls = [];
@@ -69,11 +74,35 @@ final class FakeRegistrationConsentService implements RegistrationConsentService
         return $this->template;
     }
 
+    /**
+     * The real DTO has no defaults (every field is decided by the server); the
+     * UI tests name only the fields they care about.
+     */
+    public static function statusOf(string $state, mixed ...$fields): RegistrationConsentStatus
+    {
+        return new RegistrationConsentStatus(...array_merge([
+            'state' => $state,
+            'consentId' => null,
+            'consentNumber' => null,
+            'signedAtWita' => null,
+            'validUntilWita' => null,
+            'templateVersion' => null,
+            'consenterRelationship' => null,
+            'gateEnforced' => false,
+            'blockedMessage' => null,
+        ], $fields));
+    }
+
+    public function isGateEnforced(): bool
+    {
+        return $this->gateEnforced;
+    }
+
     public function statusFor(Patient $patient, int $branchId, User $actor): RegistrationConsentStatus
     {
         $this->statusCalls[] = ['patient' => (int) $patient->getKey(), 'branch' => $branchId, 'actor' => (int) $actor->getKey()];
 
-        return $this->status ?? new RegistrationConsentStatus(state: 'NONE');
+        return $this->status ?? self::statusOf(RegistrationConsentStatus::NONE, gateEnforced: $this->gateEnforced);
     }
 
     public function sign(Patient $patient, User $operator, array $data): RmeRegistrationConsent

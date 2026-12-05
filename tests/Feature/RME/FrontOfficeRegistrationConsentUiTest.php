@@ -21,7 +21,6 @@
 use App\Models\User;
 use App\Modules\Branch\Models\Branch;
 use App\Modules\Consent\Models\RmeRegistrationConsent;
-use App\Modules\Consent\Support\RegistrationConsentStatus;
 use App\Modules\Patient\Models\Patient;
 use App\Modules\RmeOnlineContext\Middleware\EnsureRmeOnlineContext;
 use Database\Seeders\BranchSeeder;
@@ -189,7 +188,7 @@ it('shows "Teks persetujuan belum disetujui" and no submit when the template is 
 
 it('redirects the capture page to the valid consent instead of collecting a second signature', function () {
     $consent = frcuConsent();
-    $this->fake->status = new RegistrationConsentStatus(state: 'VALID_UNUSED', consentId: $consent->id, gateEnforced: true);
+    $this->fake->status = FakeRegistrationConsentService::statusOf('VALID_UNUSED', consentId: $consent->id, gateEnforced: true);
 
     $this->actingAs(frcuUser('Front Office'))
         ->get(route('rme.registration-consents.create', $this->patient))
@@ -280,7 +279,7 @@ it('bounds the signature payload like the PTM capture', function () {
     expect($this->fake->signCalls)->toBe([]);
 });
 
-it('never flashes the signature or the signer identity number, on a request refusal or a service refusal', function (bool $serviceRefuses) {
+it('never flashes the signature, the guardian basis or the signer identity number, on a request refusal or a service refusal', function (bool $serviceRefuses) {
     if ($serviceRefuses) {
         $this->fake->signThrows = ValidationException::withMessages(['signature' => 'Tanda tangan tidak dapat dibaca.']);
     }
@@ -301,6 +300,7 @@ it('never flashes the signature or the signer identity number, on a request refu
     expect($old)->toHaveKey('consenter_name')
         ->and($old)->not->toHaveKey('signature')
         ->and($old)->not->toHaveKey('consenter_identity_number')
+        ->and($old)->not->toHaveKey('guardian_basis')
         ->and(json_encode(session()->all()))->not->toContain(FRCU_SIGNER_NIK)
         ->and(json_encode(session()->all()))->not->toContain('iVBORw0KGgo');
 })->with(['request refusal' => false, 'service refusal' => true]);
@@ -311,8 +311,7 @@ it('never flashes the signature or the signer identity number, on a request refu
 
 it('shows the consent masked, in WITA, valid with the register link when the server says so', function () {
     $consent = frcuConsent();
-    $this->fake->status = new RegistrationConsentStatus(
-        state: 'VALID_UNUSED', consentId: $consent->id, consentNumber: $consent->consent_number,
+    $this->fake->status = FakeRegistrationConsentService::statusOf('VALID_UNUSED', consentId: $consent->id, consentNumber: $consent->consent_number,
         validUntilWita: '06/12/2026 23:59 WITA', gateEnforced: true,
     );
 

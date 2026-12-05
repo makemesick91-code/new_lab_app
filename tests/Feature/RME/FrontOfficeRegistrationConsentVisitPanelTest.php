@@ -21,7 +21,6 @@
 
 use App\Models\User;
 use App\Modules\Branch\Models\Branch;
-use App\Modules\Consent\Support\RegistrationConsentStatus;
 use App\Modules\Patient\Models\Patient;
 use App\Modules\RmeOnlineContext\Middleware\EnsureRmeOnlineContext;
 use Database\Seeders\BranchSeeder;
@@ -59,7 +58,7 @@ function frcpPage(array $query, ?User $user = null)
 }
 
 it('blocks with the exact directive text and disables Register when the enforced gate has no valid consent', function () {
-    $this->fake->status = new RegistrationConsentStatus(state: 'NONE', gateEnforced: true, blockedMessage: FRCP_BLOCKED);
+    $this->fake->status = FakeRegistrationConsentService::statusOf('NONE', gateEnforced: true, blockedMessage: FRCP_BLOCKED);
 
     $response = frcpPage(['patient_id' => $this->patient->id])
         ->assertOk()
@@ -76,14 +75,13 @@ it('blocks with the exact directive text and disables Register when the enforced
 });
 
 it('falls back to the exact directive text when the status carries no message', function (string $state) {
-    $this->fake->status = new RegistrationConsentStatus(state: $state, consentId: null, gateEnforced: true);
+    $this->fake->status = FakeRegistrationConsentService::statusOf($state, consentId: null, gateEnforced: true);
 
     frcpPage(['patient_id' => $this->patient->id])->assertOk()->assertSee(FRCP_BLOCKED);
 })->with(['NONE', 'USED', 'VOIDED', 'LAPSED']);
 
 it('shows a valid consent, posts its id with the visit and enables Register', function () {
-    $this->fake->status = new RegistrationConsentStatus(
-        state: 'VALID_UNUSED', consentId: 4242, consentNumber: 'PU-SINTETIS-1',
+    $this->fake->status = FakeRegistrationConsentService::statusOf('VALID_UNUSED', consentId: 4242, consentNumber: 'PU-SINTETIS-1',
         signedAtWita: '06/12/2026 09:15 WITA', validUntilWita: '06/12/2026 23:59 WITA',
         templateVersion: 'T-1', consenterRelationship: 'self', gateEnforced: true,
     );
@@ -101,7 +99,7 @@ it('shows a valid consent, posts its id with the visit and enables Register', fu
 });
 
 it('never blocks while the gate is not enforced', function () {
-    $this->fake->status = new RegistrationConsentStatus(state: 'NONE', gateEnforced: false);
+    $this->fake->status = FakeRegistrationConsentService::statusOf('NONE', gateEnforced: false);
 
     $response = frcpPage(['patient_id' => $this->patient->id])
         ->assertOk()
@@ -140,7 +138,7 @@ it('renders no status for a patient the consent policy keeps out of scope', func
 });
 
 it('offers no capture link to a registrar without the capture permission', function () {
-    $this->fake->status = new RegistrationConsentStatus(state: 'NONE', gateEnforced: true);
+    $this->fake->status = FakeRegistrationConsentService::statusOf('NONE', gateEnforced: true);
     $user = userWith(['view_clinic_visits', 'manage_clinic_visits', 'view_registration_consents']);
     $user->forceFill(['branch_id' => $this->branchA->id])->save();
 
