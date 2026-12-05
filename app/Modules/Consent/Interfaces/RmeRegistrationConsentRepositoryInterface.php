@@ -2,6 +2,7 @@
 
 namespace App\Modules\Consent\Interfaces;
 
+use App\Modules\ClinicVisit\Models\ClinicVisit;
 use App\Modules\Consent\Models\EnforcementSwitch;
 use App\Modules\Consent\Models\RmeRegistrationConsent;
 use Carbon\CarbonInterface;
@@ -24,6 +25,9 @@ interface RmeRegistrationConsentRepositoryInterface
 
     /** The consent row read FOR UPDATE (registration and void serialise on it). */
     public function lockForUpdate(int $id): ?RmeRegistrationConsent;
+
+    /** The consuming visit row (soft-deleted included), locked FOR NO KEY UPDATE like a status decision. */
+    public function lockConsumingVisit(int $visitId): ?ClinicVisit;
 
     /** The consent row read FOR SHARE ("Mulai Pemeriksaan" re-decides under it; a void waits). */
     public function lockForShare(int $id): ?RmeRegistrationConsent;
@@ -53,7 +57,7 @@ interface RmeRegistrationConsentRepositoryInterface
      * trx_clinic_visits, counted per known reference (counts only), and every
      * referencing column the check does not know (fail closed).
      *
-     * @param  array<string, bool>  $known  'table.column' => true when a row there is a clinical/financial artefact
+     * @param  array<string, bool|array{0: string, 1: string}>  $known  'table.column' => true (every row is an artefact), false (none), or [column, value] (every row except column = value)
      * @return array{counts: array<string, int>, unknown: list<string>}
      */
     public function visitReferenceSummary(int $visitId, array $known): array;
@@ -66,7 +70,8 @@ interface RmeRegistrationConsentRepositoryInterface
      * transaction on $connection (the owner connection in production). With
      * $requireEmptyQueue the visit table is locked against writes first and the
      * open queue at the RME branches is counted under that lock; a non-empty
-     * queue throws a RuntimeException and nothing is written.
+     * queue throws a RuntimeException and nothing is written. A $state other than
+     * ACTIVE or SUSPENDED is refused here too (never INACTIVE).
      *
      * @param  list<int>  $rmeBranchIds
      * @return array{previous: ?string, switch_id: int}

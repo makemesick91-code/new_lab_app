@@ -20,6 +20,8 @@ use Throwable;
  *   at every RME branch (counted again under a write lock when applied).
  * - --state=SUSPENDED is the stop state: every registration is refused.
  * - INACTIVE is never offered (the switch never returns to it).
+ * - --apply requires --actor (an active user id), so the audit row always
+ *   names who changed the switch.
  * - --apply writes the row and an append-only audit row in one transaction over
  *   the owner connection `pgsql_migrate`. Without that connection configured it
  *   refuses, except in the local and testing environments, where the default
@@ -37,7 +39,7 @@ class RmePrevisitConsentGateEnforceCommand extends Command
         {--state= : ACTIVE or SUSPENDED (never INACTIVE)}
         {--reason= : Why the switch changes (10 to 1000 characters)}
         {--activation-ref= : Optional reference of the Owner decision}
-        {--actor= : Optional id of the active user account recorded as the actor}
+        {--actor= : Id of the active user account recorded as the actor (required with --apply)}
         {--apply : Write the switch (default: dry run, nothing written)}';
 
     protected $description = 'Owner switch of the pre-visit General Consent gate (ACTIVE or SUSPENDED). Dry run by default; --apply over pgsql_migrate.';
@@ -78,8 +80,8 @@ class RmePrevisitConsentGateEnforceCommand extends Command
 
         $actorId = $this->actorId();
 
-        if ($actorId === false) {
-            $this->error('REFUSED: --actor must name an active user account by id.');
+        if ($actorId === false || $actorId === null) {
+            $this->error('REFUSED: --actor must name an active user account by id (required with --apply, so the audit row names who changed the switch).');
 
             return self::FAILURE;
         }

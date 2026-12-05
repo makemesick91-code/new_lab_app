@@ -5,6 +5,7 @@ namespace App\Modules\Consent\Services;
 use App\Modules\Branch\Services\BranchService;
 use App\Modules\Consent\Interfaces\RmeRegistrationConsentRepositoryInterface;
 use App\Modules\Consent\Models\EnforcementSwitch;
+use RuntimeException;
 
 /**
  * RME-PREVISIT-CONSENT-GATE-1 PR-C — the Owner operations on the database
@@ -87,6 +88,26 @@ class PrevisitConsentGateOwnerService
      */
     public function apply(string $target, string $reason, ?int $actorId, ?string $activationRef, string $connection): array
     {
+        // Re-asserted here, not left to plan(): a caller that skips the dry run is
+        // held to the same target, reason and wording preconditions.
+        if (! in_array($target, self::TARGET_STATES, true)) {
+            throw new RuntimeException('The target state must be ACTIVE or SUSPENDED; the switch never returns to INACTIVE (68jo AM-1).');
+        }
+
+        $length = mb_strlen(trim($reason));
+
+        if ($length < self::REASON_MIN || $length > self::REASON_MAX) {
+            throw new RuntimeException('A reason of '.self::REASON_MIN.'–'.self::REASON_MAX.' characters is required.');
+        }
+
+        if ($actorId === null) {
+            throw new RuntimeException('An actor (an active user account) is required to change the switch.');
+        }
+
+        if ($target === EnforcementSwitch::STATE_ACTIVE && ! $this->consents->templateActivatable()) {
+            throw new RuntimeException('The General Consent wording is not approved: activation fails closed (OD-PVC-2, 68jm §4.1).');
+        }
+
         return $this->repository->applySwitch(
             $connection,
             EnforcementSwitch::PREVISIT_CONSENT_GATE,

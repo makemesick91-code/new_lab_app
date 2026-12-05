@@ -96,11 +96,14 @@ class RmeRegistrationConsentService implements RegistrationConsentServiceInterfa
      * records and handwriting, odontograms, performed treatments and
      * declarations, PTM consents, clinical photos, legacy bindings, lab
      * candidates, invoices, payments, refunds, SATUSEHAT, a later control visit).
-     * FALSE: known bookkeeping that is not an artefact (the doctor's automatic
-     * patient assignment, revoked by the cancel itself). A referencing column
-     * NOT in this list makes the check fail closed.
+     * An ARRAY [column, value]: rows count as artefacts EXCEPT those whose column
+     * equals value. Only the doctor's AUTOMATIC assignment (`auto_visit`) is
+     * excluded: ClinicVisitService::transitionStatus() ends it itself on a cancel
+     * (PatientDoctorAssignmentService::revokeStaleAutoVisit()); a manual, shared
+     * or reassigned assignment is a decision someone made about the patient and
+     * counts. A referencing column NOT in this list makes the check fail closed.
      *
-     * @var array<string, bool>
+     * @var array<string, bool|array{0: string, 1: string}>
      */
     public const VISIT_REFERENCES = [
         'stg_odontogram_legacy_imports.verification_visit_id' => true,
@@ -122,7 +125,7 @@ class RmeRegistrationConsentService implements RegistrationConsentServiceInterfa
         'trx_rme_invoice_corrections.clinic_visit_id' => true,
         'trx_rme_invoices.clinic_visit_id' => true,
         'trx_rme_overpayment_obligations.clinic_visit_id' => true,
-        'trx_rme_patient_doctor_assignments.source_visit_id' => false,
+        'trx_rme_patient_doctor_assignments.source_visit_id' => ['assignment_type', 'auto_visit'],
         'trx_rme_payments.clinic_visit_id' => true,
         'trx_rme_performed_treatments.clinic_visit_id' => true,
         'trx_rme_prescription_whatsapp_deliveries.clinic_visit_id' => true,
@@ -184,6 +187,8 @@ class RmeRegistrationConsentService implements RegistrationConsentServiceInterfa
     public const MESSAGE_VOID_PERMISSION = 'Akun ini tidak berwenang membatalkan Persetujuan Umum.';
 
     public const MESSAGE_VOID_WINDOW = 'Persetujuan Umum tidak dapat dibatalkan karena pemeriksaan kunjungan ini sudah dimulai atau selesai. Ketidaksesuaian ini telah dicatat untuk ditinjau oleh pengawas dan tata kelola klinis.';
+
+    public const MESSAGE_VOID_CANCELLED = 'Persetujuan Umum ini sudah terpakai oleh kunjungan yang dibatalkan, sehingga tidak dapat dibatalkan lagi; persetujuan itu tetap disimpan sebagai bukti. Ketidaksesuaian ini telah dicatat untuk ditinjau oleh pengawas dan tata kelola klinis.';
 
     public const MESSAGE_VOID_RETRY = 'Status Persetujuan Umum ini baru saja berubah. Muat ulang halaman, lalu ulangi pembatalan.';
 
@@ -621,7 +626,7 @@ class RmeRegistrationConsentService implements RegistrationConsentServiceInterfa
             throw new AuthorizationException(self::MESSAGE_VOID_PERMISSION);
         }
 
-        if (! $this->workingBranchScope->allows($account, (int) $consent->branch_id)) {
+        if (! $this->recordWithinScope($account, $consent)) {
             throw new AuthorizationException(self::MESSAGE_OUT_OF_SCOPE);
         }
 
@@ -631,7 +636,9 @@ class RmeRegistrationConsentService implements RegistrationConsentServiceInterfa
         $visitId = $this->consents->consumingVisitId($consentId);
 
         $outcome = DB::transaction(function () use ($consentId, $visitId, $account, $reason): array {
-            $visit = $visitId === null ? null : $this->visits->lockForStatusDecision($visitId);
+            // The consuming visit, soft-deleted ones included (consumingVisitId()
+            // reads them too), so a deleted visit gets a definite answer, not a retry loop.
+            $visit = $visitId === null ? null : $this->consents->lockConsumingVisit($visitId);
             $locked = $this->consents->lockForUpdate($consentId);
 
             if ($locked === null || $this->consents->consumingVisitId($consentId) !== $visitId || ($visitId !== null && $visit === null)) {
@@ -665,7 +672,7 @@ class RmeRegistrationConsentService implements RegistrationConsentServiceInterfa
                     'void_refused' => true,
                 ], $account);
 
-                return ['refused' => true, 'consent' => $locked];
+                return ['refused' => true, 'consent' => $locked, 'visit_status' => $visit->status];
             }
 
             $locked->forceFill([
@@ -692,7 +699,9 @@ class RmeRegistrationConsentService implements RegistrationConsentServiceInterfa
         });
 
         if ($outcome['refused']) {
-            throw ValidationException::withMessages(['consent' => self::MESSAGE_VOID_WINDOW]);
+            throw ValidationException::withMessages(['consent' => $outcome['visit_status'] === ClinicVisit::STATUS_CANCELLED
+                ? self::MESSAGE_VOID_CANCELLED
+                : self::MESSAGE_VOID_WINDOW]);
         }
 
         return $outcome['consent']->refresh();
@@ -713,7 +722,7 @@ class RmeRegistrationConsentService implements RegistrationConsentServiceInterfa
             throw new AuthorizationException(self::MESSAGE_VIEW_PERMISSION);
         }
 
-        if (! $this->workingBranchScope->allows($account, (int) $consent->branch_id)) {
+        if (! $this->recordWithinScope($account, $consent)) {
             throw new AuthorizationException(self::MESSAGE_OUT_OF_SCOPE);
         }
 
@@ -896,6 +905,18 @@ class RmeRegistrationConsentService implements RegistrationConsentServiceInterfa
         }
 
         return $account;
+    }
+
+    /**
+     * The record scope of one consent (CG-05, as the PTM policy asks it): the
+     * consent's branch inside the account's working scope AND its patient inside
+     * the account's selectable patient scope (which carries the doctor-patient
+     * scope, PatientSelectorSearchService).
+     */
+    public function recordWithinScope(User $account, RmeRegistrationConsent $consent): bool
+    {
+        return $this->workingBranchScope->allows($account, (int) $consent->branch_id)
+            && $this->patientSelector->findSelectable($account, (int) $consent->patient_id) !== null;
     }
 
     /** An active RME branch (never MAIN) inside the account's working scope. */

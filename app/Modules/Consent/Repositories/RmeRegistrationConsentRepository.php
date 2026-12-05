@@ -45,6 +45,11 @@ class RmeRegistrationConsentRepository implements RmeRegistrationConsentReposito
         return RmeRegistrationConsent::query()->whereKey($id)->lockForUpdate()->first();
     }
 
+    public function lockConsumingVisit(int $visitId): ?ClinicVisit
+    {
+        return ClinicVisit::withTrashed()->whereKey($visitId)->lock('for no key update')->first();
+    }
+
     public function lockForShare(int $id): ?RmeRegistrationConsent
     {
         return RmeRegistrationConsent::query()->whereKey($id)->sharedLock()->first();
@@ -122,12 +127,19 @@ class RmeRegistrationConsentRepository implements RmeRegistrationConsentReposito
                 continue;
             }
 
-            if (! $known[$reference]) {
+            if ($known[$reference] === false) {
                 continue;
             }
 
             [$table, $column] = explode('.', $reference, 2);
-            $count = DB::table($table)->where($column, $visitId)->count();
+            $query = DB::table($table)->where($column, $visitId);
+
+            if (is_array($known[$reference])) {
+                [$except, $value] = $known[$reference];
+                $query->where(fn ($q) => $q->where($except, '<>', $value)->orWhereNull($except));
+            }
+
+            $count = $query->count();
 
             if ($count > 0) {
                 $counts[$reference] = $count;
@@ -154,6 +166,11 @@ class RmeRegistrationConsentRepository implements RmeRegistrationConsentReposito
 
     public function applySwitch(string $connection, string $key, string $state, string $reason, ?int $actorId, ?string $activationRef, array $rmeBranchIds, bool $requireEmptyQueue): array
     {
+        // Never INACTIVE (68jo AM-1), whatever the caller decided before.
+        if (! in_array($state, [EnforcementSwitch::STATE_ACTIVE, EnforcementSwitch::STATE_SUSPENDED], true)) {
+            throw new RuntimeException('The switch moves only to ACTIVE or SUSPENDED (68jo AM-1).');
+        }
+
         $db = DB::connection($connection);
 
         return $db->transaction(function () use ($db, $key, $state, $reason, $actorId, $activationRef, $rmeBranchIds, $requireEmptyQueue): array {

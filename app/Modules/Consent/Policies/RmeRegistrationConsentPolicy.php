@@ -22,9 +22,10 @@ use Illuminate\Auth\Access\Response;
  *   Doctor, who see the status only);
  * - void: `void_rme_consents` (supervised), unvoided.
  *
- * Every record ability is branch-scoped through RmeWorkingBranchScope; a record
- * outside the account's branch answers 404, never 403 (CG-05: existence must not
- * leak). Super Admin passes these abilities through Gate::before; the GATE
+ * Every record ability is scoped to the consent's branch (RmeWorkingBranchScope)
+ * AND its patient (the selectable patient scope, which carries the doctor-patient
+ * scope); a record outside either answers 404, never 403 (CG-05: existence must
+ * not leak). Super Admin passes these abilities through Gate::before; the GATE
  * itself (registration and "Mulai Pemeriksaan") binds Super Admin in the service.
  */
 class RmeRegistrationConsentPolicy
@@ -90,8 +91,10 @@ class RmeRegistrationConsentPolicy
         return ! $consent->isVoided();
     }
 
+    /** Branch AND patient scope (the selectable patient scope carries the doctor-patient scope). */
     private function withinBranch(User $user, RmeRegistrationConsent $consent): bool
     {
-        return app(RmeWorkingBranchScope::class)->allows($user, (int) $consent->branch_id);
+        return app(RmeWorkingBranchScope::class)->allows($user, (int) $consent->branch_id)
+            && app(PatientSelectorSearchService::class)->findSelectable($user, (int) $consent->patient_id) !== null;
     }
 }
