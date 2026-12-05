@@ -297,6 +297,13 @@ class StoreClinicVisitRequest extends FormRequest
             // Existing patient mode.
             'patient_id' => [Rule::requiredIf(! $isNew), 'nullable', 'integer', Rule::exists('mst_patients', 'id')],
 
+            // RME-PREVISIT-CONSENT-GATE-1 PR-C — the General Consent the visit is
+            // registered under. Only NAMED here: no existence rule (it would leak
+            // other patients' consents through its message); ClinicVisitService
+            // locks it and decides every condition, and refuses a missing one while
+            // the gate is enforced.
+            'registration_consent_id' => ['nullable', 'integer', 'min:1'],
+
             // New patient mode. DMS-RME-COMPREHENSIVE-CLOSURE-1 / memo M4.1 (rule
             // 244 §2) — the Nomor RM is automatic and read-only: no number,
             // manual sequence or registration date is accepted (PatientService

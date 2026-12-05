@@ -1704,6 +1704,20 @@ return [
         // to mst_patients would refuse every merge, or a merge would fail on the
         // guard. Selected by the `PatientMerge` token in BOTH critical variants.
         'tests/Feature/PatientMerge/PatientMergeRegistrationConsentTest.php',
+        // RME-PREVISIT-CONSENT-GATE-1 PR-C (68jl §4.3, 68jm §1.3 and §3, 68jn A
+        // and C, 68jo AM-1 and S1): the General Consent service and the
+        // registration gate. ClinicVisitService::create() registers a visit only
+        // on a valid, unused, same-patient, same-branch, same-WITA-day consent
+        // whose file and digests verify (no role bypass, Super Admin bound);
+        // SUSPENDED refuses every registration; "Mulai Pemeriksaan" needs a linked
+        // verifying consent; one consent, one visit under two sessions; the
+        // Owner switch command and the read-only check. A regression is silent: a
+        // visit registers without consent, or a consent is used twice. Selected
+        // by the `FoundationGovernance` token in BOTH critical variants; declared
+        // so a rename cannot drop them.
+        'tests/Feature/Foundation/FoundationGovernancePrevisitConsentGateServiceTest.php',
+        'tests/Feature/Foundation/FoundationGovernancePrevisitConsentGateRegistrationTest.php',
+        'tests/Feature/Foundation/FoundationGovernancePrevisitConsentGateCommandsTest.php',
 
         // CICD-COMPOSER-CACHE-RELEASE-GATES-1 — every GitHub-hosted job that
         // runs `composer install` restores Composer's download cache first, keyed
