@@ -356,6 +356,12 @@ class RmeRegistrationConsentService implements RegistrationConsentServiceInterfa
         return $this->gate->isEnforced() || $this->gate->isSuspended();
     }
 
+    /** Read-only: is the Owner switch SUSPENDED (every registration refused, AM-1)? No scope, no data. */
+    public function isGateSuspended(): bool
+    {
+        return $this->gate->isSuspended();
+    }
+
     public function statusFor(Patient $patient, int $branchId, User $actor): RegistrationConsentStatus
     {
         $account = $this->usableAccount($actor);

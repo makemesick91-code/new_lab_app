@@ -21,9 +21,11 @@
 
 use App\Models\User;
 use App\Modules\Branch\Models\Branch;
+use App\Modules\Consent\Support\RegistrationConsentStatus;
 use App\Modules\Patient\Models\Patient;
 use App\Modules\RmeOnlineContext\Middleware\EnsureRmeOnlineContext;
 use Database\Seeders\BranchSeeder;
+use Illuminate\Auth\Access\AuthorizationException;
 use Tests\Support\RegistrationConsent\FakeRegistrationConsentService;
 
 const FRCP_FULL_NIK = '9903030303038765';
@@ -147,6 +149,23 @@ it('offers no capture link to a registrar without the capture permission', funct
         ->assertSee(FRCP_BLOCKED)
         ->assertDontSee(route('rme.registration-consents.create', $this->patient), false);
 });
+
+it('keeps the visit form usable, blocked and without a consent id when the service refuses the status (review LOW-3)', function (bool $suspended) {
+    $this->fake->statusThrows = new AuthorizationException('synthetic refusal');
+    $this->fake->gateEnforced = true;
+    $this->fake->gateSuspended = $suspended;
+
+    $response = frcpPage(['patient_id' => $this->patient->id])
+        ->assertOk()
+        ->assertSee('data-registration-consent-panel', false)
+        ->assertSee($suspended ? RegistrationConsentStatus::SUSPENDED_MESSAGE : FRCP_BLOCKED)
+        ->assertDontSee($suspended ? FRCP_BLOCKED : RegistrationConsentStatus::SUSPENDED_MESSAGE)
+        ->assertDontSee('synthetic refusal')
+        ->assertDontSee('name="registration_consent_id"', false);
+
+    expect($this->fake->statusCalls)->toHaveCount(1)
+        ->and($response->getContent())->toMatch('/<button\s+type="submit"\s+disabled aria-disabled="true"[^>]*data-register-visit-submit/');
+})->with(['enforced' => false, 'suspended (review LOW-1)' => true]);
 
 it('keeps the PTM consent screens, controller and requests byte-identical to the base', function () {
     $pinned = [

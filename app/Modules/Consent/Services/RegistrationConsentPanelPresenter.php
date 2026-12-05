@@ -145,15 +145,20 @@ final class RegistrationConsentPanelPresenter
 
     /**
      * The status block when no status could be decided: NONE, with the gate's
-     * enforcement read from the service (read-only, no scope, no data).
+     * enforcement read from the service (read-only, no scope, no data). While
+     * the Owner switch is SUSPENDED every registration is refused, consent or
+     * not, so the suspension message is shown, never the consent message.
      *
      * @return array<string, mixed>
      */
     private function undecidedView(): array
     {
+        $suspended = $this->consents->isGateSuspended();
+
         return $this->statusView((object) [
             'state' => self::STATE_NONE,
-            'gateEnforced' => $this->consents->isGateEnforced(),
+            'gateEnforced' => $suspended || $this->consents->isGateEnforced(),
+            'blockedMessage' => $suspended ? RegistrationConsentStatus::SUSPENDED_MESSAGE : null,
         ]);
     }
 
@@ -224,7 +229,15 @@ final class RegistrationConsentPanelPresenter
         $patient = $this->patients->findById((int) $consent->getAttribute('patient_id'));
 
         if (! $voided && $patient instanceof Patient) {
-            $status = $this->consents->statusFor($patient, (int) $consent->getAttribute('branch_id'), $viewer);
+            try {
+                $status = $this->consents->statusFor($patient, (int) $consent->getAttribute('branch_id'), $viewer);
+            } catch (AuthorizationException) {
+                // The policy let the viewer open this record, but the service
+                // cannot decide its live status (e.g. the branch's RME was
+                // disabled later): show it as kept evidence, never as valid,
+                // and never fail the page (fail closed, nothing leaks).
+                $status = null;
+            }
         }
 
         $current = $status !== null && isset($status->consentId) && (int) $status->consentId === (int) $consent->getKey();

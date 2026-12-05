@@ -24,6 +24,13 @@ interface RegistrationConsentServiceInterface
      */
     public function isGateEnforced(): bool;
 
+    /**
+     * Integration (I1): read-only, whether the Owner switch is SUSPENDED (every
+     * registration refused, 68jo AM-1), so a screen that cannot decide a status
+     * still shows the suspension message instead of the consent message.
+     */
+    public function isGateSuspended(): bool;
+
     /** Server-decided status of the patient's General Consent for today at the branch (no identity numbers). */
     public function statusFor(Patient $patient, int $branchId, User $actor): RegistrationConsentStatus;
 

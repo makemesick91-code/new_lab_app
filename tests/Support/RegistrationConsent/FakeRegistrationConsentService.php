@@ -42,7 +42,12 @@ final class FakeRegistrationConsentService implements RegistrationConsentService
 
     public ?RegistrationConsentStatus $status = null;
 
+    /** When set, statusFor() throws it (the service refusing the status). */
+    public ?Throwable $statusThrows = null;
+
     public bool $gateEnforced = false;
+
+    public bool $gateSuspended = false;
 
     /** @var list<array{patient: int, branch: int, actor: int}> */
     public array $statusCalls = [];
@@ -98,9 +103,18 @@ final class FakeRegistrationConsentService implements RegistrationConsentService
         return $this->gateEnforced;
     }
 
+    public function isGateSuspended(): bool
+    {
+        return $this->gateSuspended;
+    }
+
     public function statusFor(Patient $patient, int $branchId, User $actor): RegistrationConsentStatus
     {
         $this->statusCalls[] = ['patient' => (int) $patient->getKey(), 'branch' => $branchId, 'actor' => (int) $actor->getKey()];
+
+        if ($this->statusThrows !== null) {
+            throw $this->statusThrows;
+        }
 
         return $this->status ?? self::statusOf(RegistrationConsentStatus::NONE, gateEnforced: $this->gateEnforced);
     }

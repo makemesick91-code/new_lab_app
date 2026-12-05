@@ -26,6 +26,7 @@ use App\Modules\RmeOnlineContext\Middleware\EnsureRmeOnlineContext;
 use Database\Seeders\BranchSeeder;
 use Database\Seeders\PermissionSeeder;
 use Database\Seeders\RoleSeeder;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
@@ -328,6 +329,21 @@ it('shows the consent masked, in WITA, valid with the register link when the ser
         ->assertDontSee(FRCU_SIGNER_NIK)
         ->assertSee(route('rme.visits.create', ['patient_id' => $this->patient->id]), false)
         ->assertSee(route('rme.registration-consents.signature', $consent), false);
+});
+
+it('renders the consent page as kept evidence, never 403 or valid, when the service refuses its live status (review LOW-2)', function () {
+    $consent = frcuConsent();
+    $this->fake->statusThrows = new AuthorizationException('synthetic refusal');
+
+    $this->actingAs(frcuUser('Front Office'))
+        ->get(route('rme.registration-consents.show', $consent))
+        ->assertOk()
+        ->assertSee($consent->consent_number)
+        ->assertSee('Tidak berlaku lagi')
+        ->assertDontSee('Persetujuan umum valid')
+        ->assertDontSee('synthetic refusal')
+        ->assertDontSee(FRCU_FULL_NIK)
+        ->assertDontSee(route('rme.visits.create', ['patient_id' => $this->patient->id]), false);
 });
 
 it('lets Kasir and Doctor read the status but never the signature image', function (string $role) {
