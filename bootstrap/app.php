@@ -266,6 +266,11 @@ return Application::configure(basePath: dirname(__DIR__))
             'owner_approval_reference',
             'patient_request_reference',
             'consenter_identity_number',
+            // RME-PREVISIT-CONSENT-GATE-1 (68jm §3 "Logs") — the General Consent
+            // signature (a PNG data URI); its signer's identity number is the
+            // `consenter_identity_number` above. A refused capture starts again
+            // from an empty canvas: a kept drawing is never re-submitted.
+            'signature',
         ]);
 
         // Rule 243 §2.10 (Existence) — for an account the encounter scope applies

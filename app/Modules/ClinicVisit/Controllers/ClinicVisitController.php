@@ -4,6 +4,7 @@ namespace App\Modules\ClinicVisit\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Modules\Branch\Services\BranchContext;
 use App\Modules\Branch\Services\BranchService;
 use App\Modules\ClinicalPhoto\Support\ClinicalPhotoGalleryPresenter;
 use App\Modules\ClinicRoom\Models\ClinicRoom;
@@ -15,6 +16,7 @@ use App\Modules\ClinicVisit\Requests\TransitionStatusRequest;
 use App\Modules\ClinicVisit\Requests\UpdateClinicVisitRequest;
 use App\Modules\ClinicVisit\Services\ClinicVisitPrintDataBuilder;
 use App\Modules\ClinicVisit\Services\ClinicVisitService;
+use App\Modules\Consent\Services\RegistrationConsentPanelPresenter;
 use App\Modules\Consent\Services\RmeVisitConsentService;
 use App\Modules\Doctor\Models\Doctor;
 use App\Modules\LegacyRme\Services\LegacyRmePatientHistoryService;
@@ -213,7 +215,7 @@ class ClinicVisitController extends Controller
             ->with('status', 'Ruangan pasien berhasil diperbarui.');
     }
 
-    public function create(Request $request): View
+    public function create(Request $request, RegistrationConsentPanelPresenter $registrationConsents, BranchContext $branchContext): View
     {
         $this->authorize('create', ClinicVisit::class);
 
@@ -255,6 +257,18 @@ class ClinicVisitController extends Controller
             'lockedBranchId' => $adminBranchId,
             'noOnlineDoctors' => $selectedBranchId !== null && $doctors->isEmpty() && $adminBranchId === null,
             'hideDoctorSelection' => $adminBranchId !== null,
+            // RME-PREVISIT-CONSENT-GATE-1 PR-D — the General Consent panel, only
+            // for a PRESELECTED patient (null otherwise), for the registration
+            // branch from the server authority (CG-05), never the request's
+            // branch_id. A display: ClinicVisitService decides on submit.
+            'registrationConsentPanel' => $prefill['patient_id'] !== null
+                ? $registrationConsents->forVisitRegistration(
+                    $prefill['patient_id'],
+                    $adminBranchId ?? $branchContext->forUser($user),
+                    $user,
+                )
+                : null,
+            'registrationConsentAvailable' => $registrationConsents->availableFor($user),
         ]);
     }
 

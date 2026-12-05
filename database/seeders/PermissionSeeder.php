@@ -151,6 +151,12 @@ class PermissionSeeder extends Seeder
         // DMS memo M1.1–M1.3, PR1 (rule 241 §1) — the treating doctor's
         // countersignature on the PTM (Doctor only; identity decided in the service).
         'countersign_rme_consents',
+        // RME-PREVISIT-CONSENT-GATE-1 (OD-PVC-12) — the pre-visit General Consent
+        // ("Persetujuan Umum"), a different document from the PTM: capture it at
+        // registration, and read its status and document. The void reuses
+        // void_rme_consents (supervised). Policy and service decide again.
+        'manage_registration_consents',
+        'view_registration_consents',
         // DMS-RME-COMPREHENSIVE-CLOSURE-1 memo M3.3 (rule 240 §6) — the supervised
         // amendment of a final sheet or finalized odontogram. Request: Doctor (the
         // service further binds the doctor of record or the finalizer). Approve:
