@@ -99,8 +99,10 @@ it('records the evidence-based classes of the append-only, column-limited and re
         ->and((new RuntimePrivilegeRegistry)->summary())->toBe([
             RuntimePrivilegeClass::FULL_DML => 171,
             RuntimePrivilegeClass::APPEND_ONLY => 11,
-            RuntimePrivilegeClass::APPEND_ONLY_WITH_COLUMNS => 3,
-            RuntimePrivilegeClass::READ_ONLY_RUNTIME => 1,
+            // RME-PREVISIT-CONSENT-GATE-1 PR-B: trx_rme_registration_consents and
+            // sys_enforcement_switches, declared by their migrations.
+            RuntimePrivilegeClass::APPEND_ONLY_WITH_COLUMNS => 4,
+            RuntimePrivilegeClass::READ_ONLY_RUNTIME => 2,
         ]);
 });
 
@@ -246,6 +248,13 @@ it('agrees with the guards PostgreSQL already enforces: a table that refuses UPD
         FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE NOT t.tgisinternal AND n.nspname = current_schema()
           AND (t.tgtype & 2) = 2 AND (t.tgtype & 1) = 1 AND (t.tgtype & 24) <> 0
+          AND t.tgname NOT IN (
+              -- RME-PREVISIT-CONSENT-GATE-1 PR-B (68jm §5): an UPDATE OF one column
+              -- (the insert-only visit link); every other column of trx_clinic_visits
+              -- stays updatable, so the table stays FULL_DML. Named, not inferred, so
+              -- any other column-scoped guard still needs its own decision here.
+              'trx_clinic_visits_registration_consent_link_guard'
+          )
         SQL))->pluck('relname');
 
     expect($guarded)->not->toBeEmpty();
