@@ -2324,6 +2324,14 @@ return [
         // Selected by the existing `FrontOffice` token in BOTH critical variants.
         'tests/Feature/RME/FrontOfficeRegistrationConsentUiTest.php',
         'tests/Feature/RME/FrontOfficeRegistrationConsentVisitPanelTest.php',
+        // RME-PREVISIT-CONSENT-GATE-1 integration — the same screens on the REAL
+        // service, policy, gate and database guards (no fakes): capture over HTTP
+        // with masked identity, register with it at the same branch (linked); a
+        // reused, other-branch or SUSPENDED consent refused; gate off unchanged;
+        // the signature image 403 to Kasir. A regression is silent: the UI and the
+        // service drift apart while each suite stays green. Selected by the
+        // existing `FrontOffice` token in BOTH critical variants.
+        'tests/Feature/RME/FrontOfficeRegistrationConsentEndToEndTest.php',
     ],
 
     /*
