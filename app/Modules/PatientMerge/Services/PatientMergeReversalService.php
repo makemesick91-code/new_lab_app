@@ -127,6 +127,10 @@ class PatientMergeReversalService
             $manifest = $case->moved_records ?? [];
             $snapshot = $case->identity_snapshot_encrypted ?? [];
 
+            // The General Consent guard accepts the move back only for this case,
+            // while it is `reversal_required` (RME-PREVISIT-CONSENT-GATE-1, 68jn B).
+            $this->ownership->authorizeMergeCaseRepointing($case->id);
+
             foreach ($manifest['tables'] ?? [] as $table => $ids) {
                 $spec = PatientOwnedRecordRegistry::REASSIGN[$table] ?? null;
 
@@ -136,6 +140,8 @@ class PatientMergeReversalService
 
                 $this->ownership->reassign($table, $spec['column'], array_map('intval', $ids), $source->id);
             }
+
+            $this->ownership->authorizeMergeCaseRepointing(null);
 
             $notes = $manifest['closed_doctor_assignment_notes'] ?? null;
 
@@ -189,6 +195,8 @@ class PatientMergeReversalService
                 'canonical_patient_id' => $canonical->id,
                 'source_patient_id' => $source->id,
                 'restored_counts' => array_map('count', $manifest['tables'] ?? []),
+                // Rule 248 target item 4, for the General Consent (68jn B).
+                'restored_registration_consent_ids' => array_map('intval', $manifest['tables']['trx_rme_registration_consents'] ?? []),
             ], $actor);
 
             return $case->fresh();

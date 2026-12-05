@@ -1687,6 +1687,23 @@ return [
         // `FoundationGovernance` token in BOTH critical variants; declared so a
         // rename cannot drop it.
         'tests/Feature/Foundation/FoundationGovernancePaymentForeignKeyActionsTest.php',
+        // RME-PREVISIT-CONSENT-GATE-1 PR-B (68jm §2.4, 68jn B and C, 68jo AM-1):
+        // the database layer of the pre-visit General Consent gate. SUSPENDED
+        // refuses every new visit; ACTIVE requires an unvoided consent of the same
+        // patient and branch signed on the visit's WITA day; one consent, one
+        // visit; the visit link is insert-only; a consent is never deleted and its
+        // evidence never changes; patient_id moves only for the merge case the
+        // transaction names; a switch never returns to INACTIVE. A regression is
+        // silent: a visit registers without consent, or evidence is rewritten.
+        // Selected by the `FoundationGovernance` token in BOTH critical variants;
+        // declared so a rename cannot drop it.
+        'tests/Feature/Foundation/FoundationGovernancePrevisitConsentGateSchemaTest.php',
+        // The same PR: a patient merge and its reversal re-point the General
+        // Consent through the guard, keep every evidence column, and list the
+        // moved ids in the append-only audit row. Without it the new foreign key
+        // to mst_patients would refuse every merge, or a merge would fail on the
+        // guard. Selected by the `PatientMerge` token in BOTH critical variants.
+        'tests/Feature/PatientMerge/PatientMergeRegistrationConsentTest.php',
 
         // CICD-COMPOSER-CACHE-RELEASE-GATES-1 — every GitHub-hosted job that
         // runs `composer install` restores Composer's download cache first, keyed

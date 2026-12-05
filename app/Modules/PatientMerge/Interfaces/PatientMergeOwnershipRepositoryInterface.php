@@ -90,4 +90,13 @@ interface PatientMergeOwnershipRepositoryInterface
 
     /** @return array<string, int> table => max(id) now, for every watched table */
     public function highWaterMarks(): array;
+
+    /**
+     * RME-PREVISIT-CONSENT-GATE-1 (68jn B): names, for the rest of the current
+     * transaction only, the merge case whose re-pointing the database guard of
+     * trx_rme_registration_consents may accept; null clears it. Call it inside
+     * the merge or reversal transaction, after the case reached its
+     * `merging` / `reversal_required` state, and clear it once ownership moved.
+     */
+    public function authorizeMergeCaseRepointing(?int $caseId): void;
 }

@@ -188,7 +188,11 @@ class PatientMergeExecutionService
         $manifest['closed_doctor_assignments'] = $closed;
         $manifest['closed_doctor_assignment_notes'] = $originalNotes;
 
-        // 4. Ownership moves, table by table, exactly as registered.
+        // 4. Ownership moves, table by table, exactly as registered. The General
+        //    Consent guard accepts a patient_id change only for the case named
+        //    here, while it is `merging` (RME-PREVISIT-CONSENT-GATE-1, 68jn B).
+        $this->ownership->authorizeMergeCaseRepointing($case->id);
+
         foreach (PatientOwnedRecordRegistry::REASSIGN as $table => $spec) {
             $ids = $this->ownership->idsFor($table, $spec['column'], $source->id);
 
@@ -204,6 +208,8 @@ class PatientMergeExecutionService
 
             $manifest['tables'][$table] = $ids;
         }
+
+        $this->ownership->authorizeMergeCaseRepointing(null);
 
         // 5. Aliases. Old numbers that resolved to the source now resolve to
         //    the canonical patient; the source's own number becomes an alias.
@@ -260,6 +266,9 @@ class PatientMergeExecutionService
             'approved_by' => $approver->id,
             'field_sources' => $case->fieldResolutions->pluck('source', 'field')->all(),
             'moved_counts' => array_map('count', $manifest['tables']),
+            // Rule 248 target item 4, for the General Consent: the moved ids in
+            // the append-only audit row, not only in the mutable case column.
+            'moved_registration_consent_ids' => array_map('intval', $manifest['tables']['trx_rme_registration_consents'] ?? []),
             'alias_count' => count($manifest['alias_ids']),
             'closed_doctor_assignments' => count($closed),
         ], $approver);
