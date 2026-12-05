@@ -583,7 +583,7 @@ it('never deletes, truncates, re-keys or returns a switch to INACTIVE (AM-1)', f
 
 it('reverses the guard migration cleanly and installs it again', function () {
     $path = database_path('migrations/2026_12_06_100004_install_previsit_consent_gate_guards.php');
-    $count = fn (): int => (int) DB::scalar("SELECT count(*) FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid WHERE NOT t.tgisinternal AND p.proname IN ('dms_previsit_consent_insert_guard', 'dms_previsit_consent_link_guard', 'dms_registration_consent_guard', 'dms_enforcement_switch_guard')");
+    $count = fn (): int => (int) DB::scalar("SELECT count(*) FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_class c ON c.oid = t.tgrelid WHERE NOT t.tgisinternal AND c.relnamespace = current_schema()::regnamespace AND p.proname IN ('dms_previsit_consent_insert_guard', 'dms_previsit_consent_link_guard', 'dms_registration_consent_guard', 'dms_enforcement_switch_guard')");
 
     expect($count())->toBe(7);
     (require $path)->down();
