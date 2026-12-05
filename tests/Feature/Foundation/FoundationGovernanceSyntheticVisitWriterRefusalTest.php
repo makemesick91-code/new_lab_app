@@ -103,3 +103,26 @@ it('keeps stress:seed-rme-history refused outside local, stress and testing befo
         expect(fgSyntheticWriterCounts())->toBe($before, $env);
     }
 });
+
+it('refuses a console `--env` override on a production configuration for both writers (final review MEDIUM-1)', function () {
+    $before = fgSyntheticWriterCounts();
+
+    // `--env=local` / `--env=stress` on the host: runtime environment allowed,
+    // loaded configuration (and database) production.
+    config(['app.env' => 'production']);
+
+    app()['env'] = 'local';
+    expect(fn () => app(RmeSmokeTestSeeder::class)->run())
+        ->toThrow(RuntimeException::class, 'hanya boleh dijalankan di lingkungan local/testing');
+
+    foreach (['local', 'stress'] as $env) {
+        app()['env'] = $env;
+        $this->artisan('stress:seed-rme-history', ['--target' => 3, '--chunk-size' => 2])
+            ->expectsOutputToContain('only runs in local, stress, or testing')
+            ->assertExitCode(1);
+    }
+
+    app()['env'] = 'testing';
+    config(['app.env' => 'testing']);
+    expect(fgSyntheticWriterCounts())->toBe($before);
+});

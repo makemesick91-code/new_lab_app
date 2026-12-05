@@ -50,7 +50,7 @@ function praSyntheticCounts(): array
         'trx_clinic_visits', 'trx_medical_records', 'trx_rme_invoices', 'trx_rme_invoice_items', 'trx_rme_payments',
         'trx_satusehat_candidates', 'trx_satusehat_data_quality_issues', 'trx_satusehat_pilot_rehearsal_runs',
         'trx_satusehat_audit_logs', 'trx_satusehat_submission_batches', 'trx_satusehat_submission_items',
-        'mst_satusehat_code_mappings',
+        'mst_satusehat_code_mappings', 'mst_satusehat_branch_pilot_profiles',
     ];
 
     $counts = [];
@@ -302,11 +302,41 @@ it('keeps the wave dry run write-free in production on the web route and the con
         ->post(route('satusehat.waves.rehearse', $wave->id))
         ->assertRedirect();
 
-    $this->artisan('satusehat:multi-branch-rehearse', ['--wave' => $wave->id]);
+    $this->artisan('satusehat:multi-branch-rehearse', ['--wave' => $wave->id])
+        ->expectsOutputToContain('external_submitted=NO');
 
     $result = app(SatusehatMultiBranchRehearsalService::class)->run($wave, $admin, true);
+    // The branch rehearsal really ran (its writes were rolled back), it did not
+    // fail early: no `error` key (final review LOW-2).
     expect($result['dry_run'])->toBeTrue()
         ->and($result['branch_results'])->toHaveCount(1)
+        ->and($result['branch_results'][0])->not->toHaveKey('error')
+        ->and($result['branch_results'][0]['final_stage'])->not->toBe('MISSING_SYNTHETIC_PACK')
         ->and(praSyntheticCounts())->toBe($before);
     Http::assertNothingSent();
+});
+
+it('refuses a console `--env=local` override on a production configuration (final review MEDIUM-1)', function () {
+    $branch = praRmeBranch();
+    $actor = User::factory()->create();
+    $wave = app(SatusehatRolloutWaveService::class)->createWave(['name' => 'PR-A env wave'], $actor);
+    app(SatusehatRolloutWaveService::class)->enrollBranch($wave, $branch, $actor);
+
+    // What `php artisan … --env=local` does on the host: the runtime environment
+    // says local, the loaded configuration (and database) is production's.
+    app()['env'] = 'local';
+    config(['app.env' => 'production']);
+    $before = praSyntheticCounts();
+
+    expect(app(SyntheticRehearsalEnvironmentGuard::class)->writesAllowed())->toBeFalse()
+        ->and(fn () => app(SatusehatSyntheticPilotService::class)->seed(superAdmin()))
+        ->toThrow(SyntheticRehearsalWriteRefusedException::class);
+
+    $this->artisan('satusehat:synthetic-pilot', ['action' => 'seed', '--confirm' => true])->assertExitCode(1);
+    $this->artisan('satusehat:pilot-rehearse', ['--branch' => $branch->id, '--confirm' => true])->assertExitCode(1);
+    $this->artisan('satusehat:multi-branch-rehearse', ['--wave' => $wave->id, '--confirm' => true])->assertExitCode(1);
+    $this->artisan('satusehat:rehearse', ['--synthetic' => true, '--prepare-batch' => true, '--confirm' => true])->assertExitCode(1);
+
+    config(['app.env' => 'testing']);
+    expect(praSyntheticCounts())->toBe($before);
 });

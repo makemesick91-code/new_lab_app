@@ -31,9 +31,29 @@ final class SyntheticRehearsalEnvironmentGuard
     public const MESSAGE = 'Rehearsal sintetis yang menyimpan data hanya diizinkan di lingkungan local/testing. '
         .'Di lingkungan ini hanya rehearsal dry-run (tanpa penyimpanan) yang tersedia.';
 
+    /**
+     * Both the runtime environment AND the configured one must be allowed.
+     * On the console `--env=local` changes app()->environment() before the
+     * configuration is read, while the application still loads the host's
+     * configuration (cached, or APP_ENV from the environment file) and its
+     * database. config('app.env') cannot be changed by `--env`, so requiring it
+     * too closes that override (PR-A final review, MEDIUM-1).
+     */
     public function writesAllowed(): bool
     {
-        return app()->environment(self::ALLOWED_ENVIRONMENTS);
+        return self::environmentAllows(self::ALLOWED_ENVIRONMENTS);
+    }
+
+    /**
+     * Shared by every developer data writer that must never run outside its
+     * listed environments (RmeSmokeTestSeeder, stress:seed-rme-history).
+     *
+     * @param  list<string>  $allowed
+     */
+    public static function environmentAllows(array $allowed): bool
+    {
+        return app()->environment($allowed)
+            && in_array((string) config('app.env'), $allowed, true);
     }
 
     /**

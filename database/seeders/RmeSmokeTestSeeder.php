@@ -12,6 +12,7 @@ use App\Modules\MedicalRecord\Models\MedicalRecord;
 use App\Modules\Odontogram\Models\Odontogram;
 use App\Modules\Patient\Models\Patient;
 use App\Modules\RmeOnlineContext\Services\UserOnlineContextService;
+use App\Modules\Satusehat\Support\SyntheticRehearsalEnvironmentGuard;
 use App\Support\Clinical\ClinicalClock;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
@@ -78,7 +79,8 @@ class RmeSmokeTestSeeder extends Seeder
     public function run(): void
     {
         // PR-A — fail closed before the first write (roles included).
-        if (! app()->environment(self::ALLOWED_ENVIRONMENTS)) {
+        // Runtime AND configured environment: `--env=local` cannot lift it.
+        if (! SyntheticRehearsalEnvironmentGuard::environmentAllows(self::ALLOWED_ENVIRONMENTS)) {
             throw new RuntimeException(self::REFUSAL_MESSAGE);
         }
 

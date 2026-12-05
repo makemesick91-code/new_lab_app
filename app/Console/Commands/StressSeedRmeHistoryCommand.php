@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Modules\Satusehat\Support\SyntheticRehearsalEnvironmentGuard;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Collection;
@@ -40,7 +41,9 @@ class StressSeedRmeHistoryCommand extends Command
 
     public function handle(): int
     {
-        if (! app()->environment(self::ALLOWED_ENVIRONMENTS)) {
+        // RME-PREVISIT-CONSENT-GATE-1 PR-A — runtime AND configured environment,
+        // so `--env=local` on a production host cannot lift the restriction.
+        if (! SyntheticRehearsalEnvironmentGuard::environmentAllows(self::ALLOWED_ENVIRONMENTS)) {
             $this->error('This command only runs in local, stress, or testing environments (never production/pilot).');
 
             return self::FAILURE;
