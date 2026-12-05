@@ -8,7 +8,11 @@ use App\Modules\Branch\Services\BranchService;
 use App\Modules\ClinicRoom\Models\ClinicRoom;
 use App\Modules\ClinicVisit\Interfaces\ClinicVisitRepositoryInterface;
 use App\Modules\ClinicVisit\Models\ClinicVisit;
+use App\Modules\Consent\Exceptions\RegistrationConsentDatabaseRefusal;
+use App\Modules\Consent\Services\RegistrationConsentGate;
+use App\Modules\Consent\Services\RmeRegistrationConsentService;
 use App\Modules\Consent\Services\RmeVisitConsentService;
+use App\Modules\Consent\Support\RegistrationConsentStatus;
 use App\Modules\DoctorAccess\Services\DoctorEffectiveBranchResolver;
 use App\Modules\LabOrder\Services\AuditLogService;
 use App\Modules\Patient\Services\PatientSelectorSearchService;
@@ -24,8 +28,10 @@ use App\Support\Clinical\ClinicalClock;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -83,7 +89,13 @@ class ClinicVisitService
         private readonly ClinicalClock $clock,
         // FEATURE-PATIENT-DUPLICATE-RESOLUTION-MERGE-1
         private readonly PatientMergeGuard $mergeGuard,
+        // RME-PREVISIT-CONSENT-GATE-1 PR-C — the pre-visit General Consent gate
+        private readonly RegistrationConsentGate $consentGate,
+        private readonly RmeRegistrationConsentService $registrationConsents,
     ) {}
+
+    /** RME-PREVISIT-CONSENT-GATE-1 PR-C — a new patient is created first, then signs, then registers (68jl §5). */
+    public const MESSAGE_GATE_NEW_PATIENT = 'Pasien baru harus disimpan sebagai data pasien terlebih dahulu dan menandatangani Persetujuan Umum sebelum kunjungan dapat didaftarkan.';
 
     /**
      * Daftar Kunjungan RME lists visits across the operational "Cabang RME" set
@@ -422,6 +434,38 @@ class ClinicVisitService
             throw new AuthorizationException('Akun ini tidak berwenang mendaftarkan kunjungan RME.');
         }
 
+        // RME-PREVISIT-CONSENT-GATE-1 PR-C (68jl §4.3, 68jn C, 68jo AM-1) — the
+        // pre-visit General Consent gate. The request may only NAME a consent;
+        // everything about it is re-derived under its row lock below. The
+        // effective rule is read once, from the one authority, and consults no
+        // role: Super Admin is bound like everyone else.
+        $consentId = $data['registration_consent_id'] ?? null;
+        unset($data['registration_consent_id']);
+
+        // AM-1 — the Owner stop state refuses EVERY registration, consent or not.
+        if ($this->consentGate->isSuspended()) {
+            throw ValidationException::withMessages([
+                RegistrationConsentDatabaseRefusal::FIELD => RegistrationConsentStatus::SUSPENDED_MESSAGE,
+            ]);
+        }
+
+        $gateEnforced = $this->consentGate->isEnforced();
+
+        // Step 1 — no new patient inside a gated registration: the patient row is
+        // created first (Master Data), signs, and is then registered. Refused
+        // before anything is written.
+        if ($gateEnforced && ($data['patient_mode'] ?? 'existing') === 'new') {
+            throw ValidationException::withMessages([
+                RegistrationConsentDatabaseRefusal::FIELD => self::MESSAGE_GATE_NEW_PATIENT,
+            ]);
+        }
+
+        if ($gateEnforced && ($consentId === null || $consentId === '')) {
+            throw ValidationException::withMessages([
+                RegistrationConsentDatabaseRefusal::FIELD => RegistrationConsentStatus::BLOCKED_MESSAGE,
+            ]);
+        }
+
         // RME "Klinik" = "Cabang RME". The visit branch follows the selected
         // RME-enabled branch (Sprint 23 Phase 23.9.1). For new patients the
         // patient and the visit share the same branch. There is NO fallback: a
@@ -466,7 +510,32 @@ class ClinicVisitService
             $this->registration->assertFollowUpLink($data);
         }
 
-        return DB::transaction(function () use ($data, $branchId, $registrar) {
+        try {
+            return $this->createWithinTransaction($data, $branchId, $registrar, $gateEnforced, $consentId);
+        } catch (QueryException $exception) {
+            // The database guard (PR-B) or the one-consent-one-visit UNIQUE index
+            // caught what the service did not (a race or a bypass): an Indonesian
+            // refusal, logged with the SQLSTATE only (68jn C stop condition).
+            $refusal = RegistrationConsentDatabaseRefusal::from($exception);
+
+            if ($refusal === null) {
+                throw $exception;
+            }
+
+            Log::warning('The pre-visit General Consent database guard refused a visit registration.', [
+                'sqlstate' => RegistrationConsentDatabaseRefusal::sqlState($exception),
+            ]);
+
+            throw $refusal;
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function createWithinTransaction(#[\SensitiveParameter] array $data, int $branchId, User $registrar, bool $gateEnforced, mixed $consentId): ClinicVisit
+    {
+        return DB::transaction(function () use ($data, $branchId, $registrar, $gateEnforced, $consentId) {
             $data['branch_id'] = $branchId;
 
             $isExistingPatient = ($data['patient_mode'] ?? 'existing') !== 'new';
@@ -516,10 +585,24 @@ class ClinicVisitService
             // answer HTTP 500 on the unique index). Other branches never wait.
             $this->visits->lockVisitSequence($branchId);
 
+            // RME-PREVISIT-CONSENT-GATE-1 PR-C (68jl §4.3 steps 3–5) — the named
+            // consent, locked FOR UPDATE and validated against THIS patient, branch
+            // and clinical day, before the visit that consumes it is inserted. A
+            // consent named while the gate is off is validated the same way: a
+            // link, once written, is always a valid one.
+            $registrationConsentId = null;
+
+            if ($gateEnforced || ($consentId !== null && $consentId !== '')) {
+                $registrationConsentId = (int) $this->registrationConsents
+                    ->lockForRegistration($consentId, (int) $data['patient_id'], $branchId, $visitDate->toDateString())
+                    ->getKey();
+            }
+
             $queueNumber = $this->visits->nextQueueNumber($branchId, $visitDate);
             $visitNumber = $this->generateUniqueVisitNumber($branchId, $visitDate);
 
             return $this->visits->create(array_merge($data, [
+                'registration_consent_id' => $registrationConsentId,
                 'branch_id' => $branchId,
                 'visit_date' => $visitDate->toDateString(),
                 'queue_number' => $queueNumber,
@@ -1112,6 +1195,23 @@ class ClinicVisitService
             // encounter lock taken after this visit's row lock (rule 223 §6).
             if ($newStatus === ClinicVisit::STATUS_IN_PROGRESS) {
                 $this->registration->assertNoOtherExaminationInProgress($locked);
+
+                // RME-PREVISIT-CONSENT-GATE-1 PR-C (68jl §4.3, OD-PVC-7, 68jo S1) —
+                // while the gate binds, "Mulai Pemeriksaan" needs a LINKED,
+                // unvoided, hash-verifying General Consent; a visit registered
+                // before the gate (NULL link) is refused. Never a date check. The
+                // consent is read after the visit and encounter locks (the same
+                // order as registration and void), and no role is consulted.
+                if ($this->consentGate->bindsExamination()) {
+                    $this->registrationConsents->assertValidForExamination($locked);
+                }
+            }
+
+            // 68jn A — a visit whose General Consent was voided is cancelled only
+            // when it holds no clinical or financial artefact (fail closed on an
+            // unknown referencing table). Visits without a link are unchanged.
+            if ($newStatus === ClinicVisit::STATUS_CANCELLED) {
+                $this->registrationConsents->assertCancellable($locked);
             }
 
             $timestamps = [];
