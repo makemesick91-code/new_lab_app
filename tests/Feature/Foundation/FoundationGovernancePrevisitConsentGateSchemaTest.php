@@ -376,11 +376,18 @@ it('never hard-deletes a visit that consumed a consent, so the consent is never 
     $linked = fgpcgVisit($branch, $patient, $consent);
     $historical = fgpcgVisit($branch, $patient, null);
 
-    $raw = fgpcgRefusal(fn () => DB::table('trx_clinic_visits')->where('id', $linked->id)->delete());
-    $model = fgpcgRefusal(fn () => $linked->fresh()->forceDelete());
-    foreach ([$raw, $model] as $refusal) {
+    $builder = fgpcgRefusal(fn () => DB::table('trx_clinic_visits')->where('id', $linked->id)->delete());
+    $raw = fgpcgRefusal(fn () => DB::delete('DELETE FROM trx_clinic_visits WHERE id = ?', [$linked->id]));
+    foreach ([$builder, $raw] as $refusal) {
         expect($refusal[0] ?? null)->toBe('DMG07')->and($refusal[1] ?? '')->toContain('is never deleted (policy P1)');
     }
+
+    // Integration (I1): with PR-C merged, the model refuses a hard delete of a
+    // linked visit itself, before the database is asked (defence in depth); the
+    // database refusal above is what binds every other writer.
+    expect(fn () => $linked->fresh()->forceDelete())
+        ->toThrow(LogicException::class, ClinicVisit::MESSAGE_LINKED_HARD_DELETE);
+    expect(DB::table('trx_clinic_visits')->where('id', $linked->id)->exists())->toBeTrue();
 
     // Soft delete is an UPDATE; a visit without a link still hard-deletes.
     $linked->fresh()->delete();
