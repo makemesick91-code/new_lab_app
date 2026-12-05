@@ -60,8 +60,11 @@ it('does not strip the legacy permission grants', function (string $legacy, int 
     // DMS-RME-COMPREHENSIVE-CLOSURE-1 / memo M4.2 (rule 244 §5.3, plan default 2)
     // added `register_patient_without_phone` to Admin Klinik and Front Office
     // (25 -> 26). Kasir is unchanged.
-    [FrontOfficeRole::LEGACY_ADMIN_CLINIC, 26],
-    [FrontOfficeRole::LEGACY_KASIR, 7],
+    // RME-PREVISIT-CONSENT-GATE-1 PR-D (OD-PVC-12) added the General Consent
+    // `manage_registration_consents` + `view_registration_consents` to Admin
+    // Klinik (26 -> 28) and `view_registration_consents` to Kasir (7 -> 8).
+    [FrontOfficeRole::LEGACY_ADMIN_CLINIC, 28],
+    [FrontOfficeRole::LEGACY_KASIR, 8],
 ]);
 
 it('leaves a legacy role able to carry a user again, which is what rollback means', function (string $legacy) {

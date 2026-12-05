@@ -120,6 +120,10 @@ const SUPERVISOR_RME_PERMISSIONS = [
     'manage_rme_consents',
     // DMS-RME-COMPREHENSIVE-CLOSURE-1 (OD-5-8) — the supervised consent void.
     'void_rme_consents',
+    // RME-PREVISIT-CONSENT-GATE-1 PR-D (OD-PVC-12) — the pre-visit General Consent,
+    // capture (fallback) and status; its void is `void_rme_consents` above.
+    'manage_registration_consents',
+    'view_registration_consents',
     // DMS-RME-COMPREHENSIVE-CLOSURE-1 memo M3.3 (rule 240 §6) — the checker of a
     // supervised amendment of a final record. Deliberately NOT request_rme_amendments:
     // this tier never files an amendment, and the service refuses it as the
