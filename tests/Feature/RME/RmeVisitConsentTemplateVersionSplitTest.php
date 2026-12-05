@@ -209,7 +209,7 @@ function rtvsSubmitFromForm(ClinicVisit $visit, array $payload): string
 | The definition
 */
 
-it('TVS-01 ships v2026.2 as an inactive DRAFT candidate: clauses 8 and 9 split, everything else verbatim from 2026.1, flag risky and OFF', function () {
+it('TVS-01 ships v2026.2 as an inactive candidate with the approved wording: clauses 8 and 9 split and verbatim, everything else verbatim from 2026.1, flag risky and OFF', function () {
     $current = config('rme_consent.templates.'.RTVS_CODE);
     $candidate = config('rme_consent.candidate_templates.'.RTVS_CODE);
 
@@ -225,14 +225,15 @@ it('TVS-01 ships v2026.2 as an inactive DRAFT candidate: clauses 8 and 9 split, 
 
     expect($candidate['code'])->toBe(RTVS_CODE)
         ->and($candidate['version'])->toBe('2026.2')
-        ->and($candidate['wording_status'])->toBe('draft')
+        ->and($candidate['wording_status'])->toBe('approved')
         ->and(array_keys($candidate['clauses']))->toBe(range(1, 9))
         ->and($candidate['documentation_clause'])->toBe(8)
         ->and($candidate['publication_clause'])->toBe(9)
         ->and(config('rme_consent.draft_marker'))->toBe(RTVS_DRAFT_MARKER)
-        // The draft text is unmistakable wherever it would ever render.
-        ->and($candidate['clauses'][8])->toStartWith(RTVS_DRAFT_MARKER)
-        ->and($candidate['clauses'][9])->toStartWith(RTVS_DRAFT_MARKER);
+        // OD-M44-TEXT (2026-12-05): the owner-approved wording, word for word, without the draft marker.
+        ->and($candidate['clauses'][8])->toBe('Saya memberikan persetujuan kepada klinik gigi daengtisia secara sadar dan tanpa paksaan dari pihak manapun untuk dokumentasi medis berupa foto/video perawatan saya sebagai bagian dari rekam medis (YA/TIDAK).')
+        ->and($candidate['clauses'][9])->toBe('Saya memberikan persetujuan kepada klinik gigi daengtisia secara sadar dan tanpa paksaan dari pihak manapun untuk mempublikasikan foto/video perawatan saya untuk keperluan edukasi/promosi (YA/TIDAK) dengan syarat tidak menampilkan informasi pribadi. Menolak publikasi tidak memengaruhi perawatan saya.')
+        ->and($candidate['clauses'][8].$candidate['clauses'][9])->not->toContain('[DRAF');
 
     foreach (range(1, 7) as $number) {
         expect($candidate['clauses'][$number])->toBe($current['clauses'][$number], "clause {$number}");
@@ -319,6 +320,12 @@ it('TVS-02b approved wording alone never activates v2026.2 while the flag is OFF
 
 it('TVS-03 flag ON with the DRAFT wording: new consents stay on 2026.1 and the refusal is logged with no patient data', function () {
     rtvsFlag(true);
+    // The shipped wording is approved since OD-M44-TEXT; this case rebuilds a draft to keep the gate pinned.
+    $draft = config('rme_consent.candidate_templates.'.RTVS_CODE);
+    $draft['wording_status'] = 'draft';
+    $draft['clauses'][8] = RTVS_DRAFT_MARKER.' '.$draft['clauses'][8];
+    $draft['clauses'][9] = RTVS_DRAFT_MARKER.' '.$draft['clauses'][9];
+    config()->set('rme_consent.candidate_templates.'.RTVS_CODE, $draft);
     Log::spy();
     $visit = rtvsVisit();
 

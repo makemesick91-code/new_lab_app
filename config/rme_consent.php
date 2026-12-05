@@ -152,27 +152,27 @@ $registry = [
 
 /*
 |--------------------------------------------------------------------------
-| PERSETUJUAN TINDAKAN MEDIS v2026.2 — DRAFT, inactive (rule 241 §6)
+| PERSETUJUAN TINDAKAN MEDIS v2026.2 — wording APPROVED, inactive (rule 241 §6)
 |--------------------------------------------------------------------------
 |
 | Derived from 2026.1 so that everything except clauses 8 and 9 stays verbatim:
 | clauses 1–7, title, statement, declaration, signature labels and location are
-| the printed form's text, copied, never retyped. Clauses 8 and 9 below are a
-| DRAFT adapted from the 2026.1 clause 8 and are NOT the clinic's wording: the
-| owner sends the final text, which replaces them word for word together with
-| `wording_status => 'approved'` in a reviewed change. Until then activation is
-| refused even with the flag on, and the draft marker stays in the text so the
-| draft can never be mistaken for approved wording wherever it is previewed.
+| the printed form's text, copied, never retyped. Clauses 8 and 9 are the
+| owner-approved wording (OD-M44-TEXT, 2026-12-05), entered word for word; the
+| draft marker is gone and `wording_status` is `approved`. The version is still
+| inactive: new consents use it only while the risky flag
+| `rme.consent_template_v2026_2` is on, and turning it on is a separate owner
+| decision. Historical consents never change (their snapshot).
 */
 $ptm2026_1 = $registry['templates']['PERSETUJUAN_TINDAKAN_MEDIS'];
 
 $registry['candidate_templates'] = [
     'PERSETUJUAN_TINDAKAN_MEDIS' => array_replace($ptm2026_1, [
         'version' => '2026.2',
-        'wording_status' => 'draft',
+        'wording_status' => 'approved',
         'clauses' => array_replace($ptm2026_1['clauses'], [
-            8 => $registry['draft_marker'].' Saya memberikan persetujuan kepada klinik gigi daengtisia secara sadar dan tanpa paksaan dari pihak manapun untuk dokumentasi medis berupa foto/video perawatan saya sebagai bagian dari rekam medis (YA/TIDAK).',
-            9 => $registry['draft_marker'].' Saya memberikan persetujuan kepada klinik gigi daengtisia secara sadar dan tanpa paksaan dari pihak manapun untuk mempublikasikan foto/video perawatan saya untuk keperluan edukasi/promosi (YA/TIDAK) dengan syarat tidak menampilkan informasi pribadi. Menolak publikasi tidak memengaruhi perawatan saya.',
+            8 => 'Saya memberikan persetujuan kepada klinik gigi daengtisia secara sadar dan tanpa paksaan dari pihak manapun untuk dokumentasi medis berupa foto/video perawatan saya sebagai bagian dari rekam medis (YA/TIDAK).',
+            9 => 'Saya memberikan persetujuan kepada klinik gigi daengtisia secara sadar dan tanpa paksaan dari pihak manapun untuk mempublikasikan foto/video perawatan saya untuk keperluan edukasi/promosi (YA/TIDAK) dengan syarat tidak menampilkan informasi pribadi. Menolak publikasi tidak memengaruhi perawatan saya.',
         ]),
         // Two answers: clause 8 is stored in `documentation_consent`, clause 9
         // in `publication_consent`. No workflow reads clause 9 (rule 241 §6.5).
