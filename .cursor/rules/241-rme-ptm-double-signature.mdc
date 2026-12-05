@@ -179,7 +179,7 @@ Tests: `tests/Feature/RME/RmeVisitConsentTwoSignatureGateTest.php` (token `RmeVi
 `critical_gate_mandatory_suites`. The shared fixture `rmeSignedConsentFor()` now means an EXECUTED consent (it adds the
 countersignature row through `rmeDoctorCountersignatureFor()`); gate tests build their state only through the services.
 
-## 6. Consent template v2026.2 (PR3, inactive until approved wording)
+## 6. Consent template v2026.2 (PR3; wording approved 2026-12-05, inactive until the flag is turned on)
 
 Owner decisions of 2026-11-17 (binding, CG-22): "M4.4 Build + split consent clause 8. No automatic FO/Kasir access. New
 consent version tested; historical consents unchanged." — "PTM: technical defaults accepted, but the final clause 8/9
@@ -190,11 +190,11 @@ BLOCKER, never treated as done.
 1. **Definition.** `config/rme_consent.php` `candidate_templates.PERSETUJUAN_TINDAKAN_MEDIS`, version `2026.2`,
    derived from 2026.1 in the file itself (clauses 1–7, title, statement, intro, declaration, signature labels and
    location are copied, never retyped): clause 8 = clinical documentation (YA/TIDAK), clause 9 = publication /
-   promotion (YA/TIDAK); `documentation_clause` 8, `publication_clause` 9; `wording_status` `draft`. Clauses 8 and 9
-   are a DRAFT adapted from the 2026.1 clause 8, NOT the clinic's wording (rule 100 §4), and carry the visible
-   `draft_marker` "[DRAF — menunggu persetujuan redaksi]", so the draft is unmistakable wherever it is previewed (it
-   can never render in production: §6.2). The candidate is not in `templates`, so it is never a selectable form and
-   no request can name it.
+   promotion (YA/TIDAK); `documentation_clause` 8, `publication_clause` 9; `wording_status` `approved`. Clauses 8 and 9
+   are the owner-approved wording (OD-M44-TEXT, 2026-12-05), entered word for word and pinned by TVS-01; the
+   `draft_marker` "[DRAF — menunggu persetujuan redaksi]" stays defined only for the activation gate (§6.2), and no
+   shipped text carries it. Approval does not activate the version: the flag stays the switch (§6.2). The candidate is
+   not in `templates`, so it is never a selectable form and no request can name it.
 2. **Activation gate (fail closed).** `RmeVisitConsentService::templateForNewConsent()` — used by `sign()` and by
    `availableTemplates()` (the capture page) — selects the candidate only when BOTH hold: (a) the risky flag
    `rme.consent_template_v2026_2` (`high`, default OFF, `FEATURE_RME_CONSENT_TEMPLATE_V2026_2`, read only through
