@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\User;
+use App\Modules\Satusehat\Exceptions\SyntheticRehearsalWriteRefusedException;
 use App\Modules\Satusehat\Services\DataQuality\SatusehatRehearsalService;
 use Illuminate\Console\Command;
 
@@ -46,11 +47,18 @@ class SatusehatRehearseCommand extends Command
             ? User::query()->find((int) $this->option('actor'))
             : ($prepareBatch ? User::role('Super Admin')->orderBy('id')->first() : null);
 
-        $result = $rehearsal->rehearse(
-            actor: $actor,
-            prepareBatch: $prepareBatch,
-            dryRun: ! $prepareBatch,
-        );
+        try {
+            $result = $rehearsal->rehearse(
+                actor: $actor,
+                prepareBatch: $prepareBatch,
+                dryRun: ! $prepareBatch,
+            );
+        } catch (SyntheticRehearsalWriteRefusedException $e) {
+            // RME-PREVISIT-CONSENT-GATE-1 PR-A — refused before any write.
+            $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
 
         if ($this->option('json')) {
             $this->line(json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));

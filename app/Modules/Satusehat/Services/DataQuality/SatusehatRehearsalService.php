@@ -14,6 +14,8 @@ use App\Modules\Satusehat\Services\SatusehatReadinessService;
 use App\Modules\Satusehat\Services\SatusehatSubmissionService;
 use App\Modules\Satusehat\Support\SatusehatProductionActivationGuard;
 use App\Modules\Satusehat\Support\SatusehatSourceHasher;
+use App\Modules\Satusehat\Support\SyntheticRehearsalEnvironmentGuard;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -36,12 +38,59 @@ class SatusehatRehearsalService
         private readonly SatusehatGatewayInterface $gateway,
         private readonly SatusehatProductionActivationGuard $productionGuard,
         private readonly SatusehatAuditLogger $audit,
+        private readonly SyntheticRehearsalEnvironmentGuard $environmentGuard,
     ) {}
 
     /**
      * @return array{final_state: string, internal_pipeline_clean: bool, stages: list<array{stage: string, status: string, detail: string}>}
      */
     public function rehearse(?User $actor = null, bool $prepareBatch = false, bool $dryRun = true): array
+    {
+        // RME-PREVISIT-CONSENT-GATE-1 PR-A — preparing a local submission batch
+        // is a write: refused outside local/testing before anything runs.
+        if ($prepareBatch && ! $dryRun) {
+            $this->environmentGuard->assertWritesAllowed('rehearse --prepare-batch');
+        }
+
+        if ($this->environmentGuard->writesAllowed()) {
+            return $this->runStages($actor, $prepareBatch, $dryRun);
+        }
+
+        return $this->runStagesWithoutPersisting($actor);
+    }
+
+    /**
+     * PR-A — the read-only rehearsal where synthetic writes are refused
+     * (production): the same stages run inside a transaction that is ALWAYS
+     * rolled back, so candidate generation, issue sync and the audit row it
+     * would write never persist. A savepoint when the caller already holds a
+     * transaction. No queue job, event or file write happens in these stages.
+     *
+     * @return array{final_state: string, internal_pipeline_clean: bool, stages: list<array{stage: string, status: string, detail: string}>}
+     */
+    private function runStagesWithoutPersisting(?User $actor): array
+    {
+        DB::beginTransaction();
+
+        try {
+            $result = $this->runStages($actor, false, true);
+        } finally {
+            DB::rollBack();
+        }
+
+        $result['stages'][] = [
+            'stage' => 'persistence',
+            'status' => 'skipped',
+            'detail' => 'Rehearsal read-only — tidak ada data yang disimpan di lingkungan ini.',
+        ];
+
+        return $result;
+    }
+
+    /**
+     * @return array{final_state: string, internal_pipeline_clean: bool, stages: list<array{stage: string, status: string, detail: string}>}
+     */
+    private function runStages(?User $actor, bool $prepareBatch, bool $dryRun): array
     {
         $stages = [];
         $push = function (string $stage, string $status, string $detail) use (&$stages): void {

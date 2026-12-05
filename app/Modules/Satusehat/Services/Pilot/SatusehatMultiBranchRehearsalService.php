@@ -9,6 +9,7 @@ use App\Modules\Satusehat\Models\SatusehatPilotRehearsalRun;
 use App\Modules\Satusehat\Models\SatusehatRolloutWave;
 use App\Modules\Satusehat\Models\SatusehatWaveBranchMembership;
 use App\Modules\Satusehat\Services\SatusehatAuditLogger;
+use App\Modules\Satusehat\Support\SyntheticRehearsalEnvironmentGuard;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
@@ -33,6 +34,7 @@ class SatusehatMultiBranchRehearsalService
     public function __construct(
         private readonly SatusehatPilotRehearsalService $rehearsal,
         private readonly SatusehatAuditLogger $audit,
+        private readonly SyntheticRehearsalEnvironmentGuard $environmentGuard,
     ) {}
 
     private function env(): string
@@ -45,6 +47,12 @@ class SatusehatMultiBranchRehearsalService
      */
     public function run(SatusehatRolloutWave $wave, ?User $actor, bool $dryRun = true): array
     {
+        // RME-PREVISIT-CONSENT-GATE-1 PR-A — refused here, before the loop: the
+        // per-branch refusal would otherwise be swallowed as `rehearsal_failed`.
+        if (! $dryRun) {
+            $this->environmentGuard->assertWritesAllowed('multi-branch rehearsal (persisted)');
+        }
+
         $branches = SatusehatWaveBranchMembership::query()
             ->where('environment', $this->env())
             ->where('rollout_wave_id', (int) $wave->id)

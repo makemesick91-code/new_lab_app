@@ -5,6 +5,7 @@ namespace App\Modules\Satusehat\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Branch\Models\Branch;
 use App\Modules\Branch\Services\BranchService;
+use App\Modules\Satusehat\Exceptions\SyntheticRehearsalWriteRefusedException;
 use App\Modules\Satusehat\Requests\InternalPilotActionRequest;
 use App\Modules\Satusehat\Requests\ReadinessThresholdRequest;
 use App\Modules\Satusehat\Services\Pilot\SatusehatBranchReadinessProfileService;
@@ -87,9 +88,16 @@ class SatusehatInternalPilotController extends Controller
     public function rehearse(InternalPilotActionRequest $request, int $branch): RedirectResponse
     {
         $model = $this->resolveBranch($request, $branch, 'rehearse');
-        $dryRun = (bool) ($request->validated('dry_run') ?? false);
+        // RME-PREVISIT-CONSENT-GATE-1 PR-A — an omitted dry_run is a DRY RUN.
+        // A persisted run must be asked for explicitly, and the service refuses
+        // it outside local/testing (403, nothing written).
+        $dryRun = (bool) ($request->validated('dry_run') ?? true);
 
-        $result = $this->rehearsal->run($model, $request->user(), $dryRun);
+        try {
+            $result = $this->rehearsal->run($model, $request->user(), $dryRun);
+        } catch (SyntheticRehearsalWriteRefusedException $e) {
+            abort(403, $e->getMessage());
+        }
 
         return back()->with('status', sprintf(
             'Rehearsal pilot %s selesai — status akhir: %s (tidak ada pengiriman eksternal).',

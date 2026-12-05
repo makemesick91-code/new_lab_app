@@ -68,8 +68,8 @@
                 @endif
                 @if ($canRehearse)
                     <form method="POST" action="{{ route('satusehat.branches.pilot.rehearse', $branch?->id) }}">@csrf
-                        <input type="hidden" name="dry_run" value="0">
-                        <x-ui.button type="submit" variant="secondary">Jalankan Rehearsal (Sintetis)</x-ui.button></form>
+                        <input type="hidden" name="dry_run" value="{{ ($syntheticWritesAllowed ?? false) ? '0' : '1' }}">
+                        <x-ui.button type="submit" variant="secondary">{{ ($syntheticWritesAllowed ?? false) ? 'Jalankan Rehearsal (Sintetis)' : 'Jalankan Rehearsal (Sintetis, dry-run)' }}</x-ui.button></form>
                 @endif
                 @if ($canConfigure && ! ($profile->isSuspended() ?? false))
                     <form method="POST" action="{{ route('satusehat.branches.pilot.suspend', $branch?->id) }}" class="flex gap-2">@csrf
