@@ -43,8 +43,10 @@ use Illuminate\Support\Facades\DB;
 |      `merging` exists only inside the merge transaction; `reversal_required`
 |      is committed and can last, so the manifest bounds a reversal to exactly
 |      the consents the merge moved: a consent signed for the canonical patient
-|      after the merge is never re-pointed. Patient merge sets the setting in
-|      PatientMergeExecutionService and PatientMergeReversalService.
+|      after the merge is never re-pointed. In both directions a consumed
+|      consent moves only to the patient its visit already belongs to (visits
+|      are re-pointed first, in registry order). Patient merge sets the setting
+|      in PatientMergeExecutionService and PatientMergeReversalService.
 |    Evidence refusals are SQLSTATE DMG04, patient_id refusals DMG05. Every other
 |    column, including one added later, is immutable.
 | 4. dms_enforcement_switch_guard on sys_enforcement_switches: DELETE, TRUNCATE,
@@ -166,6 +168,7 @@ return new class extends Migration
                 merge_source bigint;
                 merge_canonical bigint;
                 merge_moved boolean;
+                visit_elsewhere boolean;
             BEGIN
                 IF TG_OP <> 'UPDATE' THEN
                     RAISE EXCEPTION USING ERRCODE = 'DMG04',
@@ -220,6 +223,16 @@ return new class extends Migration
                     ) THEN
                         RAISE EXCEPTION USING ERRCODE = 'DMG05',
                             MESSAGE = format('%s row %s: merge case %s does not authorise patient %s -> %s (68jn B)', TG_TABLE_NAME, OLD.id, merge_setting, OLD.patient_id, NEW.patient_id);
+                    END IF;
+
+                    -- A consumed consent follows its visit: a merge and a reversal re-point
+                    -- visits before consents (registry order), so the visit is already there.
+                    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.trx_clinic_visits v WHERE v.registration_consent_id = $1 AND v.patient_id IS DISTINCT FROM $2)', TG_TABLE_SCHEMA)
+                        INTO visit_elsewhere USING OLD.id, NEW.patient_id;
+
+                    IF visit_elsewhere THEN
+                        RAISE EXCEPTION USING ERRCODE = 'DMG05',
+                            MESSAGE = format('%s row %s: the visit that consumed this consent does not belong to patient %s (68jn B)', TG_TABLE_NAME, OLD.id, NEW.patient_id);
                     END IF;
                 END IF;
 

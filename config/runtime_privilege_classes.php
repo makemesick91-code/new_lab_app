@@ -95,7 +95,7 @@ return [
         'dms_inventory_ledger_guard' => 'c6854280385ed1ef96ddfeb683760285321e716fbc2d70853f850a2fc459fe88',
         'dms_previsit_consent_insert_guard' => '277e5b7416df2d9db28409b6e9091c82514b0487df79bbf4dbd349b7c7673953',
         'dms_previsit_consent_link_guard' => '4b44aca49e51a191e5161f0af92b12abf484ac5aa5d21461637721ca4a5c0943',
-        'dms_registration_consent_guard' => '013e9d234f571c759dcd0e5426ca25c01f4fca669fdd278a6c12ee14a67a2a66',
+        'dms_registration_consent_guard' => '5db953053b3ad5aef4b8f8f31064bd2540babff7758ccbb51bcbff948756f920',
         'trx_prpcr_refuse_change' => 'edb5fb9704d21310aaa3d90a701f7f0918988250939c2e4a13b4af618483c8b5',
         'trx_rme_amendments_guard' => '5783c0e696cc645226f9fc80416c251496d3a30d258a1ba90447e8363fb5e89b',
         'trx_rme_record_versions_immutable' => '302b4a5d2182a5e2025edfa8582b5badc452ed46cf1aabdd710f176edf860f47',

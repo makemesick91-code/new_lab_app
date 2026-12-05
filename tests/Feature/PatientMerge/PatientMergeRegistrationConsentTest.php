@@ -75,7 +75,12 @@ beforeEach(function (): void {
 });
 
 it('registers the General Consent as a reassigned consent record', function (): void {
-    expect(PatientOwnedRecordRegistry::REASSIGN['trx_rme_registration_consents'] ?? null)
+    $order = array_keys(PatientOwnedRecordRegistry::REASSIGN);
+
+    // IR-1: the guard moves a consumed consent only to its visit's patient, so visits
+    // are re-pointed before consents (merge loop and manifest follow this order).
+    expect(array_search('trx_clinic_visits', $order, true))->toBeLessThan(array_search('trx_rme_registration_consents', $order, true))
+        ->and(PatientOwnedRecordRegistry::REASSIGN['trx_rme_registration_consents'] ?? null)
         ->toBe(['column' => 'patient_id', 'label' => 'Persetujuan Umum', 'group' => 'consents'])
         ->and(app(PatientMergeOwnershipRepositoryInterface::class)->unregisteredPatientForeignKeys())->toBe([]);
 });
@@ -163,6 +168,11 @@ it('reverses a consent together with the visit the merge moved with it', functio
     $visit = ClinicVisit::factory()->completed()->create(['branch_id' => $a->branch_id, 'patient_id' => $a->id, 'registration_consent_id' => $consent]);
 
     $case = pmMerge(pmSubmittedCase($a, $b, $this->requester, $b), $this->approver);
+    expect(DB::table('trx_rme_registration_consents')->where('id', $consent)->value('patient_id'))->toBe($b->id)
+        ->and($visit->fresh()->patient_id)->toBe($b->id);
+    $tables = array_keys($case->moved_records['tables']);
+    expect(array_search('trx_clinic_visits', $tables, true))->toBeLessThan(array_search('trx_rme_registration_consents', $tables, true));
+
     $reversals = app(PatientMergeReversalService::class);
     $case = $reversals->request($case, $this->approver, 'Ternyata dua orang berbeda.');
     expect($case->reversal_assessment['mode'])->toBe(PatientMergeReversalService::MODE_SAFE);
@@ -172,6 +182,33 @@ it('reverses a consent together with the visit the merge moved with it', functio
     expect(DB::table('trx_rme_registration_consents')->where('id', $consent)->value('patient_id'))->toBe($a->id)
         ->and($visit->fresh()->patient_id)->toBe($a->id)
         ->and($visit->fresh()->registration_consent_id)->toBe($consent);
+});
+
+it('refuses a whole merge when a moved consent is used by another patient\'s visit (IR-1)', function (): void {
+    if (DB::getDriverName() !== 'pgsql') {
+        $this->markTestSkipped('PostgreSQL triggers');
+    }
+
+    $a = pmPatient();
+    $b = pmPatient();
+    $third = pmPatient();
+    $consent = pmrcConsent($a);
+    // Possible only while the gate is INACTIVE: a visit of a third patient consumed A's consent.
+    $visit = ClinicVisit::factory()->completed()->create(['branch_id' => $third->branch_id, 'patient_id' => $third->id, 'registration_consent_id' => $consent]);
+    $case = pmSubmittedCase($a, $b, $this->requester, $b);
+
+    try {
+        pmMerge($case, $this->approver);
+        $state = 'ACCEPTED';
+    } catch (QueryException $refused) {
+        $state = (string) ($refused->errorInfo[0] ?? '');
+    }
+
+    expect($state)->toBe('DMG05')
+        ->and(DB::table('trx_rme_registration_consents')->where('id', $consent)->value('patient_id'))->toBe($a->id)
+        ->and($visit->fresh()->patient_id)->toBe($third->id)
+        ->and($case->fresh()->status)->toBe('pending_review')
+        ->and($a->fresh()->isMerged())->toBeFalse();
 });
 
 it('rolls a merge back whole when a General Consent cannot be moved, leaving nothing authorised', function (): void {

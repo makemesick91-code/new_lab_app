@@ -554,6 +554,49 @@ it('sets the merge setting for the current transaction only (review L-4)', funct
     expect($inside)->toBe('424242')->and($after)->toBeIn([null, '']);
 })->skip(fn () => ! fgpcgPg(), 'PostgreSQL settings');
 
+it('moves a consumed consent only to the patient its visit already belongs to (IR-1)', function () {
+    [$branch, $source] = fgpcgFixture();
+    $canonical = Patient::factory()->create(['branch_id' => $branch->id]);
+    $consent = fgpcgConsent($branch, $source);
+    $visit = fgpcgVisit($branch, $source, $consent);
+    $merging = fgpcgMergeCase($source, $canonical, PatientMergeStatus::MERGING);
+    $reversal = fgpcgMergeCase($source, $canonical, PatientMergeStatus::REVERSAL_REQUIRED, [$consent]);
+    $consentPatient = fn () => DB::table('trx_rme_registration_consents')->where('id', $consent)->value('patient_id');
+    $move = fn (int $to) => fn () => DB::table('trx_rme_registration_consents')->where('id', $consent)->update(['patient_id' => $to]);
+
+    // An authorised merge, but the visit still belongs to the source: refused, nothing moves.
+    fgpcgMergeSetting($merging);
+    $refusal = fgpcgRefusal($move($canonical->id));
+    expect($refusal[0] ?? null)->toBe('DMG05')
+        ->and($refusal[1] ?? '')->toContain('the visit that consumed this consent does not belong to patient')
+        ->and($consentPatient())->toBe($source->id);
+
+    // Visit first (registry order), then the consent: accepted.
+    DB::table('trx_clinic_visits')->where('id', $visit->id)->update(['patient_id' => $canonical->id]);
+    DB::transaction($move($canonical->id));
+    expect($consentPatient())->toBe($canonical->id);
+
+    // Reversal: the visit staying with the canonical patient refuses the move back.
+    fgpcgMergeSetting($reversal);
+    expect(fgpcgRefusal($move($source->id))[0] ?? null)->toBe('DMG05')
+        ->and($consentPatient())->toBe($canonical->id);
+    DB::table('trx_clinic_visits')->where('id', $visit->id)->update(['patient_id' => $source->id]);
+    DB::transaction($move($source->id));
+    expect($consentPatient())->toBe($source->id);
+    fgpcgMergeSetting(null);
+})->skip(fn () => ! fgpcgPg(), 'PostgreSQL triggers');
+
+it('refuses a raw query-builder delete of a linked visit, not only an Eloquent one (DMG07)', function () {
+    [$branch, $patient] = fgpcgFixture();
+    $visit = fgpcgVisit($branch, $patient, fgpcgConsent($branch, $patient));
+
+    $refusal = fgpcgRefusal(fn () => DB::table('trx_clinic_visits')->whereIn('id', [$visit->id])->delete());
+    $statement = fgpcgRefusal(fn () => DB::delete('DELETE FROM trx_clinic_visits WHERE id = ?', [$visit->id]));
+
+    expect($refusal[0] ?? null)->toBe('DMG07')->and($statement[0] ?? null)->toBe('DMG07')
+        ->and(DB::table('trx_clinic_visits')->where('id', $visit->id)->exists())->toBeTrue();
+})->skip(fn () => ! fgpcgPg(), 'PostgreSQL triggers');
+
 // --- Switch guard ---------------------------------------------------------------------
 
 it('never deletes, truncates, re-keys or returns a switch to INACTIVE (AM-1)', function () {
