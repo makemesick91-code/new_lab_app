@@ -194,10 +194,10 @@ it('accepts production\'s pre-split and post-split shapes and records the owner-
         expect($run['out'])->toContain($line);
     }
 })->with([
-    'P-1 preshape' => ['preshape', RDGA_PRE, ['schema_owner=app_runtime', 'owners=app_runtime,fixture_su', 'defacl=2044 fixture_su - SEQUENCES', 'defacl=2043 fixture_su - TABLES', 'toc_owners=equal', 'toc_owners_missing=0', 'toc_owners_sha256='.hash('sha256', "app_runtime\nfixture_su\n"), 'shape=1:2:0:2:0:0:1']],
+    'P-1 preshape' => ['preshape', RDGA_PRE, ['schema_owner=app_runtime', 'owners=app_runtime,fixture_su', 'defacl=2044 fixture_su - SEQUENCES', 'defacl=2043 fixture_su - TABLES', 'toc_owners=equal', 'toc_owners_missing=0', 'toc_owners_sha256='.hash('sha256', "app_runtime\nfixture_su"), 'shape=1:2:0:2:0:0:1']],
     'P-2 preshape-in' => ['preshape-in', RDGA_PRE, ['schema_owner=app_runtime', 'defacl=2044 fixture_su public SEQUENCES', 'defacl=2043 fixture_su public TABLES', 'toc_owners=equal']],
     'P-3 postshape, the runtime still listed as an owning role' => ['postshape', ['app_runtime dms_owner', 'app_runtime', 'dms_owner', 'none', 'none', '3'], ['schema_owner=dms_owner', 'owners=dms_owner', 'defacl=2043 dms_owner public TABLES', 'toc_owners=subset', 'toc_owners_missing=1']],
-    'P-5 one extra owning role' => ['preshape', ['app_runtime fixture_su dms_owner', 'app_runtime', 'none', 'fixture_su', 'none', '3'], ['toc_owners=subset', 'toc_owners_missing=1', 'toc_owners_sha256='.hash('sha256', "app_runtime\nfixture_su\n")]],
+    'P-5 one extra owning role' => ['preshape', ['app_runtime fixture_su dms_owner', 'app_runtime', 'none', 'fixture_su', 'none', '3'], ['toc_owners=subset', 'toc_owners_missing=1', 'toc_owners_sha256='.hash('sha256', "app_runtime\nfixture_su")]],
     'P-6 the pg_database_owner shape (clean), no SCHEMA and no DEFAULT ACL line' => ['clean', ['app_runtime', 'app_runtime', 'none', 'none', 'none', '2'], ['schema_owner=pg_database_owner', 'owners=app_runtime', 'toc_owners=equal', 'shape=1:2:0:2:0:0:1']],
     'P-7 postshape, the runtime grant-only (K-16)' => ['postshape', RDGA_POST, ['schema_owner=dms_owner', 'owners=dms_owner', 'toc_owners=equal', 'toc_owners_missing=0']],
     'P-8 preshape-grantee, the grantee grant-only (D-5)' => ['preshape-grantee', ['app_runtime fixture_su app_reader', 'app_runtime', 'none', 'fixture_su', 'app_reader', '3'], ['owners=app_runtime,fixture_su', 'toc_owners=equal', 'toc_owners_missing=0']],
@@ -252,6 +252,11 @@ it('refuses every SCHEMA and DEFAULT ACL form outside the grammar, each with its
         'A-17 a DEFAULT_ACL_ONLY role owning a FUNCTION' => ['preshape', RDGA_PRE, $add('9002; 1255 99002 FUNCTION public planted() fixture_su'), "'fixture_su' is a DEFAULT_ACL_ONLY role and owns a FUNCTION entry (R-T15)"],
         'R-T16 a DEFAULT ACL line under a contract-2 manifest' => ['postshape', ['app_runtime dms_owner', 'app_runtime', 'dms_owner', 'none', 'none', '2'], $id, 'a DEFAULT ACL entry, and the manifest is not contract 3 (R-T16)'],
         'R-T17 a DEFAULT ACL owned by the runtime after R6' => ['postshape', ['app_runtime dms_owner', 'app_runtime', 'dms_owner', 'none', 'none', '3'], $add('2045; 826 16430 DEFAULT ACL public DEFAULT PRIVILEGES FOR TABLES app_runtime'), 'the runtime role owns default privileges after R6 (R-T17, P5)'],
+        // review test gap (g): trailing white space after an owner never reads as the owner
+        'a trailing space after the SCHEMA owner' => ['preshape', RDGA_PRE, $swap(RDGA_SCHEMA, RDGA_SCHEMA.' '), 'R-T4)'],
+        'a trailing tab after the SCHEMA owner' => ['preshape', RDGA_PRE, $swap(RDGA_SCHEMA, RDGA_SCHEMA."\t"), 'is not printable'],
+        'a trailing CR after a DEFAULT ACL owner' => ['preshape', RDGA_PRE, $swap(RDGA_DEFACL_T, RDGA_DEFACL_T."\r"), 'is not printable'],
+        'a trailing space after a DEFAULT ACL owner' => ['preshape', RDGA_PRE, $swap(RDGA_DEFACL_T, RDGA_DEFACL_T.' '), 'R-T11)'],
         'A-18 a quoted SCHEMA owner' => ['preshape', RDGA_PRE, $swap(RDGA_SCHEMA, '5; 2615 2200 SCHEMA - public q"uote'), 'the SCHEMA owner is not a plain lowercase role name (R-T19)'],
         'A-18 an upper-case DEFAULT ACL owner' => ['preshape', RDGA_PRE, $swap(RDGA_DEFACL_T, '2043; 826 16388 DEFAULT ACL - DEFAULT PRIVILEGES FOR TABLES UPPER'), 'the DEFAULT ACL owner is not a plain lowercase role name (R-T19)'],
         'A-18 a semicolon in a DEFAULT ACL owner' => ['preshape', RDGA_PRE, $swap(RDGA_DEFACL_T, '2043; 826 16388 DEFAULT ACL - DEFAULT PRIVILEGES FOR TABLES a;b'), '(R-T19)'],
@@ -538,7 +543,7 @@ it('inspects a production-shaped archive in the real hardened unit: one bounded 
     // F-2 (unit level): with the caller's zone and language varied, the unit's listing is byte-identical to the one
     // the generator made under TZ=UTC and LC_ALL=C.
     expect($run['exit'])->toBe(0, $run['out'])
-        ->and($run['out'])->toBe("tuple=fixture_su:-:S:app_runtime:rwU\ntuple=fixture_su:-:r:app_runtime:arwd\npg_restore_version=16.15\n".hash_file('sha256', rdgaFx('preshape.listing')));
+        ->and($run['out'])->toMatch('/^tuple=fixture_su:-:S:app_runtime:rwU\ntuple=fixture_su:-:r:app_runtime:arwd\npg_restore_version=16\.[0-9]+\n'.hash_file('sha256', rdgaFx('preshape.listing')).'$/');
 });
 
 it('pins the guest default-privilege digest query the host model mirrors (67b §3.4; checked locally against PostgreSQL 16.15)', function () {

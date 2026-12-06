@@ -270,7 +270,8 @@ _dms_archive_defacl_line() {
 # dms_archive_owner_set_result <manifest roles> <GRANT_ONLY roles|none>
 # After dms_archive_toc_validate (Pack 67b §2.4, §4.4; IF-04): the TOC owner set (the keys of DMS_ARCHIVE_OWNERS) against
 # the manifest's OWNING roles (ROLES minus GRANT_ONLY_ROLES). Prints toc_owners=equal|subset, toc_owners_sha256 (sha256
-# of the owner names, C-sorted, one per line, each ending in a newline: binds the set without naming it) and
+# of the owner names, C-sorted and newline-JOINED, no newline after the last, as Pack 67b §4.4 words it (68mm L-7):
+# binds the set without naming it) and
 # toc_owners_missing=<number of owning roles that own nothing>. A superset is never a result: the validator refuses an
 # owner outside ROLES (D-Q6-a) or in GRANT_ONLY_ROLES (R-T20) first, so one here is refused as an internal error.
 dms_archive_owner_set_result() {
@@ -283,7 +284,7 @@ dms_archive_owner_set_result() {
   done
   for r in "${!owning[@]}"; do [ -n "${DMS_ARCHIVE_OWNERS[$r]:-}" ] || missing=$((missing + 1)); done
   [ "${#DMS_ARCHIVE_OWNERS[@]}" -ge 1 ] || { _dms_archive_fail "the TOC has no owner"; return 1; }
-  sha="$(for r in "${!DMS_ARCHIVE_OWNERS[@]}"; do printf '%s\n' "$r"; done | LC_ALL=C sort | sha256sum | cut -d' ' -f1)"
+  sha="$(printf '%s' "$(for r in "${!DMS_ARCHIVE_OWNERS[@]}"; do printf '%s\n' "$r"; done | LC_ALL=C sort)" | sha256sum | cut -d' ' -f1)"
   if [ "$missing" = 0 ]; then echo "toc_owners=equal"; else echo "toc_owners=subset"; fi
   echo "toc_owners_sha256=${sha}"
   echo "toc_owners_missing=${missing}"
