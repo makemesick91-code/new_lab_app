@@ -154,3 +154,150 @@ it('keeps the patcher fail closed and bounded to one same-length replacement (T2
         ->and($code)->toContain('assert changed and changed[0] >= start and changed[-1] < start + length')
         ->and((string) file_get_contents(rdgaFx('make-defacl-archives.sh')))->toContain('python3 -I "$HERE/patch-defacl-canary.py"');
 });
+
+/*
+ * T3 — the TOC line grammar (Pack 67b §2.2 G-S1, G-D1, G-O1, G-O2; R-T1…R-T20; §2.4 owner-set result; §6.3 P-1…P-8;
+ * §6.4 A-1…A-23). Text mutations of the committed listings, written to temporary files and removed in the test.
+ */
+
+const RDGA_SCHEMA = '5; 2615 2200 SCHEMA - public app_runtime';
+const RDGA_DEFACL_T = '2043; 826 16388 DEFAULT ACL - DEFAULT PRIVILEGES FOR TABLES fixture_su';
+const RDGA_DEFACL_S = '2044; 826 16389 DEFAULT ACL - DEFAULT PRIVILEGES FOR SEQUENCES fixture_su';
+
+/**
+ * Runs the validator with the five manifest facts over a fixture listing (or a mutation of it) and prints its results.
+ *
+ * @param  array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string}  $m  roles, runtime, r6 owner, defacl-only, grant-only, contract
+ */
+function rdgaValidate(string $fixture, array $m, ?callable $mutate = null): array
+{
+    $toc = (string) file_get_contents(rdgaFx($fixture.'.toc'));
+    $file = rdgaTemp($mutate ? $mutate($toc) : $toc);
+    $run = rdgaLib('dms_archive_toc_validate "$F" "$R" "" "$RT" "$OW" "$DO" "$GO" "$C" || exit 1; '
+        .'echo "schema_owner=$DMS_ARCHIVE_SCHEMA_OWNER"; echo "owners=$(printf "%s\n" "${!DMS_ARCHIVE_OWNERS[@]}" | LC_ALL=C sort | paste -sd, -)"; '
+        .'printf "defacl=%s\n" "${DMS_ARCHIVE_DEFACL_ENTRIES[@]}"; echo "shape=$DMS_ARCHIVE_SHAPE"; dms_archive_owner_set_result "$R" "$GO"',
+        ['F' => $file, 'R' => $m[0], 'RT' => $m[1], 'OW' => $m[2], 'DO' => $m[3], 'GO' => $m[4], 'C' => $m[5]]);
+    unlink($file);
+
+    return $run;
+}
+
+/** Pre-split manifest facts: ROLES, runtime, R6 owner, DEFAULT_ACL_ONLY, GRANT_ONLY, contract. */
+const RDGA_PRE = ['app_runtime fixture_su', 'app_runtime', 'none', 'fixture_su', 'none', '3'];
+const RDGA_POST = ['app_runtime dms_owner', 'app_runtime', 'dms_owner', 'none', 'app_runtime', '3'];
+
+it('accepts production\'s pre-split and post-split shapes and records the owner-set result (P-1…P-3, P-5…P-8)', function (string $fixture, array $m, array $expected) {
+    $run = rdgaValidate($fixture, $m);
+
+    expect($run['exit'])->toBe(0, $run['out']);
+    foreach ($expected as $line) {
+        expect($run['out'])->toContain($line);
+    }
+})->with([
+    'P-1 preshape' => ['preshape', RDGA_PRE, ['schema_owner=app_runtime', 'owners=app_runtime,fixture_su', 'defacl=2044 fixture_su - SEQUENCES', 'defacl=2043 fixture_su - TABLES', 'toc_owners=equal', 'toc_owners_missing=0', 'toc_owners_sha256='.hash('sha256', "app_runtime\nfixture_su\n"), 'shape=1:2:0:2:0:0:1']],
+    'P-2 preshape-in' => ['preshape-in', RDGA_PRE, ['schema_owner=app_runtime', 'defacl=2044 fixture_su public SEQUENCES', 'defacl=2043 fixture_su public TABLES', 'toc_owners=equal']],
+    'P-3 postshape, the runtime still listed as an owning role' => ['postshape', ['app_runtime dms_owner', 'app_runtime', 'dms_owner', 'none', 'none', '3'], ['schema_owner=dms_owner', 'owners=dms_owner', 'defacl=2043 dms_owner public TABLES', 'toc_owners=subset', 'toc_owners_missing=1']],
+    'P-5 one extra owning role' => ['preshape', ['app_runtime fixture_su dms_owner', 'app_runtime', 'none', 'fixture_su', 'none', '3'], ['toc_owners=subset', 'toc_owners_missing=1', 'toc_owners_sha256='.hash('sha256', "app_runtime\nfixture_su\n")]],
+    'P-6 the pg_database_owner shape (clean), no SCHEMA and no DEFAULT ACL line' => ['clean', ['app_runtime', 'app_runtime', 'none', 'none', 'none', '2'], ['schema_owner=pg_database_owner', 'owners=app_runtime', 'toc_owners=equal', 'shape=1:2:0:2:0:0:1']],
+    'P-7 postshape, the runtime grant-only (K-16)' => ['postshape', RDGA_POST, ['schema_owner=dms_owner', 'owners=dms_owner', 'toc_owners=equal', 'toc_owners_missing=0']],
+    'P-8 preshape-grantee, the grantee grant-only (D-5)' => ['preshape-grantee', ['app_runtime fixture_su app_reader', 'app_runtime', 'none', 'fixture_su', 'app_reader', '3'], ['owners=app_runtime,fixture_su', 'toc_owners=equal', 'toc_owners_missing=0']],
+    'P-8 preshape-grantee without the key' => ['preshape-grantee', ['app_runtime fixture_su app_reader', 'app_runtime', 'none', 'fixture_su', 'none', '3'], ['toc_owners=subset', 'toc_owners_missing=1']],
+]);
+
+it('refuses every SCHEMA and DEFAULT ACL form outside the grammar, each with its own reason (A-1…A-23, R-T1…R-T20)', function (string $fixture, array $m, callable $mutate, string $reason) {
+    $run = rdgaValidate($fixture, $m, $mutate);
+
+    expect($run['exit'])->toBe(1, $run['out'])
+        ->and($run['out'])->toContain($reason)
+        ->and($run['out'])->not->toContain('toc_owners=');
+})->with(function () {
+    $swap = fn (string $from, string $to) => fn (string $t): string => str_replace($from."\n", $to."\n", $t);
+    $add = fn (string $line) => fn (string $t): string => $t.$line."\n";
+    $id = fn (string $t): string => $t;
+    $seventeen = function (string $t): string {
+        $t = str_replace([RDGA_DEFACL_T."\n", RDGA_DEFACL_S."\n"], '', $t);
+        for ($i = 0; $i < 17; $i++) {
+            $t .= sprintf("%d; 826 %d DEFAULT ACL - DEFAULT PRIVILEGES FOR %s r%d\n", 3000 + $i, 17000 + $i, $i % 2 ? 'SEQUENCES' : 'TABLES', intdiv($i, 2));
+        }
+
+        return $t;
+    };
+    $many = ['app_runtime fixture_su r0 r1 r2 r3 r4 r5 r6 r7 r8', 'app_runtime', 'none', 'fixture_su', 'none', '3'];
+
+    return [
+        'A-1 a second SCHEMA public line' => ['preshape', RDGA_PRE, $add('6; 2615 2201 SCHEMA - public app_runtime'), 'a second SCHEMA public entry (R-T1)'],
+        'A-2 another schema (fixture otherschema)' => ['otherschema', ['app_runtime dms_owner', 'app_runtime', 'none', 'none', 'none', '3'], $id, 'a schema other than public: only public is allowed (R-T2)'],
+        'A-2 another schema (mutation)' => ['preshape', RDGA_PRE, $swap(RDGA_SCHEMA, '5; 2615 2200 SCHEMA - other app_runtime'), '(R-T2)'],
+        'A-3 a schema column other than -' => ['preshape', RDGA_PRE, $swap(RDGA_SCHEMA, '5; 2615 2200 SCHEMA public public app_runtime'), "schema column 'public', not '-' (R-T3)"],
+        'A-4 the space spoof' => ['preshape', RDGA_PRE, $swap(RDGA_SCHEMA, '5; 2615 2200 SCHEMA - public x app_runtime'), "the SCHEMA tag is not exactly 'public' (a space or newline in a name; R-T4)"],
+        'A-5 the newline spoof, as pg_restore prints it' => ['preshape', RDGA_PRE, $swap(RDGA_SCHEMA, '5; 2615 2200 SCHEMA - public nl app_runtime'), 'R-T4)'],
+        // a raw newline splits the entry: the first half names an owner the manifest does not list, so it is refused
+        'A-5 a raw newline in the owner splits the line' => ['preshape', RDGA_PRE, $swap(RDGA_SCHEMA, "5; 2615 2200 SCHEMA - public app\nruntime"), "makes 'app' the owner of schema public and the manifest does not list it (R-T6"],
+        'A-6 SCHEMA owned by pg_database_owner' => ['preshape', RDGA_PRE, $swap(RDGA_SCHEMA, '5; 2615 2200 SCHEMA - public pg_database_owner'), '(R-T5, P4P-3)'],
+        'A-7 SCHEMA owner outside the manifest' => ['preshape', RDGA_PRE, $swap(RDGA_SCHEMA, '5; 2615 2200 SCHEMA - public ghost'), "makes 'ghost' the owner of schema public and the manifest does not list it (R-T6, D-Q6-a)"],
+        'A-8 SCHEMA owner DEFAULT_ACL_ONLY' => ['preshape', RDGA_PRE, $swap(RDGA_SCHEMA, '5; 2615 2200 SCHEMA - public fixture_su'), "'fixture_su' is a DEFAULT_ACL_ONLY role and owns schema public (R-T7)"],
+        'A-9 post-R6 SCHEMA owned by the runtime' => ['postshape', array_replace(RDGA_POST, [4 => 'none']), $swap('5; 2615 2200 SCHEMA - public dms_owner', '5; 2615 2200 SCHEMA - public app_runtime'), 'must be owned by the R6 owner role after R6 (R-T8, P5)'],
+        'R-T8 pre-R6 SCHEMA owned by another manifest role' => ['preshape', ['app_runtime fixture_su dms_owner', 'app_runtime', 'none', 'fixture_su', 'none', '3'], $swap(RDGA_SCHEMA, '5; 2615 2200 SCHEMA - public dms_owner'), 'must be owned by the runtime role before R6 (R-T8)'],
+        'A-10 DEFAULT ACL owner outside the manifest' => ['preshape', RDGA_PRE, $swap(RDGA_DEFACL_T, '2043; 826 16388 DEFAULT ACL - DEFAULT PRIVILEGES FOR TABLES ghost'), "makes 'ghost' the owner of default privileges and the manifest does not list it (R-T12, D-Q6-a)"],
+        'A-11 FOR FUNCTIONS (fixture defacl-fn)' => ['defacl-fn', RDGA_PRE, $id, 'default privileges for FUNCTIONS; only TABLES and SEQUENCES are allowed (R-T9)'],
+        'A-11 FOR TYPES (fixture defacl-type)' => ['defacl-type', RDGA_PRE, $id, 'default privileges for TYPES; only TABLES and SEQUENCES are allowed (R-T9)'],
+        'A-11 FOR SCHEMAS (fixture defacl-schemas)' => ['defacl-schemas', RDGA_PRE, $id, 'default privileges for SCHEMAS; only TABLES and SEQUENCES are allowed (R-T9)'],
+        'A-12 IN SCHEMA of another schema' => ['preshape', RDGA_PRE, $swap(RDGA_DEFACL_T, '2043; 826 16388 DEFAULT ACL other DEFAULT PRIVILEGES FOR TABLES fixture_su'), 'default privileges in a schema other than public (R-T10)'],
+        'A-13 the tag spoof' => ['preshape', RDGA_PRE, $swap(RDGA_DEFACL_T, '2043; 826 16388 DEFAULT ACL - DEFAULT PRIVILEGES FOR TABLES x fixture_su'), 'the DEFAULT ACL tag is not exact (a space or newline in a name; R-T11)'],
+        'A-13 an unknown object type' => ['preshape', RDGA_PRE, $swap(RDGA_DEFACL_T, '2043; 826 16388 DEFAULT ACL - DEFAULT PRIVILEGES FOR LARGE OBJECTS fixture_su'), "other than exactly 'DEFAULT PRIVILEGES FOR TABLES' or '... SEQUENCES' (R-T11)"],
+        'A-14 DEFAULT ACL owned by pg_database_owner' => ['preshape', RDGA_PRE, $swap(RDGA_DEFACL_T, '2043; 826 16388 DEFAULT ACL - DEFAULT PRIVILEGES FOR TABLES pg_database_owner'), 'a DEFAULT ACL entry owned by pg_database_owner (R-T12, P4P-3)'],
+        'A-15 a duplicate (owner, schema, type)' => ['preshape', RDGA_PRE, $add('2045; 826 16390 DEFAULT ACL - DEFAULT PRIVILEGES FOR TABLES fixture_su'), 'a second DEFAULT ACL entry for the same owner, schema and type (R-T13)'],
+        'A-16 seventeen DEFAULT ACL lines' => ['preshape', $many, $seventeen, 'more than 16 DEFAULT ACL entries (R-T14)'],
+        'A-17 a DEFAULT_ACL_ONLY role owning a TABLE' => ['preshape', RDGA_PRE, $add('9001; 1259 99001 TABLE public planted fixture_su'), "'fixture_su' is a DEFAULT_ACL_ONLY role and owns a TABLE entry (R-T15)"],
+        'A-17 a DEFAULT_ACL_ONLY role owning a FUNCTION' => ['preshape', RDGA_PRE, $add('9002; 1255 99002 FUNCTION public planted() fixture_su'), "'fixture_su' is a DEFAULT_ACL_ONLY role and owns a FUNCTION entry (R-T15)"],
+        'R-T16 a DEFAULT ACL line under a contract-2 manifest' => ['postshape', ['app_runtime dms_owner', 'app_runtime', 'dms_owner', 'none', 'none', '2'], $id, 'a DEFAULT ACL entry, and the manifest is not contract 3 (R-T16)'],
+        'R-T17 a DEFAULT ACL owned by the runtime after R6' => ['postshape', ['app_runtime dms_owner', 'app_runtime', 'dms_owner', 'none', 'none', '3'], $add('2045; 826 16430 DEFAULT ACL public DEFAULT PRIVILEGES FOR TABLES app_runtime'), 'the runtime role owns default privileges after R6 (R-T17, P5)'],
+        'A-18 a quoted SCHEMA owner' => ['preshape', RDGA_PRE, $swap(RDGA_SCHEMA, '5; 2615 2200 SCHEMA - public q"uote'), 'the SCHEMA owner is not a plain lowercase role name (R-T19)'],
+        'A-18 an upper-case DEFAULT ACL owner' => ['preshape', RDGA_PRE, $swap(RDGA_DEFACL_T, '2043; 826 16388 DEFAULT ACL - DEFAULT PRIVILEGES FOR TABLES UPPER'), 'the DEFAULT ACL owner is not a plain lowercase role name (R-T19)'],
+        'A-18 a semicolon in a DEFAULT ACL owner' => ['preshape', RDGA_PRE, $swap(RDGA_DEFACL_T, '2043; 826 16388 DEFAULT ACL - DEFAULT PRIVILEGES FOR TABLES a;b'), '(R-T19)'],
+        'A-19 a line cut mid-tag' => ['preshape', RDGA_PRE, $swap(RDGA_DEFACL_T, '2043; 826 16388 DEFAULT ACL - DEFAULT PRIV'), "tag is not 'DEFAULT PRIVILEGES FOR <type>' (R-T11)"],
+        'A-19 no header' => ['preshape', RDGA_PRE, fn (string $t): string => (string) preg_replace('/^;.*\n/m', '', $t), 'not a custom-format archive'],
+        'A-20 a DEFAULT ACL line is never read as DEFAULT' => ['preshape', RDGA_PRE, $add('3252; 2604 16391 DEFAULT ACL public migrations id app_runtime'), '(R-T11)'],
+        'A-21 an owner set that is a superset of ROLES' => ['preshape', ['app_runtime', 'app_runtime', 'none', 'none', 'none', '3'], $id, "makes 'fixture_su' the owner of default privileges and the manifest does not list it"],
+        'A-22 catalog id 1259 for SCHEMA' => ['preshape', RDGA_PRE, $swap(RDGA_SCHEMA, '5; 1259 2200 SCHEMA - public app_runtime'), 'catalog id 1259, not pg_namespace 2615 (R-T18)'],
+        'A-22 catalog id 0 for DEFAULT ACL' => ['preshape', RDGA_PRE, $swap(RDGA_DEFACL_T, '2043; 0 0 DEFAULT ACL - DEFAULT PRIVILEGES FOR TABLES fixture_su'), 'catalog id 0, not pg_default_acl 826 (R-T18)'],
+        'A-23 a GRANT_ONLY role owning a TABLE' => ['preshape-grantee', ['app_runtime fixture_su app_reader', 'app_runtime', 'none', 'fixture_su', 'app_reader', '3'], $add('9001; 1259 99001 TABLE public planted app_reader'), "'app_reader' is a GRANT_ONLY role and owns a TABLE entry (R-T20)"],
+        'A-23 a GRANT_ONLY role owning an ACL' => ['preshape-grantee', ['app_runtime fixture_su app_reader', 'app_runtime', 'none', 'fixture_su', 'app_reader', '3'], $add('9002; 0 0 ACL public TABLE items app_reader'), "'app_reader' is a GRANT_ONLY role and owns a ACL entry (R-T20)"],
+        'A-23 a GRANT_ONLY role owning SCHEMA public' => ['preshape-grantee', ['app_runtime fixture_su app_reader', 'app_runtime', 'none', 'fixture_su', 'app_reader', '3'], $swap(RDGA_SCHEMA, '5; 2615 2200 SCHEMA - public app_reader'), "'app_reader' is a GRANT_ONLY role and owns schema public (R-T20)"],
+        'A-23 a GRANT_ONLY role owning a DEFAULT ACL' => ['preshape-grantee', ['app_runtime fixture_su app_reader', 'app_runtime', 'none', 'fixture_su', 'app_reader', '3'], $add('2045; 826 16450 DEFAULT ACL public DEFAULT PRIVILEGES FOR TABLES app_reader'), "'app_reader' is a GRANT_ONLY role and owns a DEFAULT ACL entry (R-T20)"],
+    ];
+});
+
+it('refuses SCHEMA and DEFAULT ACL fail closed for a caller that passes no manifest facts (the released three-argument form)', function () {
+    $pre = rdgaLib('dms_archive_toc_validate "$FX/preshape.toc" "app_runtime fixture_su" ""');
+    $post = rdgaLib('dms_archive_toc_validate "$FX/postshape.toc" "app_runtime dms_owner" ""');
+    $clean = rdgaLib('dms_archive_toc_validate "$FX/clean.toc" "app_runtime" "" && echo "schema_owner=$DMS_ARCHIVE_SCHEMA_OWNER defacl=${#DMS_ARCHIVE_DEFACL_ENTRIES[@]}"');
+
+    expect($pre['exit'])->toBe(1)->and($pre['out'])->toContain('(R-T8)')
+        ->and($post['exit'])->toBe(1)->and($post['out'])->toContain('(R-T8)')
+        ->and($clean['exit'])->toBe(0, $clean['out'])->and($clean['out'])->toBe('schema_owner=pg_database_owner defacl=0');
+});
+
+it('refuses malformed manifest facts instead of widening the grammar', function (string $args, string $reason) {
+    $run = rdgaLib('dms_archive_toc_validate "$FX/preshape.toc" '.$args);
+
+    expect($run['exit'])->toBe(1)->and($run['out'])->toContain($reason);
+})->with([
+    'four of the five facts' => ['"app_runtime fixture_su" "" app_runtime none fixture_su none', 'needs all five manifest facts or none'],
+    'a runtime outside ROLES' => ['"fixture_su" "" app_runtime none fixture_su none 3', 'the runtime role is not one of the manifest roles'],
+    'an R6 owner outside ROLES' => ['"app_runtime fixture_su" "" app_runtime ghost fixture_su none 3', 'the R6 owner role is neither none nor one of the manifest roles'],
+    'a list role outside ROLES' => ['"app_runtime fixture_su" "" app_runtime none ghost none 3', 'is not one of the manifest roles'],
+    'contract 2 with a list' => ['"app_runtime fixture_su" "" app_runtime none fixture_su none 2', 'a contract-2 manifest has no DEFAULT_ACL_ONLY or GRANT_ONLY roles'],
+    'an unknown contract' => ['"app_runtime fixture_su" "" app_runtime none fixture_su none 4', 'unsupported manifest contract'],
+]);
+
+it('registers the new SCHEMA and DEFAULT ACL owners with every other owner, so the host P5 check sees them (AC-13; 68k drift D-13)', function () {
+    // The orchestrator's P5 refusal (restore-drill-vm.sh, STAGE=archive_p5) reads DMS_ARCHIVE_OWNERS[<runtime>].
+    $toc = (string) file_get_contents(rdgaFx('preshape.toc'));
+    $file = rdgaTemp(str_replace([RDGA_SCHEMA."\n"], '', (string) preg_replace('/^(\d+; \d+ \d+ (?:TABLE|SEQUENCE|DEFAULT|CONSTRAINT|FUNCTION|TABLE DATA|SEQUENCE SET|SEQUENCE OWNED BY) .*) app_runtime$/m', '$1 dms_owner', $toc))
+        .'2045; 826 16390 DEFAULT ACL public DEFAULT PRIVILEGES FOR TABLES app_runtime'."\n");
+    $run = rdgaLib('dms_archive_toc_validate "$F" "app_runtime fixture_su dms_owner" "" app_runtime none fixture_su none 3 && echo "runtime_owns=${DMS_ARCHIVE_OWNERS[app_runtime]:-no}"', ['F' => $file]);
+    unlink($file);
+
+    expect($run['exit'])->toBe(0, $run['out'])->and($run['out'])->toBe('runtime_owns=1');
+});

@@ -43,7 +43,8 @@ it('refuses, fail closed, every archive outside the structure the application pr
         ->and($run['out'])->toContain($message);
 })->with([
     'a row-level security policy (type outside the allowlist)' => ['rls', 'app_runtime dms_owner', '', 'entry type outside the allowlist: ROW'],
-    'a second schema' => ['otherschema', 'app_runtime dms_owner', '', 'entry type outside the allowlist: SCHEMA'],
+    // R6-B6-REOPEN-1: refused by the bounded SCHEMA rule (Pack 67b §2.2 R-T2), no longer by the type allowlist.
+    'a second schema' => ['otherschema', 'app_runtime dms_owner', '', 'a schema other than public: only public is allowed (R-T2)'],
     'a table name with a newline' => ['weirdname', 'app_runtime dms_owner', '', "TABLE name 'we ird' is not a plain lowercase identifier"],
     'an extension outside the allowlist (PR-8)' => ['ext', 'app_runtime', '', "extension 'pgcrypto', which is not in the allowlist (PR-8)"],
     'an owner the manifest does not list (D-Q6-a)' => ['r6owner', 'app_runtime', '', "makes 'dms_owner' an owner and the manifest does not list it (D-Q6-a)"],
@@ -129,7 +130,8 @@ it('refuses a TOC that is malformed, not custom format, not from PostgreSQL 16, 
     ['table without data', 'table public.ghost has no data entry'],
     ['duplicate data', 'data for public.items appears twice'],
     ['non-printable', 'is not printable'],
-    ['default privileges', 'entry type outside the allowlist: DEFAULT ACL'],
+    // R6-B6-REOPEN-1 (68k drift D-1): still refused, now by the bounded DEFAULT ACL rule (catalog ids 0 0: R-T18).
+    ['default privileges', 'not pg_default_acl 826 (R-T18)'],
     ['partition attach', 'entry type outside the allowlist: TABLE ATTACH'],
     ['pg_database_owner on a function', 'makes pg_database_owner the owner of a FUNCTION'],
 ]);
