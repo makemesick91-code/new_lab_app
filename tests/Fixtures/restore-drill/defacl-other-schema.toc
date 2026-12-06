@@ -1,0 +1,27 @@
+;
+;     TOC Entries: 18
+;     Compression: gzip
+;     Dump Version: 1.15-0
+;     Format: CUSTOM
+;     Integer: 4 bytes
+;     Offset: 8 bytes
+;     Dumped from database version: 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
+;     Dumped by pg_dump version: 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
+;
+;
+; Selected TOC Entries:
+;
+6; 2615 16563 SCHEMA - other app_runtime
+5; 2615 2200 SCHEMA - public app_runtime
+219; 1255 16581 FUNCTION public synthetic_fn() app_runtime
+218; 1259 16574 TABLE public items app_runtime
+217; 1259 16566 TABLE public migrations app_runtime
+216; 1259 16565 SEQUENCE public migrations_id_seq app_runtime
+3411; 0 0 SEQUENCE OWNED BY public migrations_id_seq app_runtime
+3254; 2604 16569 DEFAULT public migrations id app_runtime
+3404; 0 16574 TABLE DATA public items app_runtime
+3403; 0 16566 TABLE DATA public migrations app_runtime
+3412; 0 0 SEQUENCE SET public migrations_id_seq app_runtime
+3258; 2606 16580 CONSTRAINT public items items_pkey app_runtime
+3256; 2606 16573 CONSTRAINT public migrations migrations_pkey app_runtime
+2044; 826 16564 DEFAULT ACL other DEFAULT PRIVILEGES FOR TABLES fixture_su
