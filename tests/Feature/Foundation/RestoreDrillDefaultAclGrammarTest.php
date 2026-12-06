@@ -301,3 +301,220 @@ it('registers the new SCHEMA and DEFAULT ACL owners with every other owner, so t
 
     expect($run['exit'])->toBe(0, $run['out'])->and($run['out'])->toBe('runtime_owns=1');
 });
+
+/*
+ * T4 — the inspection unit (TZ=UTC, @@DEFACL, @@VERSION, bounds), the strict stream split, the per-entry statement
+ * grammar (Pack 67b §2.3, S-1…S-14; P-4) and the host's expected default-privilege model (§3.4). Parsed, never executed.
+ */
+
+/** The unit's stream for a fixture, as the hardened unit would print it; $defacl rewrites the @@DEFACL sections. */
+function rdgaStream(string $fixture, ?callable $defacl = null, ?callable $whole = null): string
+{
+    $sections = (string) file_get_contents(rdgaFx($fixture.'.defacl'));
+    $stream = "INSPECT ok\n@@TOC\n".file_get_contents(rdgaFx($fixture.'.listing'))
+        ."@@COUNTS\npublic.items\t2\npublic.migrations\t2\n@@BYTES\n64\n"
+        .($defacl ? $defacl($sections) : $sections)
+        ."@@VERSION\n".file_get_contents(rdgaFx('listing-version.txt'))."@@END\n";
+
+    return $whole ? $whole($stream) : $stream;
+}
+
+/** Splits the stream, validates its TOC with the manifest facts, parses the DEFAULT ACL texts and prints the results. */
+function rdgaParse(string $stream, array $m, string $tail = 'printf "tuple=%s\n" "${DMS_ARCHIVE_DEFACL_TUPLES[@]}"'): array
+{
+    $dir = sys_get_temp_dir().'/rdga-'.bin2hex(random_bytes(6));
+    mkdir($dir, 0700);
+    file_put_contents("{$dir}/inspect.raw", $stream);
+    $run = rdgaLib('DMS_ARCHIVE_DEFACL_RESTRICT_KEY=fixture0; dms_archive_inspect_split "$D/inspect.raw" "$D" || exit 1; '
+        .'dms_archive_toc_validate "$D/toc.txt" "$R" "" "$RT" "$OW" "$DO" "$GO" "$C" || exit 1; '
+        .'dms_archive_defacl_parse "$D" "$R" "$DO" || exit 1; '.$tail,
+        ['D' => $dir, 'R' => $m[0], 'RT' => $m[1], 'OW' => $m[2], 'DO' => $m[3], 'GO' => $m[4], 'C' => $m[5]]);
+    (new Process(['rm', '-rf', '--', $dir]))->run();
+
+    return $run;
+}
+
+const RDGA_GRANT_T = 'ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su GRANT SELECT,INSERT,DELETE,UPDATE ON TABLES TO app_runtime;';
+
+it('prints each DEFAULT ACL entry alone, bounded, with the pg_restore version, under TZ=UTC, in the unchanged hardened unit (T4; 67b §4.2)', function () {
+    $code = (string) file_get_contents(base_path('scripts/lib/restore-archive.sh'));
+    $script = rdgaLib('dms_archive_inspect_script')['out'];
+
+    expect($script)->toContain("export LC_ALL=C\n")
+        ->and($script)->toContain("export TZ=UTC\n")
+        ->and(strpos($script, 'export TZ=UTC'))->toBeLessThan(strpos($script, '"$B/pg_restore" -l "$A"'))
+        ->and($script)->toContain('"$B/pg_restore" -L /srv/defacl.list --restrict-key=dmsinspect0 -f "/srv/defacl.$i" "$A" 2> /dev/null || { echo "INSPECT defacl_failed"; exit 1; }')
+        ->and($script)->toContain("IFS=';' read -r i rest <<< \"\$l\"")
+        // systemd-run expands a dollar-brace form in the command it is given before bash sees it: none may appear
+        ->and($script)->not->toContain('${')
+        ->and($script)->toContain('[ "$k" -le "$DEFACL_ENTRIES_MAX" ] || { echo "INSPECT defacl_too_many"; exit 1; }')
+        ->and($script)->toContain('[ "$(/usr/bin/wc -c < "/srv/defacl.$i")" -le "$DEFACL_MAX" ] || { echo "INSPECT defacl_too_large"; exit 1; }')
+        ->and($script)->toContain('"$B/pg_restore" --version 2> /dev/null | /usr/bin/head -c "$VERSION_MAX" > /srv/version.txt')
+        ->and($script)->toContain('printf "@@DEFACL %s\n" "$i"; /usr/bin/head -c "$DEFACL_MAX" "/srv/defacl.$i"')
+        ->and($script)->toContain('printf "@@VERSION\n"')
+        // only bash builtins and the unit's own executables: no new program enters the unit
+        ->and($script)->not->toMatch('/\b(sed|grep|cat|tr|cut|sort|psql|postgres)\b/')
+        // the property set is unchanged apart from the three limits passed in
+        ->and($code)->toContain('-p "ExecPaths=${bindir} -${bindir%/bin}/lib -/usr/lib/x86_64-linux-gnu -/usr/lib64 /usr/bin/bash ${awk_bin} /usr/bin/head /usr/bin/wc"')
+        ->and($code)->toContain('"--setenv=DEFACL_MAX=${DMS_ARCHIVE_DEFACL_TEXT_MAX_BYTES}"')
+        ->and($code)->toContain('"--setenv=DEFACL_ENTRIES_MAX=${DMS_ARCHIVE_DEFACL_UNIT_MAX_ENTRIES}" "--setenv=VERSION_MAX=${DMS_ARCHIVE_VERSION_MAX_BYTES}"')
+        ->and(rdgaLib('echo "$DMS_ARCHIVE_DEFACL_TEXT_MAX_BYTES $DMS_ARCHIVE_DEFACL_UNIT_MAX_ENTRIES $DMS_ARCHIVE_MAX_DEFACL_ENTRIES $DMS_ARCHIVE_DEFACL_MAX_TUPLES $(dms_archive_inspect_stream_cap)"')['out'])
+        ->toBe('4096 17 16 32 '.(8388608 + 4194304 + 4096 + 17 * (4096 + 32) + 128 + 32));
+});
+
+it('never executes SQL on the host: no psql in the archive library or the orchestrator, and the parser only reads (SU-5, AC-19)', function () {
+    expect((string) file_get_contents(base_path('scripts/lib/restore-archive.sh')))->not->toMatch('/\bpsql\b/');
+    // the orchestrator names psql once, to read the pinned client's version; it never connects or runs a statement
+    preg_match_all('/^.*\bpsql\b.*$/m', (string) file_get_contents(base_path('scripts/restore-drill-vm.sh')), $m);
+    expect($m[0])->toHaveCount(1)
+        ->and($m[0][0])->toContain('/psql" --version 2> /dev/null | head -n 1');
+});
+
+it('splits the stream strictly and parses production\'s default privileges into canonical tuples (P-4, S-13, S-14)', function (string $fixture, array $m, ?callable $defacl, array $tuples) {
+    $run = rdgaParse(rdgaStream($fixture, $defacl), $m);
+
+    expect($run['exit'])->toBe(0, $run['out'])
+        ->and($run['out'])->toBe(implode("\n", array_map(fn (string $t): string => "tuple={$t}", $tuples)));
+})->with([
+    'P-4 preshape (GRANT ALL ON SEQUENCES; SELECT,INSERT,DELETE,UPDATE ON TABLES)' => ['preshape', RDGA_PRE, null, ['fixture_su:-:S:app_runtime:rwU', 'fixture_su:-:r:app_runtime:arwd']],
+    'P-4 preshape-in' => ['preshape-in', RDGA_PRE, null, ['fixture_su:public:S:app_runtime:rwU', 'fixture_su:public:r:app_runtime:arwd']],
+    'P-4 postshape' => ['postshape', RDGA_POST, null, ['dms_owner:public:S:app_runtime:rwU', 'dms_owner:public:r:app_runtime:arwd']],
+    'P-4 the privilege set, not its order, is read' => ['preshape', RDGA_PRE, fn (string $s): string => str_replace(RDGA_GRANT_T, str_replace('SELECT,INSERT,DELETE,UPDATE', 'DELETE,UPDATE,SELECT,INSERT', RDGA_GRANT_T), $s), ['fixture_su:-:S:app_runtime:rwU', 'fixture_su:-:r:app_runtime:arwd']],
+    'S-13 two grantees in one entry (a GRANT_ONLY grantee)' => ['preshape-grantee', ['app_runtime fixture_su app_reader', 'app_runtime', 'none', 'fixture_su', 'app_reader', '3'], fn (string $s): string => str_replace(RDGA_GRANT_T, RDGA_GRANT_T."\nALTER DEFAULT PRIVILEGES FOR ROLE fixture_su GRANT SELECT ON TABLES TO app_reader;", $s), ['fixture_su:-:S:app_runtime:rwU', 'fixture_su:-:r:app_reader:r', 'fixture_su:-:r:app_runtime:arwd']],
+    'S-14 a fake -- Name: header inside an entry changes nothing' => ['preshape', RDGA_PRE, fn (string $s): string => str_replace(RDGA_GRANT_T, "-- Name: DEFAULT PRIVILEGES FOR SEQUENCES; Type: DEFAULT ACL; Schema: -; Owner: app_runtime\n".RDGA_GRANT_T, $s), ['fixture_su:-:S:app_runtime:rwU', 'fixture_su:-:r:app_runtime:arwd']],
+]);
+
+it('refuses every statement outside the grammar, each with its own reason (S-1…S-12; the canary at host level, SU-4 (a))', function (string $fixture, array $m, callable $defacl, string $reason) {
+    $run = rdgaParse(rdgaStream($fixture, $defacl), $m);
+
+    expect($run['exit'])->toBe(1, $run['out'])
+        ->and($run['out'])->toContain($reason)
+        ->and($run['out'])->not->toContain('tuple=');
+})->with(function () {
+    $id = fn (string $s): string => $s;
+    $t = fn (string $to) => fn (string $s): string => str_replace(RDGA_GRANT_T, $to, $s);
+
+    return [
+        'S-1 WITH GRANT OPTION (fixture defacl-grantopt)' => ['defacl-grantopt', RDGA_PRE, $id, 'WITH GRANT OPTION (S-1)'],
+        'S-2 TO PUBLIC (fixture defacl-public)' => ['defacl-public', RDGA_PRE, $id, 'a grant to PUBLIC (S-2)'],
+        'S-3 a REVOKE line' => ['preshape', RDGA_PRE, $t('ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su REVOKE TRUNCATE ON TABLES FROM fixture_su;'), 'a REVOKE, a narrowing default (S-3)'],
+        'S-4 TRUNCATE (fixture defacl-truncate)' => ['defacl-truncate', RDGA_PRE, $id, 'privilege TRUNCATE on TABLES is outside the allowlist (S-4)'],
+        'S-4 ALL ON TABLES' => ['preshape', RDGA_PRE, $t('ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su GRANT ALL ON TABLES TO app_runtime;'), 'on TABLES is outside the allowlist (S-4)'],
+        'S-4 USAGE on TABLES' => ['preshape', RDGA_PRE, $t('ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su GRANT USAGE ON TABLES TO app_runtime;'), 'privilege USAGE on TABLES is outside the allowlist (S-4)'],
+        'S-4 a privilege twice' => ['preshape', RDGA_PRE, $t('ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su GRANT SELECT,SELECT ON TABLES TO app_runtime;'), 'a privilege listed twice (S-4)'],
+        'S-5 a grantee outside the manifest' => ['preshape', RDGA_PRE, $t('ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su GRANT SELECT ON TABLES TO ghost;'), 'the grantee is not a manifest role (S-5)'],
+        'S-5 the grantee is the FOR ROLE' => ['preshape', RDGA_PRE, $t('ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su GRANT SELECT ON TABLES TO fixture_su;'), 'the grantee is the FOR ROLE itself (S-5)'],
+        'S-5 the grantee is DEFAULT_ACL_ONLY' => ['preshape', ['app_runtime fixture_su dms_owner', 'app_runtime', 'none', 'fixture_su dms_owner', 'none', '3'], $t('ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su GRANT SELECT ON TABLES TO dms_owner;'), 'the grantee is a DEFAULT_ACL_ONLY role (S-5)'],
+        'S-6 FOR ROLE differs from the listing' => ['preshape', ['app_runtime fixture_su dms_owner', 'app_runtime', 'none', 'fixture_su', 'none', '3'], $t('ALTER DEFAULT PRIVILEGES FOR ROLE dms_owner GRANT SELECT ON TABLES TO app_runtime;'), 'FOR ROLE differs from the listing\'s owner (S-6)'],
+        'S-7 IN SCHEMA public on a global entry' => ['preshape', RDGA_PRE, $t('ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su IN SCHEMA public GRANT SELECT ON TABLES TO app_runtime;'), 'IN SCHEMA differs from the listing\'s schema (S-7)'],
+        'S-7 no IN SCHEMA on a public entry' => ['preshape-in', RDGA_PRE, fn (string $s): string => str_replace(' IN SCHEMA public GRANT SELECT,INSERT', ' GRANT SELECT,INSERT', $s), 'IN SCHEMA differs from the listing\'s schema (S-7)'],
+        'S-7 IN SCHEMA of another schema' => ['preshape-in', RDGA_PRE, fn (string $s): string => str_replace(' IN SCHEMA public GRANT SELECT,INSERT', ' IN SCHEMA other GRANT SELECT,INSERT', $s), 'IN SCHEMA differs from the listing\'s schema (S-7)'],
+        'S-8 ON differs from the listing' => ['preshape', RDGA_PRE, $t('ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su GRANT SELECT ON SEQUENCES TO app_runtime;'), 'ON differs from the listing\'s object type (S-8)'],
+        'S-9 a quoted identifier' => ['preshape', RDGA_PRE, $t('ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su GRANT SELECT ON TABLES TO "app_runtime";'), 'a quoted identifier (S-9)'],
+        'S-9 an upper-case identifier' => ['preshape', RDGA_PRE, $t('ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su GRANT SELECT ON TABLES TO App_runtime;'), 'not a plain lowercase identifier (S-9)'],
+        'S-10 another SQL statement' => ['preshape', RDGA_PRE, $t(RDGA_GRANT_T."\nCREATE FUNCTION public.planted() RETURNS int LANGUAGE sql AS 'SELECT 1';"), 'a statement other than ALTER DEFAULT PRIVILEGES ... GRANT (S-10)'],
+        'S-10 a second statement on the GRANT line' => ['preshape', RDGA_PRE, $t(RDGA_GRANT_T.' SELECT 1;'), '(S-10)'],
+        'S-10 a psql meta-command' => ['preshape', RDGA_PRE, $t("\\! touch /tmp/pwned\n".RDGA_GRANT_T), 'a statement other than ALTER DEFAULT PRIVILEGES ... GRANT (S-10)'],
+        'S-10 content after \\unrestrict' => ['preshape', RDGA_PRE, fn (string $s): string => str_replace("\\unrestrict fixture0\n", "\\unrestrict fixture0\nSELECT 1;\n", $s), 'content after \\unrestrict (S-10)'],
+        'S-10 a text that does not open with \\restrict' => ['preshape', RDGA_PRE, fn (string $s): string => str_replace("\\restrict fixture0\n", "\\restrict otherkey\n", $s), 'does not open with \\restrict fixture0 (S-10)'],
+        'SU-4 (a) the canary archive is refused at the host (S-10)' => ['defacl-canary', RDGA_PRE, $id, 'a statement other than ALTER DEFAULT PRIVILEGES ... GRANT (S-10)'],
+        'S-11 a text above 4096 bytes' => ['preshape', RDGA_PRE, $t(str_repeat("-- padding padding padding padding padding padding padding padding\n", 70).RDGA_GRANT_T), 'larger than 4096 bytes (S-11)'],
+        'S-12 an entry with no GRANT line' => ['preshape', RDGA_PRE, $t('-- nothing'), 'no GRANT line (S-12)'],
+        'more than eight GRANT lines' => ['preshape', ['app_runtime fixture_su r1 r2 r3 r4 r5 r6 r7 r8', 'app_runtime', 'none', 'fixture_su', 'none', '3'], $t(implode("\n", array_map(fn (int $i): string => "ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su GRANT SELECT ON TABLES TO r{$i};", range(1, 8)))."\n".RDGA_GRANT_T), 'more than 8 GRANT lines'],
+        'the same grantee twice' => ['preshape', RDGA_PRE, $t(RDGA_GRANT_T."\n".RDGA_GRANT_T), 'two GRANT lines for the same grantee'],
+        'no text for an accepted entry' => ['preshape', RDGA_PRE, fn (string $s): string => substr($s, 0, (int) strpos($s, "@@DEFACL 2043\n")), 'no DEFAULT ACL text for entry 2043'],
+    ];
+});
+
+it('refuses a malformed or forged inspection stream before anything is parsed (A-19; forged markers inside an entry text)', function (callable $whole, string $reason) {
+    $run = rdgaParse(rdgaStream('preshape', null, $whole), RDGA_PRE);
+
+    expect($run['exit'])->toBe(1, $run['out'])
+        ->and($run['out'])->toContain($reason);
+})->with([
+    'no INSPECT ok line' => [fn (string $s): string => substr($s, strlen("INSPECT ok\n")), 'no INSPECT ok line'],
+    'no @@END' => [fn (string $s): string => substr($s, 0, -strlen("@@END\n")), 'no @@END'],
+    'content after @@END' => [fn (string $s): string => $s."SELECT 1;\n", 'content after @@END'],
+    'an @@DEFACL section cut before @@VERSION' => [fn (string $s): string => substr($s, 0, (int) strpos($s, '@@DEFACL 2043')), 'no @@END'],
+    'a forged @@DEFACL marker inside a text (a section twice)' => [fn (string $s): string => str_replace(RDGA_GRANT_T, RDGA_GRANT_T."\n@@DEFACL 2044", $s), 'a DEFAULT ACL section appears twice'],
+    'a forged @@VERSION inside a text' => [fn (string $s): string => str_replace(RDGA_GRANT_T, RDGA_GRANT_T."\n@@VERSION\npg_restore (PostgreSQL) 16.99", $s), 'a marker line out of place'],
+    'a forged @@END inside a text' => [fn (string $s): string => str_replace(RDGA_GRANT_T, RDGA_GRANT_T."\n@@END", $s), 'a marker line out of place'],
+    'a section for an entry the TOC does not have' => [fn (string $s): string => str_replace('@@VERSION', "@@DEFACL 9999\n-- stray\n@@VERSION", $s), 'which the validated TOC does not accept'],
+    'markers out of order' => [fn (string $s): string => str_replace("@@COUNTS\n", '', str_replace("@@BYTES\n", "@@BYTES\n@@COUNTS\n", $s)), 'a marker line out of place'],
+]);
+
+it('reads pg_restore_version from the binary that produced the listing, and refuses anything else (AC-36; owner decision 68k Q7)', function (string $version, int $exit, string $out) {
+    $dir = sys_get_temp_dir().'/rdga-'.bin2hex(random_bytes(6));
+    mkdir($dir, 0700);
+    file_put_contents("{$dir}/version.txt", $version);
+    $run = rdgaLib('dms_archive_pg_restore_version "$D" && echo "v=$DMS_ARCHIVE_PG_RESTORE_VERSION"', ['D' => $dir]);
+    (new Process(['rm', '-rf', '--', $dir]))->run();
+
+    expect($run['exit'])->toBe($exit)->and($run['out'])->toContain($out);
+})->with([
+    'the fixture generator\'s pg_restore' => ["pg_restore (PostgreSQL) 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)\n", 0, "pg_restore_version=16.15\nv=16.15"],
+    'no distribution suffix' => ["pg_restore (PostgreSQL) 16.4\n", 0, 'pg_restore_version=16.4'],
+    'another major' => ["pg_restore (PostgreSQL) 17.2\n", 1, 'did not report a PostgreSQL 16 pg_restore version'],
+    'empty' => ['', 1, 'did not report a PostgreSQL 16 pg_restore version'],
+    'two lines' => ["pg_restore (PostgreSQL) 16.15\nx\n", 1, 'did not report a PostgreSQL 16 pg_restore version'],
+]);
+
+it('models the expected pg_default_acl lines, with the implicit owner rows of a global entry only (67b §3.4; IF-06)', function (string $fixture, array $m, array $lines, string $owner) {
+    $run = rdgaParse(rdgaStream($fixture), $m, 'dms_archive_defacl_model; echo "digest=$(dms_archive_defacl_digest)"; echo "schema=$(dms_archive_schema_owner_sha256)"');
+    $body = $lines === [] ? '' : implode("\n", $lines)."\n";
+
+    expect($run['exit'])->toBe(0, $run['out'])
+        ->and($run['out'])->toBe(trim($body.'digest='.hash('sha256', $body)."\nschema=".hash('sha256', $owner."\n")));
+})->with([
+    'preshape (global entries: the owner keeps its full default set)' => ['preshape', RDGA_PRE, [
+        'fixture_su|-|S|app_runtime|fixture_su|SELECT|no', 'fixture_su|-|S|app_runtime|fixture_su|UPDATE|no', 'fixture_su|-|S|app_runtime|fixture_su|USAGE|no',
+        'fixture_su|-|S|fixture_su|fixture_su|SELECT|no', 'fixture_su|-|S|fixture_su|fixture_su|UPDATE|no', 'fixture_su|-|S|fixture_su|fixture_su|USAGE|no',
+        'fixture_su|-|r|app_runtime|fixture_su|DELETE|no', 'fixture_su|-|r|app_runtime|fixture_su|INSERT|no', 'fixture_su|-|r|app_runtime|fixture_su|SELECT|no', 'fixture_su|-|r|app_runtime|fixture_su|UPDATE|no',
+        'fixture_su|-|r|fixture_su|fixture_su|DELETE|no', 'fixture_su|-|r|fixture_su|fixture_su|INSERT|no', 'fixture_su|-|r|fixture_su|fixture_su|REFERENCES|no', 'fixture_su|-|r|fixture_su|fixture_su|SELECT|no',
+        'fixture_su|-|r|fixture_su|fixture_su|TRIGGER|no', 'fixture_su|-|r|fixture_su|fixture_su|TRUNCATE|no', 'fixture_su|-|r|fixture_su|fixture_su|UPDATE|no',
+    ], 'app_runtime'],
+    'postshape (per-schema entries store only the grants)' => ['postshape', RDGA_POST, [
+        'dms_owner|public|S|app_runtime|dms_owner|SELECT|no', 'dms_owner|public|S|app_runtime|dms_owner|UPDATE|no', 'dms_owner|public|S|app_runtime|dms_owner|USAGE|no',
+        'dms_owner|public|r|app_runtime|dms_owner|DELETE|no', 'dms_owner|public|r|app_runtime|dms_owner|INSERT|no', 'dms_owner|public|r|app_runtime|dms_owner|SELECT|no', 'dms_owner|public|r|app_runtime|dms_owner|UPDATE|no',
+    ], 'dms_owner'],
+]);
+
+it('models an archive without SCHEMA or DEFAULT ACL entries as public owned by pg_database_owner and no default privileges (P-6)', function () {
+    $run = rdgaLib('dms_archive_toc_validate "$FX/clean.toc" "app_runtime" "" app_runtime none none none 3 > /dev/null; dms_archive_defacl_parse /nonexistent "app_runtime" none || exit 1; echo "digest=$(dms_archive_defacl_digest) schema=$(dms_archive_schema_owner_sha256) tuples=${#DMS_ARCHIVE_DEFACL_TUPLES[@]}"');
+
+    expect($run['exit'])->toBe(0, $run['out'])
+        ->and($run['out'])->toBe('digest='.hash('sha256', '').' schema='.hash('sha256', "pg_database_owner\n").' tuples=0');
+});
+
+it('inspects a production-shaped archive in the real hardened unit: one bounded text per DEFAULT ACL entry and the version (S-unit-env, user mode)', function () {
+    $probe = new Process(['systemd-run', '--user', '--wait', '--pipe', '--collect', '--quiet', '-p', 'PrivateNetwork=yes',
+        '-p', 'TemporaryFileSystem=/etc:ro', '-p', 'ProtectControlGroups=yes', '-p', 'InaccessiblePaths=/sys/fs/cgroup', '--', '/usr/bin/true']);
+    $probe->run();
+    if ($probe->getExitCode() !== 0 || ! is_executable(RDGA_PG_RESTORE)) {
+        $this->markTestSkipped('no per-user systemd manager with mount-namespace sandboxing, or no PostgreSQL 16, here (the system-mode gate runs S-unit-env)');
+    }
+    $out = sys_get_temp_dir().'/rdga-insp-'.bin2hex(random_bytes(6));
+    mkdir($out, 0700);
+    $run = rdgaLib('u="dmsinspect-$(od -An -N6 -tx1 /dev/urandom | tr -d " \n")"; dms_archive_inspect "$FX/preshape.dump" "$O" /usr/lib/postgresql/16/bin "$u" || exit 1; '
+        .'dms_archive_toc_validate "$O/toc.txt" "app_runtime fixture_su" "" app_runtime none fixture_su none 3 || exit 1; dms_archive_defacl_parse "$O" "app_runtime fixture_su" fixture_su || exit 1; '
+        .'printf "tuple=%s\n" "${DMS_ARCHIVE_DEFACL_TUPLES[@]}"; dms_archive_pg_restore_version "$O"; sha256sum < "$O/toc.txt" | cut -d" " -f1',
+        ['O' => $out, 'XDG_RUNTIME_DIR' => (string) getenv('XDG_RUNTIME_DIR'), 'DBUS_SESSION_BUS_ADDRESS' => (string) getenv('DBUS_SESSION_BUS_ADDRESS'), 'TZ' => 'Asia/Makassar', 'LANG' => 'id_ID.UTF-8']);
+    (new Process(['rm', '-rf', '--', $out]))->run();
+
+    // F-2 (unit level): with the caller's zone and language varied, the unit's listing is byte-identical to the one
+    // the generator made under TZ=UTC and LC_ALL=C.
+    expect($run['exit'])->toBe(0, $run['out'])
+        ->and($run['out'])->toBe("tuple=fixture_su:-:S:app_runtime:rwU\ntuple=fixture_su:-:r:app_runtime:arwd\npg_restore_version=16.15\n".hash_file('sha256', rdgaFx('preshape.listing')));
+});
+
+it('pins the guest default-privilege digest query the host model mirrors (67b §3.4; checked locally against PostgreSQL 16.15)', function () {
+    $sql = rdgaLib('printf "%s" "$DMS_ARCHIVE_DEFACL_DIGEST_SQL"')['out'];
+
+    expect($sql)->toContain("coalesce(n.nspname, '-')")
+        // "char" || text is ambiguous in PostgreSQL 16: the object type is cast (found by the local parity run)
+        ->and($sql)->toContain('d.defaclobjtype::text')
+        ->and($sql)->toContain('pg_catalog.aclexplode(d.defaclacl)')
+        ->and($sql)->toContain("CASE WHEN a.is_grantable THEN 'yes' ELSE 'no' END")
+        ->and($sql)->toStartWith('SELECT ')
+        ->and($sql)->not->toMatch('/\b(INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|GRANT)\b/');
+});

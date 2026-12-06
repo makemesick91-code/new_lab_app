@@ -32,6 +32,19 @@ DMS_ARCHIVE_MAX_TABLES=2000
 # P4P-2: the inspection unit refuses (never truncates) a TOC or a count list above these sizes.
 DMS_ARCHIVE_TOC_MAX_BYTES=8388608
 DMS_ARCHIVE_COUNTS_MAX_BYTES=4194304
+# R6-B6-REOPEN-1 (Pack 67b §2.3; IF-07, IF-18, IF-32, IF-33): each DEFAULT ACL entry's text is printed alone, at most
+# 4096 bytes (refused above, never truncated); the unit handles at most 17 such entries (the validator admits 16, so
+# a 17th is still listed and refused there, R-T14); the version line of the pg_restore that made the listing is at most
+# 128 bytes. The fixed restrict key of the unit's per-entry calls (as dmsinspect0 for the data section).
+DMS_ARCHIVE_DEFACL_TEXT_MAX_BYTES=4096
+DMS_ARCHIVE_DEFACL_UNIT_MAX_ENTRIES=17
+DMS_ARCHIVE_VERSION_MAX_BYTES=128
+DMS_ARCHIVE_DEFACL_RESTRICT_KEY=dmsinspect0
+# At most 32 parsed grant tuples, 1-8 GRANT lines per entry (G-6, IF-34).
+DMS_ARCHIVE_DEFACL_MAX_TUPLES=32
+DMS_ARCHIVE_DEFACL_MAX_GRANTS_PER_ENTRY=8
+declare -ga DMS_ARCHIVE_DEFACL_TUPLES=()
+DMS_ARCHIVE_PG_RESTORE_VERSION=""
 declare -ga DMS_ARCHIVE_DATA_TABLES=()
 declare -gA DMS_ARCHIVE_OWNERS=()
 # R6-B6-REOPEN-1 (Pack 67b §2.2, IF-03): the accepted G-D1 entries, "<dump id> <owner> <schema -|public> <TABLES|SEQUENCES>",
@@ -351,6 +364,9 @@ dms_archive_inspect_script() {
   cat << 'SCRIPT'
 set -o pipefail
 export LC_ALL=C
+# R6-B6-REOPEN-1 (Pack 67b §4.2, C-12): the listing's "; Archive created at" line is printed in the reader's zone; the
+# TOC listing hash is reproducible only under a pinned zone and locale.
+export TZ=UTC
 A=/opt/dmsinspect/archive.dump
 if [ ! -f "$A" ]; then
   A=/srv/archive.dump
@@ -362,10 +378,31 @@ fi
 t=$(/usr/bin/wc -c < /srv/toc.txt) && c=$(/usr/bin/wc -c < /srv/counts.txt) || { echo "INSPECT size_unknown"; exit 1; }
 [ "$t" -le "$TOC_MAX" ] || { echo "INSPECT toc_too_large"; exit 1; }
 [ "$c" -le "$COUNTS_MAX" ] || { echo "INSPECT counts_too_large"; exit 1; }
+# R6-B6-REOPEN-1 (Pack 67b §2.3): the text of every DEFAULT ACL entry, printed alone by its own pg_restore -L call, so
+# that the association of a text with its entry comes from the call, never from a "-- Name:" header inside the text.
+# Bounded: at most DEFACL_ENTRIES_MAX entries and DEFACL_MAX bytes each, refused (never truncated) above; the text is
+# written whole to the capped /srv tmpfs first. Bash builtins only, and no dollar-brace expansion anywhere in this
+# script: systemd-run expands that form itself, in the command it is given, before bash sees it.
+ids=""
+k=0
+while IFS= read -r l; do
+  [[ "$l" =~ ^[0-9]{1,9}\;\ 826\ [0-9]{1,10}\ DEFAULT\ ACL\  ]] || continue
+  IFS=';' read -r i rest <<< "$l"
+  k=$((k + 1))
+  [ "$k" -le "$DEFACL_ENTRIES_MAX" ] || { echo "INSPECT defacl_too_many"; exit 1; }
+  printf '%s\n' "$l" > /srv/defacl.list
+  "$B/pg_restore" -L /srv/defacl.list --restrict-key=dmsinspect0 -f "/srv/defacl.$i" "$A" 2> /dev/null || { echo "INSPECT defacl_failed"; exit 1; }
+  [ "$(/usr/bin/wc -c < "/srv/defacl.$i")" -le "$DEFACL_MAX" ] || { echo "INSPECT defacl_too_large"; exit 1; }
+  ids="$ids $i"
+done < /srv/toc.txt
+# The version of the pg_restore that produced the listing (Pack 67b §4.4; owner decision 68k Q7: taken from this unit).
+"$B/pg_restore" --version 2> /dev/null | /usr/bin/head -c "$VERSION_MAX" > /srv/version.txt || { echo "INSPECT version_unknown"; exit 1; }
 echo "INSPECT ok"
 printf "@@TOC\n"; /usr/bin/head -c "$TOC_MAX" /srv/toc.txt
 printf "@@COUNTS\n"; /usr/bin/head -c "$COUNTS_MAX" /srv/counts.txt
 printf "@@BYTES\n"; /usr/bin/head -c 32 /srv/bytes.txt
+for i in $ids; do printf "@@DEFACL %s\n" "$i"; /usr/bin/head -c "$DEFACL_MAX" "/srv/defacl.$i"; done
+printf "@@VERSION\n"; /usr/bin/head -c "$VERSION_MAX" /srv/version.txt
 printf "@@END\n"
 SCRIPT
 }
@@ -397,7 +434,8 @@ dms_archive_inspect_properties() {
     -p "SystemCallFilter=~@privileged @resources @mount memfd_create io_uring_setup io_uring_enter io_uring_register @keyring" \
     -p "NoExecPaths=/ /tmp /var/tmp" -p "ExecPaths=${bindir} -${bindir%/bin}/lib -/usr/lib/x86_64-linux-gnu -/usr/lib64 /usr/bin/bash ${awk_bin} /usr/bin/head /usr/bin/wc" \
     "--setenv=B=${bindir}" "--setenv=AWK=${awk_bin}" "--setenv=TOC_MAX=${DMS_ARCHIVE_TOC_MAX_BYTES}" "--setenv=COUNTS_MAX=${DMS_ARCHIVE_COUNTS_MAX_BYTES}" \
-    "--setenv=ARCHIVE_MAX=${DMS_ARCHIVE_INSPECT_MAX_BYTES}"
+    "--setenv=ARCHIVE_MAX=${DMS_ARCHIVE_INSPECT_MAX_BYTES}" "--setenv=DEFACL_MAX=${DMS_ARCHIVE_DEFACL_TEXT_MAX_BYTES}" \
+    "--setenv=DEFACL_ENTRIES_MAX=${DMS_ARCHIVE_DEFACL_UNIT_MAX_ENTRIES}" "--setenv=VERSION_MAX=${DMS_ARCHIVE_VERSION_MAX_BYTES}"
 }
 
 # dms_archive_awk_binary — /etc is hidden inside the unit, so the alternatives symlink behind /usr/bin/awk is
@@ -419,7 +457,8 @@ dms_archive_awk_binary() {
 dms_archive_inspect() {
   local archive="${1:?archive}" out="${2:?out}" bindir="${3:?bindir}" unit="${4:-}" sup="${5:-}" awk_bin raw_size
   [[ "$unit" =~ ^dmsinspect-[0-9a-f]{12}$ ]] || { _dms_archive_fail "the inspection unit name is invalid"; return 1; }
-  local cap=$((DMS_ARCHIVE_TOC_MAX_BYTES + DMS_ARCHIVE_COUNTS_MAX_BYTES + 4096))
+  local cap
+  cap="$(dms_archive_inspect_stream_cap)"
   local -a st
   if [ -n "$sup" ]; then
     sudo -n -- "$sup" inspect "$unit" < "$archive" 2> /dev/null | head -c "$((cap + 1))" > "${out}/inspect.raw"
@@ -443,13 +482,235 @@ dms_archive_inspect() {
   raw_size="$(stat -c %s -- "${out}/inspect.raw")"
   # P4P-2: never act on a cut stream: it must fit and end with the end marker.
   [ "$raw_size" -le "$cap" ] && [ "$(tail -n 1 "${out}/inspect.raw")" = "@@END" ] || { _dms_archive_fail "the inspection output is incomplete or too large; nothing is decided from a truncated TOC"; rm -f -- "${out}/inspect.raw"; return 1; }
-  local split='/^@@TOC$/ { s = 1; next } /^@@COUNTS$/ { s = 2; next } /^@@BYTES$/ { s = 3; next } /^@@END$/ { s = 4; next }'
-  awk "${split} s == 1" "${out}/inspect.raw" > "${out}/toc.txt"
-  awk "${split} s == 2" "${out}/inspect.raw" > "${out}/counts.txt"
-  awk "${split} s == 3" "${out}/inspect.raw" > "${out}/bytes.txt"
+  dms_archive_inspect_split "${out}/inspect.raw" "$out" || { rm -f -- "${out}/inspect.raw"; return 1; }
   rm -f -- "${out}/inspect.raw"
+}
+
+# dms_archive_inspect_stream_cap — the inspection stream's byte limit: the TOC and count limits, the bytes line and the
+# markers (4096, as released), plus 17 DEFAULT ACL texts with their markers and the version line (R6-B6-REOPEN-1).
+dms_archive_inspect_stream_cap() {
+  echo $((DMS_ARCHIVE_TOC_MAX_BYTES + DMS_ARCHIVE_COUNTS_MAX_BYTES + 4096 + DMS_ARCHIVE_DEFACL_UNIT_MAX_ENTRIES * (DMS_ARCHIVE_DEFACL_TEXT_MAX_BYTES + 32) + DMS_ARCHIVE_VERSION_MAX_BYTES + 32))
+}
+
+# dms_archive_inspect_split <inspect.raw> <out dir>
+# Splits the unit's stream into toc.txt, counts.txt, bytes.txt, one defacl.<dump id> per @@DEFACL section and
+# version.txt. Strict (R6-B6-REOPEN-1): the first line is "INSPECT ok"; @@TOC, @@COUNTS, @@BYTES, @@VERSION and @@END
+# each appear exactly once and in this order, with @@DEFACL sections only between @@BYTES and @@VERSION, each dump id
+# once; @@END is the last line. A marker line anywhere else, for example forged inside an entry's text, refuses the
+# whole stream (the real markers always follow it, so a forged one is always out of order or repeated).
+dms_archive_inspect_split() {
+  local raw="${1:?raw}" out="${2:?out}" f
+  rm -f -- "${out}"/defacl.[0-9]*
+  awk -v dir="$out" '
+    function fail(why) { print "archive: the inspection stream is malformed: " why; bad = 1; exit 1 }
+    NR == 1 { if ($0 != "INSPECT ok") fail("no INSPECT ok line"); next }
+    /^@@/ {
+      if (st == 0 && $0 == "@@TOC") { st = 1; next }
+      if (st == 1 && $0 == "@@COUNTS") { st = 2; next }
+      if (st == 2 && $0 == "@@BYTES") { st = 3; next }
+      if ((st == 3 || st == 4) && $0 ~ /^@@DEFACL [0-9]+$/) {
+        id = substr($0, 10)
+        if (length(id) > 9) fail("a dump id is too long")
+        if (id in seen) fail("a DEFAULT ACL section appears twice")
+        seen[id] = 1; st = 4; cur = dir "/defacl." id; printf "" > cur; next
+      }
+      if ((st == 3 || st == 4) && $0 == "@@VERSION") { st = 5; next }
+      if (st == 5 && $0 == "@@END") { st = 6; next }
+      fail("a marker line out of place")
+    }
+    st == 0 { fail("content before @@TOC") }
+    st == 1 { print > (dir "/toc.txt"); next }
+    st == 2 { print > (dir "/counts.txt"); next }
+    st == 3 { print > (dir "/bytes.txt"); next }
+    st == 4 { print > cur; next }
+    st == 5 { print > (dir "/version.txt"); next }
+    st == 6 { fail("content after @@END") }
+    END { if (!bad && st != 6) { print "archive: the inspection stream is malformed: no @@END"; exit 1 } }
+  ' "$raw" || return 1
+  for f in toc.txt counts.txt bytes.txt version.txt; do [ -f "${out}/${f}" ] || : > "${out}/${f}"; done
   [ "$(stat -c %s -- "${out}/toc.txt")" -le "$DMS_ARCHIVE_TOC_MAX_BYTES" ] && [ "$(stat -c %s -- "${out}/counts.txt")" -le "$DMS_ARCHIVE_COUNTS_MAX_BYTES" ] \
-    || { _dms_archive_fail "the inspection output exceeds its limits"; return 1; }
+    && [ "$(stat -c %s -- "${out}/version.txt")" -le "$DMS_ARCHIVE_VERSION_MAX_BYTES" ] || { _dms_archive_fail "the inspection output exceeds its limits"; return 1; }
+  for f in "${out}"/defacl.[0-9]*; do
+    [ -e "$f" ] || continue
+    # S-11 (host side as well): above the cap is refused, never truncated.
+    [ "$(stat -c %s -- "$f")" -le "$DMS_ARCHIVE_DEFACL_TEXT_MAX_BYTES" ] || { _dms_archive_fail "a DEFAULT ACL entry's text is larger than ${DMS_ARCHIVE_DEFACL_TEXT_MAX_BYTES} bytes (S-11)"; return 1; }
+  done
+}
+
+# dms_archive_pg_restore_version <inspect dir>
+# The version of the pg_restore that produced the listing, from the unit's @@VERSION section (Pack 67b §4.4; owner
+# decision 68k Q7): sets DMS_ARCHIVE_PG_RESTORE_VERSION to 16.<minor> and prints pg_restore_version=16.<minor>.
+dms_archive_pg_restore_version() {
+  local dir="${1:?inspect dir}" line n=0 v=""
+  DMS_ARCHIVE_PG_RESTORE_VERSION=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" = 1 ] && [[ "$line" =~ ^pg_restore\ \(PostgreSQL\)\ (16\.[0-9]{1,3})([ ][[:print:]]*)?$ ]] || { _dms_archive_fail "the inspection did not report a PostgreSQL 16 pg_restore version"; return 1; }
+    v="${BASH_REMATCH[1]}"
+  done < "${dir}/version.txt"
+  [ -n "$v" ] || { _dms_archive_fail "the inspection did not report a PostgreSQL 16 pg_restore version"; return 1; }
+  DMS_ARCHIVE_PG_RESTORE_VERSION="$v"
+  echo "pg_restore_version=${v}"
+}
+
+# dms_archive_defacl_parse <inspect dir> <manifest roles> <DEFAULT_ACL_ONLY roles|none>
+# After dms_archive_toc_validate (Pack 67b §2.3; IF-05): reads each accepted G-D1 entry's text (the unit's
+# defacl.<dump id>), exactly one per entry and none else, and PARSES it; nothing here executes SQL. Accepted: pg_restore's
+# framing (blank lines, -- comments, \restrict <key> first, \unrestrict <key> last, SET <name> = <value>; and the
+# search_path set_config) and 1-8 lines
+#   ALTER DEFAULT PRIVILEGES FOR ROLE <owner>[ IN SCHEMA public] GRANT <ALL|PRIV[,PRIV]...> ON <TABLES|SEQUENCES> TO <grantee>;
+# whose FOR ROLE, IN SCHEMA and ON agree with the listing line, whose privilege SET is within the allowlist (TABLES:
+# SELECT, INSERT, UPDATE, DELETE; SEQUENCES: USAGE, SELECT, UPDATE; ALL expands to the type's full set, so ALL ON TABLES
+# is refused) and whose grantee is a manifest role, not the owner, not DEFAULT_ACL_ONLY (a GRANT_ONLY grantee is what
+# that list is for). Refusals S-1...S-12, each named. Fills DMS_ARCHIVE_DEFACL_TUPLES with C-sorted tuples
+# owner:schema:type:grantee:privs (type r or S; privs in the fixed letter order arwd or rwU), at most 32.
+dms_archive_defacl_parse() {
+  local dir="${1:?inspect dir}" roles=" ${2-} " defonly=" ${3:-none} " e id owner schema objtype f
+  local -a tuples=()
+  local -A want=()
+  DMS_ARCHIVE_DEFACL_TUPLES=()
+  for e in "${DMS_ARCHIVE_DEFACL_ENTRIES[@]}"; do want[${e%% *}]=1; done
+  for f in "${dir}"/defacl.[0-9]*; do
+    [ -e "$f" ] || continue
+    id="${f##*/defacl.}"
+    [ -n "${want[$id]:-}" ] || { _dms_archive_fail "the inspection printed a DEFAULT ACL text for entry ${id}, which the validated TOC does not accept"; return 1; }
+  done
+  for e in "${DMS_ARCHIVE_DEFACL_ENTRIES[@]}"; do
+    read -r id owner schema objtype <<< "$e"
+    f="${dir}/defacl.${id}"
+    [ -f "$f" ] && [ ! -L "$f" ] || { _dms_archive_fail "no DEFAULT ACL text for entry ${id}"; return 1; }
+    [ "$(stat -c %s -- "$f")" -le "$DMS_ARCHIVE_DEFACL_TEXT_MAX_BYTES" ] || { _dms_archive_fail "entry ${id}: the text is larger than ${DMS_ARCHIVE_DEFACL_TEXT_MAX_BYTES} bytes (S-11)"; return 1; }
+    _dms_archive_defacl_entry "$f" || return 1
+  done
+  [ "${#tuples[@]}" -le "$DMS_ARCHIVE_DEFACL_MAX_TUPLES" ] || { _dms_archive_fail "more than ${DMS_ARCHIVE_DEFACL_MAX_TUPLES} default-privilege grants"; return 1; }
+  [ "${#tuples[@]}" = 0 ] || mapfile -t DMS_ARCHIVE_DEFACL_TUPLES < <(printf '%s\n' "${tuples[@]}" | LC_ALL=C sort)
+  return 0
+}
+
+# _dms_archive_defacl_entry <text file> — one entry, with dms_archive_defacl_parse's locals in scope ($id, $owner,
+# $schema, $objtype, $roles, $defonly, $tuples).
+_dms_archive_defacl_entry() {
+  local f="$1" l state=0 grants=0 key="$DMS_ARCHIVE_DEFACL_RESTRICT_KEY" re forrole inclause insch privs ontype grantee extra p letters t
+  local -A seen_grantee=() pset=()
+  re='^ALTER DEFAULT PRIVILEGES FOR ROLE ([^ ]+)( IN SCHEMA ([^ ]+))? GRANT ([^ ]+) ON ([^ ]+) TO ([^ ;]+)(( WITH GRANT OPTION)?);$'
+  while IFS= read -r l || [ -n "$l" ]; do
+    [[ "$l" =~ ^[[:print:]]*$ ]] || { _dms_archive_fail "entry ${id}: a line that is not printable (S-10)"; return 1; }
+    case "$state" in
+      0)
+        case "$l" in
+          '' | --*) continue ;;
+          "\\restrict ${key}") state=1; continue ;;
+          *) _dms_archive_fail "entry ${id}: the text does not open with \\restrict ${key} (S-10)"; return 1 ;;
+        esac ;;
+      2)
+        [ -z "$l" ] || { _dms_archive_fail "entry ${id}: content after \\unrestrict (S-10)"; return 1; }
+        continue ;;
+    esac
+    case "$l" in
+      '' | --*) continue ;;
+      "\\unrestrict ${key}") state=2; continue ;;
+      "SELECT pg_catalog.set_config('search_path', '', false);") continue ;;
+    esac
+    [[ "$l" =~ ^SET\ [a-z_]+\ =\ [^\;]*\;$ ]] && continue
+    [[ "$l" == "ALTER DEFAULT PRIVILEGES "* ]] || { _dms_archive_fail "entry ${id}: a statement other than ALTER DEFAULT PRIVILEGES ... GRANT (S-10)"; return 1; }
+    [[ "$l" != *'"'* ]] || { _dms_archive_fail "entry ${id}: a quoted identifier (S-9)"; return 1; }
+    [[ "$l" != *" REVOKE "* ]] || { _dms_archive_fail "entry ${id}: a REVOKE, a narrowing default (S-3)"; return 1; }
+    [[ "$l" =~ $re ]] || { _dms_archive_fail "entry ${id}: not the exact ALTER DEFAULT PRIVILEGES ... GRANT ... ON ... TO ...; form (S-10)"; return 1; }
+    # every capture is copied at once: a later [[ =~ ]] overwrites BASH_REMATCH
+    forrole="${BASH_REMATCH[1]}"; inclause="${BASH_REMATCH[2]}"; insch="${BASH_REMATCH[3]}"; privs="${BASH_REMATCH[4]}"
+    ontype="${BASH_REMATCH[5]}"; grantee="${BASH_REMATCH[6]}"; extra="${BASH_REMATCH[7]}"
+    [ -z "$extra" ] || { _dms_archive_fail "entry ${id}: WITH GRANT OPTION (S-1)"; return 1; }
+    [ "$grantee" != PUBLIC ] || { _dms_archive_fail "entry ${id}: a grant to PUBLIC (S-2)"; return 1; }
+    [[ "$forrole" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] && [[ "$grantee" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { _dms_archive_fail "entry ${id}: a role name that is not a plain lowercase identifier (S-9)"; return 1; }
+    [ "$forrole" = "$owner" ] || { _dms_archive_fail "entry ${id}: FOR ROLE differs from the listing's owner (S-6)"; return 1; }
+    if [ "$schema" = public ]; then
+      [ "$insch" = public ] || { _dms_archive_fail "entry ${id}: IN SCHEMA differs from the listing's schema (S-7)"; return 1; }
+    else
+      [ -z "$inclause" ] || { _dms_archive_fail "entry ${id}: IN SCHEMA differs from the listing's schema (S-7)"; return 1; }
+    fi
+    [ "$ontype" = "$objtype" ] || { _dms_archive_fail "entry ${id}: ON differs from the listing's object type (S-8)"; return 1; }
+    pset=()
+    if [ "$privs" = ALL ]; then
+      case "$objtype" in TABLES) p="SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER" ;; SEQUENCES) p="USAGE,SELECT,UPDATE" ;; esac
+    else
+      [[ "$privs" =~ ^[A-Z]+(,[A-Z]+){0,6}$ ]] || { _dms_archive_fail "entry ${id}: a privilege list outside the grammar (S-4)"; return 1; }
+      p="$privs"
+    fi
+    for t in ${p//,/ }; do
+      [ -z "${pset[$t]:-}" ] || { _dms_archive_fail "entry ${id}: a privilege listed twice (S-4)"; return 1; }
+      pset[$t]=1
+      case "${objtype}:${t}" in
+        TABLES:SELECT | TABLES:INSERT | TABLES:UPDATE | TABLES:DELETE | SEQUENCES:USAGE | SEQUENCES:SELECT | SEQUENCES:UPDATE) ;;
+        *) _dms_archive_fail "entry ${id}: privilege ${t} on ${objtype} is outside the allowlist (S-4)"; return 1 ;;
+      esac
+    done
+    [[ "$roles" == *" ${grantee} "* ]] || { _dms_archive_fail "entry ${id}: the grantee is not a manifest role (S-5)"; return 1; }
+    [ "$grantee" != "$owner" ] || { _dms_archive_fail "entry ${id}: the grantee is the FOR ROLE itself (S-5)"; return 1; }
+    [[ "$defonly" != *" ${grantee} "* ]] || { _dms_archive_fail "entry ${id}: the grantee is a DEFAULT_ACL_ONLY role (S-5)"; return 1; }
+    [ -z "${seen_grantee[$grantee]:-}" ] || { _dms_archive_fail "entry ${id}: two GRANT lines for the same grantee"; return 1; }
+    seen_grantee[$grantee]=1
+    grants=$((grants + 1))
+    [ "$grants" -le "$DMS_ARCHIVE_DEFACL_MAX_GRANTS_PER_ENTRY" ] || { _dms_archive_fail "entry ${id}: more than ${DMS_ARCHIVE_DEFACL_MAX_GRANTS_PER_ENTRY} GRANT lines"; return 1; }
+    letters=""
+    if [ "$objtype" = TABLES ]; then
+      [ -z "${pset[INSERT]:-}" ] || letters+=a; [ -z "${pset[SELECT]:-}" ] || letters+=r
+      [ -z "${pset[UPDATE]:-}" ] || letters+=w; [ -z "${pset[DELETE]:-}" ] || letters+=d
+      tuples+=("${owner}:${schema}:r:${grantee}:${letters}")
+    else
+      [ -z "${pset[SELECT]:-}" ] || letters+=r; [ -z "${pset[UPDATE]:-}" ] || letters+=w
+      [ -z "${pset[USAGE]:-}" ] || letters+=U
+      tuples+=("${owner}:${schema}:S:${grantee}:${letters}")
+    fi
+  done < "$f"
+  [ "$state" = 2 ] || { _dms_archive_fail "entry ${id}: the text does not close with \\unrestrict ${key} (S-10)"; return 1; }
+  [ "$grants" -ge 1 ] || { _dms_archive_fail "entry ${id}: no GRANT line (S-12)"; return 1; }
+}
+
+# The guest's default-privilege digest query (Pack 67b §3.4; IF-06): one line per pg_default_acl x aclexplode row,
+# owner|schema|type|grantee|grantor|privilege|grantable, schema '-' for a global entry, grantable yes|no. The guest runs
+# it read-only as the restore role (T8); the host builds the same lines from the parsed tuples
+# (dms_archive_defacl_model); both hash the C-sorted lines, each ending in a newline.
+DMS_ARCHIVE_DEFACL_DIGEST_SQL="SELECT pg_catalog.pg_get_userbyid(d.defaclrole) || '|' || coalesce(n.nspname, '-') || '|' || d.defaclobjtype::text || '|' || pg_catalog.pg_get_userbyid(a.grantee) || '|' || pg_catalog.pg_get_userbyid(a.grantor) || '|' || a.privilege_type || '|' || CASE WHEN a.is_grantable THEN 'yes' ELSE 'no' END FROM pg_catalog.pg_default_acl d LEFT JOIN pg_catalog.pg_namespace n ON n.oid = d.defaclnamespace CROSS JOIN LATERAL pg_catalog.aclexplode(d.defaclacl) a"
+
+# dms_archive_defacl_model
+# After dms_archive_defacl_parse: prints the host's expected default-privilege lines (C-sorted), including the IMPLICIT
+# rows a global (schema -) entry stores for its owner (PostgreSQL 16: TABLES the seven table privileges, SEQUENCES
+# USAGE, SELECT, UPDATE; grantor the owner; not grantable), which a per-schema entry does not (Pack 67b §3.4 [S65b]).
+dms_archive_defacl_model() {
+  local e id owner schema objtype t g privs c p
+  {
+    for e in "${DMS_ARCHIVE_DEFACL_ENTRIES[@]}"; do
+      read -r id owner schema objtype <<< "$e"
+      [ "$schema" = "-" ] || continue
+      if [ "$objtype" = TABLES ]; then
+        for c in SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER; do printf '%s|-|r|%s|%s|%s|no\n' "$owner" "$owner" "$owner" "$c"; done
+      else
+        for c in USAGE SELECT UPDATE; do printf '%s|-|S|%s|%s|%s|no\n' "$owner" "$owner" "$owner" "$c"; done
+      fi
+    done
+    for t in "${DMS_ARCHIVE_DEFACL_TUPLES[@]}"; do
+      IFS=: read -r owner schema objtype g privs <<< "$t"
+      for ((c = 0; c < ${#privs}; c++)); do
+        case "${objtype}${privs:c:1}" in
+          ra) p=INSERT ;; rr | Sr) p=SELECT ;; rw | Sw) p=UPDATE ;; rd) p=DELETE ;; SU) p=USAGE ;; *) return 1 ;;
+        esac
+        printf '%s|%s|%s|%s|%s|%s|no\n' "$owner" "$schema" "$objtype" "$g" "$owner" "$p"
+      done
+    done
+  } | LC_ALL=C sort
+}
+
+# dms_archive_defacl_digest — sha256 of dms_archive_defacl_model's lines (the expected default_acl fact).
+dms_archive_defacl_digest() {
+  local lines
+  lines="$(dms_archive_defacl_model)" || return 1
+  if [ -z "$lines" ]; then printf '' | sha256sum | cut -d' ' -f1; else printf '%s\n' "$lines" | sha256sum | cut -d' ' -f1; fi
+}
+
+# dms_archive_schema_owner_sha256 — sha256 of the expected owner of schema public followed by a newline
+# (DMS_ARCHIVE_SCHEMA_OWNER; pg_database_owner when the archive has no SCHEMA entry).
+dms_archive_schema_owner_sha256() {
+  printf '%s\n' "$DMS_ARCHIVE_SCHEMA_OWNER" | sha256sum | cut -d' ' -f1
 }
 
 # dms_archive_inspect_stop <unit name> — stops a named inspection unit (the orchestrator's interrupt path, P4V-10).
