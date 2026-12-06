@@ -13,6 +13,7 @@ use App\Modules\Satusehat\Services\Pilot\SatusehatIssueSlaService;
 use App\Modules\Satusehat\Services\Pilot\SatusehatPilotOperationsService;
 use App\Modules\Satusehat\Support\SatusehatProductionActivationGuard;
 use App\Modules\Satusehat\Support\SatusehatWorkspaceScope;
+use App\Modules\Satusehat\Support\SyntheticRehearsalEnvironmentGuard;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -86,6 +87,9 @@ class SatusehatBranchReadinessController extends Controller
             'canConfigure' => $request->user()->can('configure_satusehat_internal_pilot'),
             'canApprove' => $request->user()->can('approve_satusehat_internal_pilot'),
             'canRehearse' => $request->user()->can('run_satusehat_pilot_rehearsal'),
+            // PR-A — a persisted synthetic rehearsal is offered only where the
+            // environment allows it; elsewhere the button runs a dry run.
+            'syntheticWritesAllowed' => app(SyntheticRehearsalEnvironmentGuard::class)->writesAllowed(),
             'canRemediate' => $request->user()->can('manage_satusehat_branch_remediation'),
         ]);
     }

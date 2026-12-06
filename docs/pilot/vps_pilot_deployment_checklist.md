@@ -184,6 +184,8 @@ php artisan view:cache
 
 ### Catatan penting seeder
 
+> **SUPERSEDED untuk `RmeSmokeTestSeeder` (RME-PREVISIT-CONSENT-GATE-1 PR-A, 2026-12-05):** seeder ini sekarang **menolak** berjalan di luar lingkungan `local`/`testing` (produksi, VPS, pilot, staging) sebelum menulis apa pun, karena membuat kunjungan klinis sintetis dan akun dengan kata sandi bersama. Baris perintahnya di dokumen ini adalah catatan historis Sprint 22, bukan instruksi. Verifikasi smoke di produksi bersifat read-only (deploy runner `verify` dan health check).
+
 - **`RmeSmokeTestSeeder` bersifat opt-in** — hanya jalankan jika tim pilot membutuhkan akun/data smoke test. Lihat `docs/pilot/safe_seeder_rollout.md`.
 - **`DatabaseSeeder` tidak berubah** dan **tidak boleh** dipakai sebagai mekanisme reset produksi/pilot di VPS.
 - **`php artisan migrate:fresh` dan `php artisan db:wipe` dilarang** di VPS (lihat bagian 11).
@@ -197,6 +199,8 @@ Sprint 22 Phase 22.1–22.6 **tidak** menambah migrasi schema baru dan **tidak**
 ---
 
 ## 7. Rollout Seeder Aman
+
+> **SUPERSEDED untuk `RmeSmokeTestSeeder` (RME-PREVISIT-CONSENT-GATE-1 PR-A, 2026-12-05):** seeder ini sekarang **menolak** berjalan di luar lingkungan `local`/`testing` (produksi, VPS, pilot, staging) sebelum menulis apa pun, karena membuat kunjungan klinis sintetis dan akun dengan kata sandi bersama. Baris perintahnya di dokumen ini adalah catatan historis Sprint 22, bukan instruksi. Verifikasi smoke di produksi bersifat read-only (deploy runner `verify` dan health check).
 
 Urutan wajib (idempotent — aman dijalankan ulang):
 

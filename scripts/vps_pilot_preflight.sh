@@ -88,7 +88,7 @@ echo "2. Backup VPS database before deploy (see docs/pilot/vps_pilot_deployment_
 echo "3. After deploy, run safe seeders in order (manual — not executed here):"
 echo "   php artisan db:seed --class=PermissionSeeder"
 echo "   php artisan db:seed --class=RoleSeeder"
-echo "   php artisan db:seed --class=RmeSmokeTestSeeder   # optional"
+echo "   # php artisan db:seed --class=RmeSmokeTestSeeder   # local/testing ONLY: refused on the VPS (RME-PREVISIT-CONSENT-GATE-1 PR-A)"
 echo "4. Owner Dashboard smoke test:"
 echo "   docs/pilot/owner_dashboard_manual_smoke_test_checklist.md"
 echo ""

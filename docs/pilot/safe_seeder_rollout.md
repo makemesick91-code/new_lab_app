@@ -14,6 +14,8 @@ Dokumen ini menjelaskan cara menjalankan seeder **aman dan idempotent** di datab
 
 ## 2. Daftar Seeder
 
+> **SUPERSEDED untuk `RmeSmokeTestSeeder` (RME-PREVISIT-CONSENT-GATE-1 PR-A, 2026-12-05):** seeder ini sekarang **menolak** berjalan di luar lingkungan `local`/`testing` (produksi, VPS, pilot, staging) sebelum menulis apa pun, karena membuat kunjungan klinis sintetis dan akun dengan kata sandi bersama. Baris perintahnya di dokumen ini adalah catatan historis Sprint 22, bukan instruksi. Verifikasi smoke di produksi bersifat read-only (deploy runner `verify` dan health check).
+
 | Seeder | File | Wajib untuk deploy Phase 22.1/22.2 |
 |--------|------|-------------------------------------|
 | `PermissionSeeder` | `database/seeders/PermissionSeeder.php` | Ya — permission baru (dashboard owner/branch, dll.) |
@@ -51,6 +53,8 @@ Langkah 1–2 wajib untuk Phase 22.1. Langkah 3 opsional untuk Phase 22.2 smoke 
 - Men-sync permission ke role sesuai desain pilot.
 
 ### RmeSmokeTestSeeder
+
+> **SUPERSEDED untuk `RmeSmokeTestSeeder` (RME-PREVISIT-CONSENT-GATE-1 PR-A, 2026-12-05):** seeder ini sekarang **menolak** berjalan di luar lingkungan `local`/`testing` (produksi, VPS, pilot, staging) sebelum menulis apa pun, karena membuat kunjungan klinis sintetis dan akun dengan kata sandi bersama. Baris perintahnya di dokumen ini adalah catatan historis Sprint 22, bukan instruksi. Verifikasi smoke di produksi bersifat read-only (deploy runner `verify` dan health check).
 
 - Membuat/memperbarui cabang `MAIN`, klinik smoke test, dokter master, pasien, kunjungan, user smoke test.
 - Menetapkan role Spatie ke user smoke test.

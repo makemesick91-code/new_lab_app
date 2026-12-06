@@ -10,6 +10,7 @@ use App\Modules\Satusehat\Models\SatusehatPilotRehearsalRun;
 use App\Modules\Satusehat\Services\DataQuality\SatusehatRehearsalService;
 use App\Modules\Satusehat\Services\DataQuality\SatusehatSyntheticPilotService;
 use App\Modules\Satusehat\Services\SatusehatAuditLogger;
+use App\Modules\Satusehat\Support\SyntheticRehearsalEnvironmentGuard;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -30,6 +31,7 @@ class SatusehatPilotRehearsalService
         private readonly SatusehatSyntheticPilotService $synthetic,
         private readonly SatusehatBranchReadinessProfileService $profiles,
         private readonly SatusehatAuditLogger $audit,
+        private readonly SyntheticRehearsalEnvironmentGuard $environmentGuard,
     ) {}
 
     /**
@@ -37,6 +39,13 @@ class SatusehatPilotRehearsalService
      */
     public function run(Branch $branch, ?User $actor, bool $dryRun = true): array
     {
+        // RME-PREVISIT-CONSENT-GATE-1 PR-A — a persisted run seeds the synthetic
+        // pack and records a run: refused outside local/testing, for every role,
+        // before anything else. A dry run stays available everywhere.
+        if (! $dryRun) {
+            $this->environmentGuard->assertWritesAllowed('pilot rehearsal (persisted)');
+        }
+
         if (! in_array((int) $branch->id, $this->branches->rmeEnabledIds(), true)) {
             throw ValidationException::withMessages([
                 'branch_id' => 'Rehearsal pilot hanya untuk cabang RME aktif (bukan MAIN).',

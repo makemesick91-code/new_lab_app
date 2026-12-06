@@ -22,6 +22,7 @@ use App\Modules\Satusehat\Models\SatusehatSubmissionBatch;
 use App\Modules\Satusehat\Models\SatusehatSubmissionItem;
 use App\Modules\Satusehat\Services\SatusehatAuditLogger;
 use App\Modules\Satusehat\Services\SatusehatCandidateService;
+use App\Modules\Satusehat\Support\SyntheticRehearsalEnvironmentGuard;
 use App\Modules\Treatment\Models\Treatment;
 use App\Modules\TreatmentCategory\Models\TreatmentCategory;
 use Illuminate\Support\Facades\DB;
@@ -42,6 +43,7 @@ class SatusehatSyntheticPilotService
         private readonly SatusehatCandidateService $candidates,
         private readonly SatusehatDataQualityIssueService $issues,
         private readonly SatusehatAuditLogger $audit,
+        private readonly SyntheticRehearsalEnvironmentGuard $environmentGuard,
     ) {}
 
     /**
@@ -51,6 +53,10 @@ class SatusehatSyntheticPilotService
      */
     public function seed(?User $actor = null): array
     {
+        // RME-PREVISIT-CONSENT-GATE-1 PR-A — refused before any read or write
+        // outside local/testing (production included, every role).
+        $this->environmentGuard->assertWritesAllowed('synthetic-pilot seed');
+
         $cfg = (array) config('satusehat_data_quality.synthetic');
         $env = (string) config('satusehat.environment');
         $marker = (string) $cfg['marker'];
@@ -299,6 +305,11 @@ class SatusehatSyntheticPilotService
      */
     public function reset(?User $actor = null): array
     {
+        // PR-A — a reset deletes rows; refused outside local/testing like seed().
+        // Synthetic rows that already exist in production are never removed by
+        // this path (68jn D: report and classify, never delete).
+        $this->environmentGuard->assertWritesAllowed('synthetic-pilot reset');
+
         $cfg = (array) config('satusehat_data_quality.synthetic');
         $branch = Branch::query()->where('code', $cfg['branch_code'])->first();
 

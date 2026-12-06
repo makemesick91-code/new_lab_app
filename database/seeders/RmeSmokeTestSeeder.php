@@ -12,21 +12,34 @@ use App\Modules\MedicalRecord\Models\MedicalRecord;
 use App\Modules\Odontogram\Models\Odontogram;
 use App\Modules\Patient\Models\Patient;
 use App\Modules\RmeOnlineContext\Services\UserOnlineContextService;
-use Carbon\Carbon;
+use App\Modules\Satusehat\Support\SyntheticRehearsalEnvironmentGuard;
+use App\Support\Clinical\ClinicalClock;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
+use RuntimeException;
 use Spatie\Permission\Models\Role;
 
 /**
- * Idempotent RME pilot smoke-test data (Sprint 22 Phase 22.2).
+ * Idempotent RME smoke-test data (Sprint 22 Phase 22.2) for LOCAL and TESTING databases only.
  *
- * Safe to run on local and VPS/pilot databases. Does not delete data or reset sequences.
- * Run explicitly: php artisan db:seed --class=RmeSmokeTestSeeder
+ * It creates synthetic clinical visits (in_progress and cashier_pending), a medical record, an
+ * odontogram and four user accounts with a shared, published password. RME-PREVISIT-CONSENT-GATE-1
+ * PR-A (owner approval 68jo): it refuses every other environment — production, pilot, staging or
+ * an unknown name — before it writes anything. Production smoke verification is read-only, through
+ * the deploy runner's `verify` and the health routes; it never seeds.
+ * Does not delete data or reset sequences. Run explicitly (local/testing only):
+ * php artisan db:seed --class=RmeSmokeTestSeeder
  *
  * Prerequisites: PermissionSeeder and RoleSeeder should be run first.
  */
 class RmeSmokeTestSeeder extends Seeder
 {
+    /** @var list<string> PR-A — the only environments this seeder may write to. */
+    public const ALLOWED_ENVIRONMENTS = ['local', 'testing'];
+
+    public const REFUSAL_MESSAGE = 'RmeSmokeTestSeeder hanya boleh dijalankan di lingkungan local/testing. '
+        .'Verifikasi smoke di produksi bersifat read-only (deploy runner verify dan health check).';
+
     public const SMOKE_TEST_PASSWORD = 'SmokeTestPilot!';
 
     public const BRANCH_CODE = Branch::MAIN_CODE;
@@ -65,6 +78,12 @@ class RmeSmokeTestSeeder extends Seeder
 
     public function run(): void
     {
+        // PR-A — fail closed before the first write (roles included).
+        // Runtime AND configured environment: `--env=local` cannot lift it.
+        if (! SyntheticRehearsalEnvironmentGuard::environmentAllows(self::ALLOWED_ENVIRONMENTS)) {
+            throw new RuntimeException(self::REFUSAL_MESSAGE);
+        }
+
         $this->ensureRolesExist();
 
         $branch = Branch::firstOrCreate(
@@ -173,7 +192,8 @@ class RmeSmokeTestSeeder extends Seeder
             'Owner'
         );
 
-        $visitDate = Carbon::today()->toDateString();
+        // CG-12 — the clinical date comes from the clinical clock (Asia/Makassar).
+        $visitDate = app(ClinicalClock::class)->todayString();
 
         $clinicalVisit = ClinicVisit::firstOrCreate(
             ['visit_number' => self::VISIT_NUMBER],
