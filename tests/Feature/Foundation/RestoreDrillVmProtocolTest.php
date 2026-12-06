@@ -711,3 +711,19 @@ it('starts the QEMU unit\'s exact properties under systemd, with no socket, no i
         ->and($run->getOutput())->toContain('IOURING_DENIED errno=1')
         ->and($run->getOutput())->toContain('RUNLOCK_REFUSED errno=30');
 });
+
+it('never accepts a contract-3 manifest unless the TOC validation receives all five manifest facts (R6-B6-REOPEN-1, review 68mm M-3)', function () {
+    $code = (string) file_get_contents(base_path('scripts/restore-drill-vm.sh'));
+    preg_match_all('/^\S*.*?dms_archive_toc_validate ("\$WORK\/inspect\/toc\.txt".*?)(?:\)"| >| \|\||$)/m', $code, $calls);
+    $refusesContract3 = str_contains($code, '[ "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_CONTRACT]}" = 2 ] || refuse');
+    $argCounts = array_map(fn (string $args): int => preg_match_all('/"[^"]*"|\S+/', trim($args)), $calls[1]);
+
+    expect($calls[1])->not->toBeEmpty();
+    foreach ($argCounts as $n) {
+        // the three released arguments refuse contract 3 before the archive is read; eight carry its restrictions
+        expect($n === 8 || ($n === 3 && $refusesContract3))->toBeTrue("a validator call with {$n} arguments while contract 3 is ".($refusesContract3 ? 'refused' : 'accepted'));
+    }
+    if ($refusesContract3) {
+        expect(strpos($code, '[ "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_CONTRACT]}" = 2 ] || refuse'))->toBeLessThan(strpos($code, 'STAGE=archive_inspection'));
+    }
+});
