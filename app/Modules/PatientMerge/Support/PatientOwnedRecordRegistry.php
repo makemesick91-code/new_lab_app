@@ -47,6 +47,11 @@ final class PatientOwnedRecordRegistry
         'trx_rme_prescriptions' => ['column' => 'patient_id', 'label' => 'Resep', 'group' => 'prescriptions'],
         'trx_rme_prescription_whatsapp_deliveries' => ['column' => 'patient_id', 'label' => 'Pengiriman Resep WhatsApp', 'group' => 'prescriptions'],
         'trx_rme_visit_consents' => ['column' => 'patient_id', 'label' => 'Persetujuan Tindakan', 'group' => 'consents'],
+        // RME-PREVISIT-CONSENT-GATE-1 (68jm §5, 68jn B) — the pre-visit General Consent
+        // belongs to its patient and moves with it. Only patient_id changes: the
+        // database guard accepts that only for the merge case the transaction names,
+        // and refuses any change of the signed snapshot, signature, hashes or time.
+        'trx_rme_registration_consents' => ['column' => 'patient_id', 'label' => 'Persetujuan Umum', 'group' => 'consents'],
         // DMS memo M4.4 / M1.x, PTM PR4 (rule 242 §4.3) — a clinical photo belongs to its
         // visit's patient and moves with it; its object, hashes and void columns are
         // untouched (the model refuses any other write; merge re-points through the

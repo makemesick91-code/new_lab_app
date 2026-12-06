@@ -86,6 +86,8 @@ function p4rkRouteContract(): array
             'settings.patients.paper-card-registrations.show',
             // R-11 (Program 3), unchanged: the oversight patient route.
             'oversight.rme.patients.show',
+            // RME-PREVISIT-CONSENT-GATE-1 PR-D — the General Consent capture.
+            'rme.registration-consents.create', 'rme.registration-consents.store',
         ],
         'document' => [
             'settings.patients.documents.show', 'settings.patients.documents.destroy',
@@ -151,6 +153,8 @@ function p4rkRoutes(): array
         'patient: deactivate' => ['patch', '/settings/patients/{S}/deactivate'],
         'patient: document show' => ['get', '/settings/patients/{S}/documents/1'],
         'patient: document destroy' => ['delete', '/settings/patients/{S}/documents/1'],
+        'patient: registration consent create' => ['get', '/rme/patients/{S}/registration-consent/create'],
+        'patient: registration consent store' => ['post', '/rme/patients/{S}/registration-consent'],
         // R-18 {document}
         'document: show' => ['get', '/settings/patients/1/documents/{S}'],
         'document: destroy' => ['delete', '/settings/patients/1/documents/{S}'],

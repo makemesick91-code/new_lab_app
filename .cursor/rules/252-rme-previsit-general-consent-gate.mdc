@@ -1,0 +1,218 @@
+---
+description: RME-PREVISIT-CONSENT-GATE-1 (rule 252) — no clinical visit is registered without a valid PERSETUJUAN UMUM (General Consent) signed by the patient or guardian on the same WITA clinical day, at the registration branch, consumed by exactly one visit (policy P1). The General Consent is a separate, patient-bound document (new table, Option B); it is NOT the PTM, and rules 241 §0 and 109 §2a keep governing the PTM (clarified, not superseded; memo M1.1–M1.3 not reopened). Gate inside ClinicVisitService::create() plus a PostgreSQL guard (insert guard, insert-only link, immutable consent row), behind flag rme.previsit_consent_gate and the owner-held switch previsit_consent_gate (INACTIVE / ACTIVE / SUSPENDED). Effective rule: enforced if the flag is ON or the switch is ACTIVE; SUSPENDED refuses EVERY new visit registration (AM-1); after first activation no state allows a consent-less visit. Expiry applies only to an unused consent. Correction by visit lifecycle state with a fail-closed artefact test; patient merge is the only patient_id exception; masked identity only; no emergency or Super Admin bypass; history never backfilled. Reconciled with the PR-B/PR-C/PR-D code (integration branch, 2026-12-06); not merged, deployed or activated; OD-PVC-2 wording and the emergency SOP stay OPEN.
+globs: app/Modules/Consent/**, app/Modules/ClinicVisit/Services/ClinicVisitService.php, app/Modules/ClinicVisit/Requests/StoreClinicVisitRequest.php, app/Modules/ClinicVisit/Controllers/ClinicVisitController.php, app/Modules/PatientMerge/**, resources/views/rme/registration-consents/**, resources/views/rme/visits/**, config/rme_consent.php, config/feature_flags.php, docs/runbooks/rme-previsit-consent-gate-activation-runbook.md, docs/runbooks/rme-general-consent-capture-sop.md
+alwaysApply: false
+---
+
+# Pre-visit General Consent gate (rule 252)
+
+> **Reconciled with the code (2026-12-06).** Every class, table, column, command, option, flag key, permission and
+> SQLSTATE below is the name shipped by PR-B (schema and database guards), PR-C (domain and gate) and PR-D (UI and
+> access), as combined on the local integration branch. None of them is merged, deployed or activated. **DRAFT** remains
+> only where the owner has not decided: the OD-PVC-2 wording and the emergency SOP (§0).
+
+Sprint record: `docs/sprints/rme-previsit-consent-gate-1.md`. Operator documents:
+`docs/runbooks/rme-general-consent-capture-sop.md`, `docs/runbooks/rme-previsit-consent-gate-activation-runbook.md`.
+
+## 0. Owner decisions (CG-22)
+
+Recorded by role only. The owner's declared approval OD-PVC-APPROVE-1 rev.1, with the binding safeguards A–D and the
+amendment AM-1, was received on 2026-12-05 (WITA) through the owner's chat channel. The physical signature was not
+inspected and is not independently verified; the record states a declaration received.
+
+- **Approved:** architecture Option B, including the database guard; OD-PVC-1 validity policy P1; OD-PVC-3 to
+  OD-PVC-13 with their proposed defaults as amended by safeguards A–D and AM-1; local implementation of PR-A to PR-E.
+- **Not approved by that decision:** push, pull request, merge, dispatch, deploy, production migration, flag or switch
+  change, production UAT, activation. Each is a separate owner act. (PR-A alone later received a separate push approval.)
+- **OPEN — OD-PVC-2 (General Consent wording).** Responsibility chain: Clinic Management supplies the official
+  document → Clinical Lead reviews the wording → IT digitises the approved text → Owner approves the final version.
+  Target 2026-12-07, subject to management confirmation. Synthetic test fixtures never become clinical templates.
+- **PENDING — emergency SOP (OD-PVC-5).** A clinical and governance procedure outside the system; it must exist before
+  activation for real patients. There is no system bypass.
+
+## 1. Two documents, two lifecycles
+
+1. **PERSETUJUAN UMUM (General Consent)** — patient-bound, signed at the front desk BEFORE a visit exists, required to
+   register a visit. Template code `PERSETUJUAN_UMUM`. It contains no procedure-specific statement and **no
+   publication or promotion clause** (contract test).
+2. **PERSETUJUAN TINDAKAN MEDIS (PTM)** — unchanged. Visit-bound, signed after "Mulai Pemeriksaan", countersigned by
+   the treating doctor, clause 8/9 answers as before. Rule 241 §0 ("Mulai Pemeriksaan stays before consent") and rule
+   109 §2a (PTM signing refused in `registered`/`waiting`) **stay in force for the PTM.** This rule clarifies; it
+   supersedes neither. Memo M1.1–M1.3 are not reopened, and no PTM gate (AIR-RMC-04/06/07/54/55) changes.
+3. The two are never merged into one table, one template or one discriminator column (Options A and A' rejected).
+   Using the PTM pre-visit would make its clause 1 a false statement.
+
+## 2. Validity policy P1 (OD-PVC-1)
+
+- One fresh General Consent per clinical visit: NEW, CONTROL, continued treatment, repeat and returning visits alike.
+- Signed on the same WITA clinical day as the visit's `visit_date` (`ClinicalClock`, `Asia/Makassar`; CG-12).
+- Signed at the branch where the visit is registered; the branch comes from the server authority (`BranchContext` /
+  the online context), never from the request (CG-05).
+- Consumed by exactly one visit (partial UNIQUE on the link column); a consumed consent is never reused, including after
+  the visit is cancelled (OD-PVC-6).
+- **Expiry (safeguard S1) applies to an UNUSED consent only:** an unused consent lapses at the end of its clinical day.
+  A consent already consumed by a visit does not expire. A "valid linked consent" at "Mulai Pemeriksaan" means: linked,
+  not voided, file present and both hashes verify. It never includes a date or expiry test.
+- No exception by role, Super Admin included.
+
+## 3. Enforcement points (defence in depth)
+
+**Layer 1 — application.** Inside `ClinicVisitService::create()`, in the same `DB::transaction` as the visit insert:
+refuse `patient_mode=new` while the gate is enforced (the patient must exist first); lock the named consent row
+`FOR UPDATE`; refuse unless the consent exists, belongs to the resolved patient and the resolved branch, is not voided,
+carries a signature and `signed_at`, uses an accepted template version, was signed on the visit's clinical day, is not
+already linked, its stored signature object hashes to `signature_sha256`, and its recomputed `document_sha256` matches.
+The request may only *name* the consent; every other fact is re-derived. No role check takes part, so Super Admin
+(`Gate::before`) is bound. `ClinicVisitService::transitionStatus(waiting → in_progress)` re-asserts the linked consent
+(not voided, file and hashes verify). Any refusal throws before the insert; nothing is created.
+Block message (directive text): "Pendaftaran kunjungan tidak dapat dilakukan karena pasien belum menandatangani
+formulir persetujuan yang diwajibkan."
+
+**Layer 2 — PostgreSQL** (migration `2026_12_06_100004_install_previsit_consent_gate_guards`; same style as rule 248
+layer 1: functions pin `search_path`, not `SECURITY DEFINER`):
+- `dms_previsit_consent_insert_guard` — `BEFORE INSERT ON trx_clinic_visits`. Switch row absent or `INACTIVE`: allow.
+  `SUSPENDED`: refuse every insert, consent or not, **DMG01**. `ACTIVE`: require a linked, unvoided consent of the same
+  patient and branch signed on the visit's clinical day (`Asia/Makassar`), else **DMG02**; the consent row is
+  share-locked so a concurrent void waits and re-decides. The accepted-template check is application-only (layer 1).
+- `dms_previsit_consent_link_guard` — `BEFORE UPDATE OF registration_consent_id`: the link is insert-only, **DMG03**;
+  `BEFORE DELETE`: a visit that consumed a consent is never hard-deleted, **DMG07** (soft delete is unaffected).
+- Partial UNIQUE index `trx_clinic_visits_registration_consent_unique` on `(registration_consent_id) WHERE
+  registration_consent_id IS NOT NULL` (**23505**).
+- `dms_registration_consent_guard` on `trx_rme_registration_consents` — DELETE and TRUNCATE refused; UPDATE allowed
+  only for the void columns set once from NULL, `updated_at`, and the merge-only `patient_id` exception (§6). Every
+  other column, including one added later, is immutable: evidence refusals **DMG04**, `patient_id` refusals **DMG05**.
+- `dms_enforcement_switch_guard` on `sys_enforcement_switches` — DELETE, TRUNCATE, a key change and a return to
+  `INACTIVE` once left are refused, **DMG06** (AM-1).
+- `RegistrationConsentDatabaseRefusal` maps DMG01–DMG07 and that 23505 to Indonesian messages on
+  `registration_consent_id`; reaching one means the database caught what the service did not (a stop condition, §4).
+
+**Layer 3 — privileges** (rule 245): consent table APPEND_ONLY_WITH_COLUMNS, switch table READ_ONLY_RUNTIME. Exists in
+production only after R6-D is provisioned and verified (not authorised).
+
+**Layer 4 — detective.** Read-only `foundation:previsit-consent-gate-check`: flag/switch state, visits after activation
+with a NULL link, consent/visit patient, branch or day mismatches, hash or file failures. Exit non-zero on any finding.
+Runs in post-deploy verification and the existing monitoring surface; no new scheduler without approval.
+
+All production-reachable visit writers at `fd517f34` were enumerated: the canonical `ClinicVisitRepository::create`,
+plus three synthetic writers that PR-A refuses outside `local`/`testing`. A new visit writer must go through
+`ClinicVisitService::create()`; layer 2 catches one that does not.
+
+## 4. Enforcement switch and flag (OD-PVC-13 as amended by safeguard C and AM-1)
+
+Two controls: the risky flag `rme.previsit_consent_gate` (default OFF, read only through `FeatureFlagService`,
+environment override captured at config build; CG-08) and the owner-held row `previsit_consent_gate` in
+`sys_enforcement_switches` (state, `changed_at`, `changed_by`, `reason`, `activation_ref`), written only by the
+owner command `rme:previsit-consent-gate:enforce --state=ACTIVE|SUSPENDED --reason=<10–1000 characters>
+[--activation-ref=<owner decision>]` — a dry run by default; `--apply` also requires `--actor=<active user id>` and
+writes the row and an append-only audit row in one transaction over the owner connection `pgsql_migrate` (refused when
+that connection is not configured, except in `local`/`testing`). Exit 0 on a dry run, no change or apply; 1 on any
+refusal. The flag's environment override key is `FEATURE_RME_PREVISIT_CONSENT_GATE`. The read-only check
+`foundation:previsit-consent-gate-check [--json]` reports consistency `CONSISTENT_OFF`, `CONSISTENT_ON`, `SUSPENDED` or
+a `DRIFT_*` value, and exits 0 only with no finding.
+
+| Switch | Flag | Behaviour |
+|---|---|---|
+| `INACTIVE` (never activated) | OFF | gate off (pre-activation only) |
+| `INACTIVE` | ON | gate on in the application; database not enforcing → DRIFT, reported WATCH |
+| `ACTIVE` | ON | gate on, application and database |
+| `ACTIVE` | OFF | gate on (the application reads the switch; the database enforces) → DRIFT alert |
+| `SUSPENDED` | any | **every new clinical visit registration is refused, with or without a consent**, by the service and by the database insert guard (stop state) |
+
+- **Effective rule (never loosens on a mismatch):** the consent gate is enforced if the flag is ON **or** the switch is
+  `ACTIVE`. `SUSPENDED` overrides both and refuses all new registrations.
+- **AM-1:** after the first activation there is **no state** in which a visit can be registered without a valid
+  consent. "Rollback" of a defective gate is a stop (`SUSPENDED`); it never reopens consent-less registration. The owner
+  command does not offer a return to `INACTIVE`.
+- While `SUSPENDED`, the system registers no visits. Any clinic fallback for that period is a clinical/management
+  procedure outside the system and needs its own owner decision; it is never inferred.
+- Stop conditions (registrations stay blocked; escalate; no silent recovery): any DRIFT; any hash or file verification
+  failure; clinical evidence disk not writable; the check exits non-zero after activation; the database guard raising
+  on a path the application did not refuse (a bypass writer).
+
+## 5. Activation preconditions (owner act, never inferred)
+
+All must hold, recorded in the sprint doc: OD-PVC-2 wording approved and shipped with `wording_status=approved` and no
+draft marker; emergency SOP approved; UAT passed with dedicated test identities (rule 221, CG-13); the release deployed
+and verified (§6g signed release, rule 236); the runner's backup taken; no `registered`/`waiting` visit at any RME
+branch (the owner command refuses otherwise); R6-D status stated as-is; R6-D completed and verified with the R6 migrator
+switch `1`, plus an owner-approved procedure that runs the `--apply` as the dedicated migration OS account over
+`pgsql_migrate` (peer authentication; never the runtime user, a password or a URL), because the owner command writes only
+over that connection and refuses otherwise, for `SUSPENDED` too (runbook AP-11, AP-12, C-1…C-4); both stay true while
+the switch is `ACTIVE`, and changing the migrator switch or the role split then needs its own owner decision first.
+Order: switch → `ACTIVE`, then flag ON, then the check exits 0. Procedure:
+`docs/runbooks/rme-previsit-consent-gate-activation-runbook.md`.
+
+Historical visits (NULL link) are **never backfilled**, never altered, and never displayed as consent-compliant.
+
+## 6. Correction, revocation and patient merge (safeguards A, B; OD-PVC-6, 7, 11)
+
+- Nothing is automatic. Every correction is a supervised action (`void_rme_consents`, reason ≥ 10 characters) written
+  to the append-only audit (`sys_audit_logs`, rule 248) with consent id, visit id, state, artefact counts and actor;
+  no patient data. No clinical or financial record is deleted, edited or re-linked. There is no "replace consent"
+  action; the link is immutable (S6).
+- **Artefact test (fail closed, S5):** a visit is artefact-free only if no row of any table holding a foreign key to
+  `trx_clinic_visits` references it, read from the PostgreSQL foreign-key catalog (pattern of
+  `PatientMergeOwnershipRepository::unregisteredPatientForeignKeys()`). A foreign-key table the check does not know
+  refuses the action.
+
+| Visit state | Handling |
+|---|---|
+| no visit (consent unused) | supervisor voids; a fresh consent is signed |
+| `registered`/`waiting`, artefact-free | void (blocks "Mulai Pemeriksaan"), then a separate supervised cancel, fresh consent, new registration |
+| `registered`/`waiting`, with artefacts | cancellation refused (S4); void allowed; escalate to Supervisor RME + clinical lead; visit kept as evidence; consent-discrepancy audit event |
+| `in_progress` | void refused; discrepancy recorded; care continues under the PTM (patient may refuse, PTM clause 3) |
+| `cashier_pending` | void refused; discrepancy recorded; payment unaffected (AIR-RMC-11) |
+| `completed` / `cancelled` | void refused; discrepancy recorded; evidence preserved; owner / clinical-governance review |
+
+- **Patient merge (S3), the only `patient_id` exception:** an authorised merge or its reversal (PatientMerge case,
+  review, maker ≠ checker) may re-point `trx_rme_registration_consents.patient_id`, and only when (1) nothing but
+  `patient_id`/`updated_at` changes, (2) the transaction set `dms.patient_merge_case_id` (transaction-local; only
+  `PatientMergeExecutionService` / `PatientMergeReversalService` set it), and (3) that case is `merging` with
+  source → canonical = OLD → NEW, or `reversal_required` with canonical → source = OLD → NEW **and** the row listed in
+  the case's `moved_records` manifest, so a consent signed for the canonical patient after the merge is never
+  re-pointed. A consumed consent moves only to the patient its visit already belongs to (visits move first), else
+  DMG05. One audit row lists the moved consent ids. `document_sha256` excludes
+  `patient_id`, so verification still passes; the document shows the original signed identity snapshot plus a merge
+  note. The table is registered in `PatientOwnedRecordRegistry` (otherwise every merge fails closed).
+
+## 7. Privacy, evidence and access
+
+- **Masked identity only (CG-11, OD-PVC-10):** the identity number is masked on every General Consent screen, document,
+  print and export; no reveal control; this feature never renders the full number. The consenter identity number is
+  `$hidden` and `dontFlash`; logs carry codes and ids only. Front desk verifies identity against the physical card.
+- Signatures only through `ClinicalEvidenceStorage` (private disk), write-then-insert with discard on failure, served
+  only by a policy-checked controller with `private, no-store`; `signature_sha256` over the exact stored bytes; an
+  asset-map row so backup and restore reconcile can verify the digest.
+- `signed_at` from `ClinicalClock` at insert; no request timestamp accepted.
+- Permissions (OD-PVC-12), seeded by `PermissionSeeder`/`RoleSeeder`: `manage_registration_consents` (capture and the
+  signature image: Front Office, Admin Klinik, Supervisor RME), `view_registration_consents` (those plus Kasir and
+  Doctor: status and document only, no image — the signature route answers 403); void reuses `void_rme_consents`
+  (Supervisor RME), never by the account that signed. Policy `RmeRegistrationConsentPolicy` (`create`, `view`,
+  `viewSignature`, `void`; out of branch or patient scope → 404). Deploy order `PermissionSeeder` → `RoleSeeder` →
+  `permission:cache-reset`. PTM permissions unchanged.
+- **No bypass of any kind:** no emergency path (OD-PVC-5; `visit_type=emergency` stays unselectable), no role exception,
+  no "break glass". The gate is a service and database invariant, so it binds Super Admin.
+
+## 8. Claims limits (never claim more)
+
+- The record proves operator account, branch, device when enrolled, server time and content integrity (both hashes).
+  **A signature image does not prove who physically drew it** (CG-07); capture mitigations reduce, not remove, that gap.
+- Before R6-D is provisioned and verified, the runtime login owns the tables and could disable a trigger or rewrite the
+  switch: the database guard protects against application bugs and stray scripts, **not against a compromised
+  runtime**. The `dms.patient_merge_case_id` setting is likewise a bug guard, not an authority. Report it that way.
+- Synthetic fixtures (`PERSETUJUAN_UMUM_SINTETIS`, prefix `[SINTETIS — BUKAN TEKS KLINIS]`) live only under `tests/`
+  and are never approved wording; a test asserts no production path can load them.
+- UAT and every report: NOT RUN is never PASS; synthetic validation is never production or user acceptance.
+
+## 9. Tests and CI
+
+Test matrix T01–T53 with owning suite: `docs/sprints/rme-previsit-consent-gate-1.md` §7. All on PostgreSQL 16; focused
+runs only (Full Suite DEFERRED, CG-18); required gates green on the exact candidate SHA (CG-17). No new CI token was
+added: every suite is selected by an EXISTING literal token in **both** critical runner variants and declared in
+`config/ci_runner.php` `critical_gate_mandatory_suites` (CG-19):
+
+- `FoundationGovernance` — `tests/Feature/Foundation/FoundationGovernancePrevisitConsentGateSchemaTest.php` (B),
+  `…ServiceTest.php`, `…RegistrationTest.php`, `…CommandsTest.php` (C);
+- `PatientMerge` — `tests/Feature/PatientMerge/PatientMergeRegistrationConsentTest.php` (B);
+- `FrontOffice` — `tests/Feature/RME/FrontOfficeRegistrationConsentUiTest.php`, `…VisitPanelTest.php` (D, UI layer on
+  a test-only fake service), `…EndToEndTest.php` (integration: the real service, policy, gate and guards, no fakes).

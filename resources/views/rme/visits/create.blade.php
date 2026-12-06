@@ -12,6 +12,11 @@
         <x-ui.card>
             <form method="POST" action="{{ route('rme.visits.store') }}" class="space-y-6">
                 @csrf
+                {{-- RME-PREVISIT-CONSENT-GATE-1 PR-D — General Consent status (display only). --}}
+                @include('rme.registration-consents._visit-panel', [
+                    'panel' => $registrationConsentPanel ?? null,
+                    'available' => $registrationConsentAvailable ?? false,
+                ])
                 @include('rme.visits._form', [
                     'visit' => null,
                     'doctors' => $doctors,
@@ -23,7 +28,9 @@
                 ])
                 <div class="flex items-center justify-end gap-2 border-t border-hairline pt-5">
                     <x-ui.button variant="secondary" :href="route('rme.visits.index')">Batal</x-ui.button>
-                    <x-ui.button type="submit" variant="primary">Daftarkan</x-ui.button>
+                    {{-- Disabled only while the server reports an enforced gate without a valid
+                         consent for this patient; ClinicVisitService decides on submit. --}}
+                    <x-ui.button type="submit" variant="primary" :disabled="($registrationConsentPanel['can_register'] ?? true) === false" data-register-visit-submit>Daftarkan</x-ui.button>
                 </div>
             </form>
         </x-ui.card>

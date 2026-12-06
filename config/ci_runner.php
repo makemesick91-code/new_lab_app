@@ -1687,6 +1687,37 @@ return [
         // `FoundationGovernance` token in BOTH critical variants; declared so a
         // rename cannot drop it.
         'tests/Feature/Foundation/FoundationGovernancePaymentForeignKeyActionsTest.php',
+        // RME-PREVISIT-CONSENT-GATE-1 PR-B (68jm §2.4, 68jn B and C, 68jo AM-1):
+        // the database layer of the pre-visit General Consent gate. SUSPENDED
+        // refuses every new visit; ACTIVE requires an unvoided consent of the same
+        // patient and branch signed on the visit's WITA day; one consent, one
+        // visit; the visit link is insert-only; a consent is never deleted and its
+        // evidence never changes; patient_id moves only for the merge case the
+        // transaction names; a switch never returns to INACTIVE. A regression is
+        // silent: a visit registers without consent, or evidence is rewritten.
+        // Selected by the `FoundationGovernance` token in BOTH critical variants;
+        // declared so a rename cannot drop it.
+        'tests/Feature/Foundation/FoundationGovernancePrevisitConsentGateSchemaTest.php',
+        // The same PR: a patient merge and its reversal re-point the General
+        // Consent through the guard, keep every evidence column, and list the
+        // moved ids in the append-only audit row. Without it the new foreign key
+        // to mst_patients would refuse every merge, or a merge would fail on the
+        // guard. Selected by the `PatientMerge` token in BOTH critical variants.
+        'tests/Feature/PatientMerge/PatientMergeRegistrationConsentTest.php',
+        // RME-PREVISIT-CONSENT-GATE-1 PR-C (68jl §4.3, 68jm §1.3 and §3, 68jn A
+        // and C, 68jo AM-1 and S1): the General Consent service and the
+        // registration gate. ClinicVisitService::create() registers a visit only
+        // on a valid, unused, same-patient, same-branch, same-WITA-day consent
+        // whose file and digests verify (no role bypass, Super Admin bound);
+        // SUSPENDED refuses every registration; "Mulai Pemeriksaan" needs a linked
+        // verifying consent; one consent, one visit under two sessions; the
+        // Owner switch command and the read-only check. A regression is silent: a
+        // visit registers without consent, or a consent is used twice. Selected
+        // by the `FoundationGovernance` token in BOTH critical variants; declared
+        // so a rename cannot drop them.
+        'tests/Feature/Foundation/FoundationGovernancePrevisitConsentGateServiceTest.php',
+        'tests/Feature/Foundation/FoundationGovernancePrevisitConsentGateRegistrationTest.php',
+        'tests/Feature/Foundation/FoundationGovernancePrevisitConsentGateCommandsTest.php',
 
         // CICD-COMPOSER-CACHE-RELEASE-GATES-1 — every GitHub-hosted job that
         // runs `composer install` restores Composer's download cache first, keyed
@@ -2296,6 +2327,20 @@ return [
         // register write follow the working-branch scope; out of scope answers 404. Selected by the
         // `PatientRegisterBranchIsolation` token in BOTH critical variants.
         'tests/Feature/Patient/PatientRegisterBranchIsolationTest.php',
+        // RME-PREVISIT-CONSENT-GATE-1 PR-D (68jx §4, OD-PVC-10/12) — the General Consent screens:
+        // route permissions, 403 / out-of-branch 404, masked identity only, the exact blocked
+        // message, the Register button, nothing sensitive flashed, PTM screens byte-frozen.
+        // Selected by the existing `FrontOffice` token in BOTH critical variants.
+        'tests/Feature/RME/FrontOfficeRegistrationConsentUiTest.php',
+        'tests/Feature/RME/FrontOfficeRegistrationConsentVisitPanelTest.php',
+        // RME-PREVISIT-CONSENT-GATE-1 integration — the same screens on the REAL
+        // service, policy, gate and database guards (no fakes): capture over HTTP
+        // with masked identity, register with it at the same branch (linked); a
+        // reused, other-branch or SUSPENDED consent refused; gate off unchanged;
+        // the signature image 403 to Kasir. A regression is silent: the UI and the
+        // service drift apart while each suite stays green. Selected by the
+        // existing `FrontOffice` token in BOTH critical variants.
+        'tests/Feature/RME/FrontOfficeRegistrationConsentEndToEndTest.php',
     ],
 
     /*

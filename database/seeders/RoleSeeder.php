@@ -154,6 +154,10 @@ class RoleSeeder extends Seeder
             // signed PERSETUJUAN TINDAKAN MEDIS that gates RME payment.
             'view_rme_consents',
             'manage_rme_consents',
+            // RME-PREVISIT-CONSENT-GATE-1 (OD-PVC-12) — capture and read the pre-visit
+            // General Consent (Persetujuan Umum) at registration.
+            'manage_registration_consents',
+            'view_registration_consents',
             // Hotfix 66.2.6 — Admin Klinik may view/export/print patient reports only
             'view_rme_patient_reports',
             // SATUSEHAT-4A — limited branch-scoped remediation (patient data
@@ -320,6 +324,9 @@ class RoleSeeder extends Seeder
             // DMS memo M1.1–M1.3, PR1 (rule 241 §1) — countersign the PTM of the
             // doctor's own visit (identity, not role, is decided in the service).
             'countersign_rme_consents',
+            // RME-PREVISIT-CONSENT-GATE-1 (OD-PVC-12) — the General Consent status
+            // only (no capture, no signature image: the policy and service decide).
+            'view_registration_consents',
             // DMS-RME-COMPREHENSIVE-CLOSURE-1 memo M3.3 (rule 240 §6) — request a
             // supervised amendment of a final record; only as its doctor of record
             // or finalizer (RmeAmendmentService). Never the approve permission.
@@ -427,6 +434,9 @@ class RoleSeeder extends Seeder
             // signed PERSETUJUAN TINDAKAN MEDIS that gates RME payment.
             'view_rme_consents',
             'manage_rme_consents',
+            // RME-PREVISIT-CONSENT-GATE-1 (OD-PVC-12) — the General Consent status
+            // only (no capture, no signature image: the policy and service decide).
+            'view_registration_consents',
             // Sprint 23 Phase 23.5 — Kasir may view RME payment reports only
             'view_rme_payment_reports',
         ],
@@ -461,6 +471,10 @@ class RoleSeeder extends Seeder
             'manage_rme_billing',
             'view_rme_consents',
             'manage_rme_consents',
+            // RME-PREVISIT-CONSENT-GATE-1 (OD-PVC-12) — capture and read the pre-visit
+            // General Consent (Persetujuan Umum) at registration.
+            'manage_registration_consents',
+            'view_registration_consents',
             // --- from Admin Klinik -----------------------------------------
             'manage patients',
             // Memo M4.2 (rule 244 §5.3, plan default 2) — the no-phone exception.
@@ -610,6 +624,10 @@ class RoleSeeder extends Seeder
             'manage_rme_consents',
             // DMS-RME-COMPREHENSIVE-CLOSURE-1 (OD-5-8) — supervised consent void.
             'void_rme_consents',
+            // RME-PREVISIT-CONSENT-GATE-1 (OD-PVC-12) — capture and read the pre-visit
+            // General Consent (Persetujuan Umum) at registration.
+            'manage_registration_consents',
+            'view_registration_consents',
             // DMS-RME-COMPREHENSIVE-CLOSURE-1 memo M3.3 (rule 240 §6) — the checker of a
             // supervised amendment; never the maker (no request_rme_amendments), never
             // on a record it is the doctor of or finalized (RmeAmendmentService).

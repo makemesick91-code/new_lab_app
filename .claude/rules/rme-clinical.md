@@ -316,23 +316,24 @@ Pemeriksaan" (`cashier_pending`) → Kasir / Pembayaran, no consent check (`comp
 | `.cursor/rules/134-odontogram-pre-consent-authoring.mdc` | SUPERSEDED for writing by rule 241 §2; one authority |
 | `.cursor/rules/135-rme-authoring-ui-capability-mirror.mdc` | Controls mirror server capability |
 | `.cursor/rules/138-doctor-room-scoped-access-and-print-deny.mdc` | Doctor room isolation, print denial |
-| `.cursor/rules/173-unified-medical-record-index.mdc` | Unified native + legacy medical-record index |
-| `.cursor/rules/185-rme-visit-detail-invoice-registration-ux.mdc` | Visit detail order, invoice document, visit type |
+| `.cursor/rules/173-unified-medical-record-index.mdc` | Unified native + legacy MR index |
+| `.cursor/rules/185-rme-visit-detail-invoice-registration-ux.mdc` | Visit detail order, invoice doc, visit type |
 | `.cursor/rules/199-rme-clinic-visit-branch-authority.mdc` | Explicit-actor visit service, fail-closed reads |
 | `.cursor/rules/200-rme-active-user-patient-selection-cross-branch-control.mdc` | Active accounts, registration guard, edit allow-list |
 | `.cursor/rules/219-rme-doctor-performed-treatments.mdc` | "Tindakan Dilakukan"; "Tidak Ada Tindakan" = KONTROL ≠ NO_CHARGE |
 | `.cursor/rules/222-rme-route-key-constraint-and-failure-log-redaction.mdc` | Route keys (404, never 500); redacted failure logs |
-| `.cursor/rules/223-rme-clinical-workflow-integrity.mdc` | Locked-row decisions; mirrored controls; front office never authors |
+| `.cursor/rules/223-rme-clinical-workflow-integrity.mdc` | Locked-row decisions; mirrored controls; FO never authors |
 | `.cursor/rules/224-rme-clinical-evidence-write-integrity.mdc` | Evidence row + object one unit; canvas binding |
 | `.cursor/rules/225-rme-concurrent-first-write-and-void-staging-integrity.mdc` | Savepoint racing first writes; visit number lock |
-| `.cursor/rules/226-rme-prescription-authoring-authority-and-blade-php-pairing.mdc` | Rx writes follow authoring authority; Blade PHP pairing |
+| `.cursor/rules/226-rme-prescription-authoring-authority-and-blade-php-pairing.mdc` | Rx follows authoring authority; Blade PHP pairing |
 | `.cursor/rules/227-rme-clinical-document-read-scope-printed-identity-numbering.mdc` | Read scope; printed Rx identity; authoring allowlist; numbers |
 | `.cursor/rules/228-rme-clinical-write-authority-and-prescription-integrity.mdc` | Room scope on writes; exam start; role allowlists; Rx lock/signer |
 | `.cursor/rules/237-rme-comprehensive-closure.mdc` | Clinic-month numbers; no-store; page bounds; signed Rx; consent integrity; lease; one RM book |
-| `.cursor/rules/240-rme-finalized-record-lock-and-amendment.mdc` | Final sheet and finalized odontogram locked; supervised amendment |
-| `.cursor/rules/243-rme-doctor-encounter-scope-downloads-fields.mdc` | Doctor encounter scope (flagged), no doctor downloads, doctor-visible fields |
-| `.cursor/rules/241-rme-ptm-double-signature.mdc` | PTM countersignature (§1); both signatures gate writing (§2–§5); template v2026.2 off until approved (§6) |
+| `.cursor/rules/240-rme-finalized-record-lock-and-amendment.mdc` | Final sheet/odontogram locked; supervised amendment |
+| `.cursor/rules/243-rme-doctor-encounter-scope-downloads-fields.mdc` | Doctor encounter scope (flagged); no downloads; visible fields |
+| `.cursor/rules/241-rme-ptm-double-signature.mdc` | PTM countersign (§1); both signatures gate writing (§2–§5); v2026.2 off (§6) |
 | `.cursor/rules/242-rme-clinical-photos.mdc` | Clinical photos (flag OFF) |
+| `.cursor/rules/252-rme-previsit-general-consent-gate.mdc` | Pre-visit General Consent gate |
 
 ## History
 

@@ -241,7 +241,7 @@ it('dry-runs on PostgreSQL: executes nothing, reports the plan and that apply wo
     expect($code)->toBe(0)
         ->and($report['mode'])->toBe('dry-run')
         ->and($report['tables'])->toBeGreaterThanOrEqual(186)
-        ->and($report['classes']['APPEND_ONLY_WITH_COLUMNS'] ?? 0)->toBe(3)
+        ->and($report['classes']['APPEND_ONLY_WITH_COLUMNS'] ?? 0)->toBe(4)
         ->and($report['apply_would_refuse'])->toBeTrue()
         ->and($report['objects_to_change'])->toBe($report['tables'] + $report['sequences'])
         ->and(DB::selectOne("select count(*) as n from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relacl is not null")->n)->toBe($before);
@@ -278,7 +278,7 @@ it('lists exactly the guard triggers of the migrated schema (review round 1, fin
     sort($live);
     sort($expected);
 
-    expect($expected)->toHaveCount(22)->and($live)->toBe($expected);
+    expect($expected)->toHaveCount(29)->and($live)->toBe($expected);
 })->skip(fn () => DB::connection()->getDriverName() !== 'pgsql', 'needs PostgreSQL as the test database');
 
 it('pins exactly the guard function bodies of the migrated schema (review round 2, N4)', function () {
@@ -292,7 +292,7 @@ it('pins exactly the guard function bodies of the migrated schema (review round 
     $pinned = (array) config('runtime_privilege_classes.guard_functions');
     ksort($pinned);
 
-    expect($pinned)->toHaveCount(5)->and($live)->toBe($pinned);
+    expect($pinned)->toHaveCount(9)->and($live)->toBe($pinned);
 })->skip(fn () => DB::connection()->getDriverName() !== 'pgsql', 'needs PostgreSQL as the test database');
 
 it('is declared a critical-gate suite (CG-19)', function () {

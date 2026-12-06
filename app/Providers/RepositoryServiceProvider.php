@@ -39,10 +39,16 @@ use App\Modules\ClinicVisit\Interfaces\ClinicVisitRepositoryInterface;
 use App\Modules\ClinicVisit\Models\ClinicVisit;
 use App\Modules\ClinicVisit\Policies\ClinicVisitPolicy;
 use App\Modules\ClinicVisit\Repositories\ClinicVisitRepository;
+use App\Modules\Consent\Interfaces\RegistrationConsentServiceInterface;
+use App\Modules\Consent\Interfaces\RmeRegistrationConsentRepositoryInterface;
 use App\Modules\Consent\Interfaces\RmeVisitConsentRepositoryInterface;
+use App\Modules\Consent\Models\RmeRegistrationConsent;
 use App\Modules\Consent\Models\RmeVisitConsent;
+use App\Modules\Consent\Policies\RmeRegistrationConsentPolicy;
 use App\Modules\Consent\Policies\RmeVisitConsentPolicy;
+use App\Modules\Consent\Repositories\RmeRegistrationConsentRepository;
 use App\Modules\Consent\Repositories\RmeVisitConsentRepository;
+use App\Modules\Consent\Services\RmeRegistrationConsentService;
 use App\Modules\Delivery\Interfaces\DeliveryRepositoryInterface;
 use App\Modules\Delivery\Models\Delivery;
 use App\Modules\Delivery\Policies\DeliveryPolicy;
@@ -487,6 +493,9 @@ class RepositoryServiceProvider extends ServiceProvider
         RmePrescriptionRepositoryInterface::class => RmePrescriptionRepository::class,
         // FIX-RME-CONSENT-WORKFLOW-PRINT-UX-2 / FIX-01 — signed consent as the payment gate
         RmeVisitConsentRepositoryInterface::class => RmeVisitConsentRepository::class,
+        // RME-PREVISIT-CONSENT-GATE-1 PR-C — the pre-visit General Consent (68jx §2)
+        RmeRegistrationConsentRepositoryInterface::class => RmeRegistrationConsentRepository::class,
+        RegistrationConsentServiceInterface::class => RmeRegistrationConsentService::class,
         // DMS memo M4.4 / M1.x, PTM PR4 (rule 242) — clinical photos
         RmeClinicalPhotoRepositoryInterface::class => RmeClinicalPhotoRepository::class,
         // Sprint 66.0 — RME online context
@@ -622,6 +631,8 @@ class RepositoryServiceProvider extends ServiceProvider
         RmePrescription::class => RmePrescriptionPolicy::class,
         // FIX-RME-CONSENT-WORKFLOW-PRINT-UX-2 / FIX-01
         RmeVisitConsent::class => RmeVisitConsentPolicy::class,
+        // RME-PREVISIT-CONSENT-GATE-1 PR-C — the pre-visit General Consent
+        RmeRegistrationConsent::class => RmeRegistrationConsentPolicy::class,
         // DMS memo M4.4 / M1.x, PTM PR4 (rule 242)
         RmeClinicalPhoto::class => RmeClinicalPhotoPolicy::class,
         // Sprint 20 Phase 1.10 — RME Cashier Billing

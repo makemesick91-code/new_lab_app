@@ -266,6 +266,16 @@ return Application::configure(basePath: dirname(__DIR__))
             'owner_approval_reference',
             'patient_request_reference',
             'consenter_identity_number',
+            // RME-PREVISIT-CONSENT-GATE-1 (68jm §3 "Logs") — the General Consent
+            // signature (a PNG data URI); its signer's identity number is the
+            // `consenter_identity_number` above. A refused capture starts again
+            // from an empty canvas: a kept drawing is never re-submitted.
+            'signature',
+            // The same feature (PR-C request, I1): a guardian's basis of authority
+            // ("Dasar kewenangan wali") may name a court order or a family
+            // document; it is hashed into the immutable snapshot and never kept
+            // in the session. A refused capture asks for it again.
+            'guardian_basis',
         ]);
 
         // Rule 243 §2.10 (Existence) — for an account the encounter scope applies

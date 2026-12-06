@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Modules\Branch\Models\Branch;
 use App\Modules\Clinic\Models\Clinic;
 use App\Modules\ClinicRoom\Models\ClinicRoom;
+use App\Modules\Consent\Models\RmeRegistrationConsent;
 use App\Modules\Consent\Models\RmeVisitConsent;
 use App\Modules\Doctor\Models\Doctor;
 use App\Modules\MedicalRecord\Models\MedicalRecord;
@@ -16,12 +17,14 @@ use App\Modules\RME\Models\PatientDoctorAssignment;
 use App\Modules\RmeInvoice\Models\RmeInvoice;
 use App\Modules\Treatment\Models\Treatment;
 use Database\Factories\ClinicVisitFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use LogicException;
 
 class ClinicVisit extends Model
 {
@@ -107,7 +110,56 @@ class ClinicVisit extends Model
         'consent_signed_by_patient', 'consent_signed_by_doctor',
         'consent_verified_at', 'consent_verified_by',
         'check_in_at', 'started_at', 'completed_at', 'cancelled_at', 'created_by',
+        // RME-PREVISIT-CONSENT-GATE-1 PR-C — the General Consent the visit was
+        // registered under. Written only by ClinicVisitService::create(), after
+        // the consent was validated under its row lock; insert-only (the
+        // database link guard refuses any later change, OD-PVC-11).
+        'registration_consent_id',
     ];
+
+    /**
+     * RME-PREVISIT-CONSENT-GATE-1 PR-C (68jm OD-PVC-1 P1, PR-B risk B1) — the
+     * refusal of a HARD delete of a visit that consumed a General Consent.
+     *
+     * The link's foreign key points from the visit to the consent, so the
+     * database would let the visit row vanish, and with it the partial UNIQUE
+     * entry that makes the consent single-use: the consent would become usable
+     * a second time. A soft delete keeps the row (and the UNIQUE entry) and is
+     * unaffected. Both hard-delete paths of Eloquent are covered: an instance
+     * forceDelete() and a query forceDelete()/delete() without the soft-delete
+     * scope. A raw DB::table() delete is outside Eloquent; the database layer is
+     * the place for that (reported as an integration request for PR-B).
+     */
+    public const MESSAGE_LINKED_HARD_DELETE = 'Kunjungan yang terdaftar dengan Persetujuan Umum tidak dapat dihapus permanen.';
+
+    public function newEloquentBuilder($query): Builder
+    {
+        return new class($query) extends Builder
+        {
+            public function forceDelete()
+            {
+                // forceDelete() deletes through the base query WITHOUT the global
+                // scopes, so it is checked on exactly that query.
+                if ((clone $this->query)->whereNotNull($this->model->qualifyColumn('registration_consent_id'))->exists()) {
+                    throw new LogicException(ClinicVisit::MESSAGE_LINKED_HARD_DELETE);
+                }
+
+                return parent::forceDelete();
+            }
+
+            public function delete()
+            {
+                // With the soft-delete scope present, delete() is an UPDATE of
+                // deleted_at; only a scope-less delete() removes rows.
+                if (! isset($this->onDelete)
+                    && $this->toBase()->whereNotNull($this->model->qualifyColumn('registration_consent_id'))->exists()) {
+                    throw new LogicException(ClinicVisit::MESSAGE_LINKED_HARD_DELETE);
+                }
+
+                return parent::delete();
+            }
+        };
+    }
 
     protected function casts(): array
     {
@@ -130,12 +182,19 @@ class ClinicVisit extends Model
             'consent_signed_by_doctor' => 'boolean',
             'consent_verified_at' => 'datetime',
             'consent_verified_by' => 'integer',
+            'registration_consent_id' => 'integer',
         ];
     }
 
     public function consentVerifier(): BelongsTo
     {
         return $this->belongsTo(User::class, 'consent_verified_by');
+    }
+
+    /** RME-PREVISIT-CONSENT-GATE-1 PR-C — the General Consent this visit consumed (null before the gate). */
+    public function registrationConsent(): BelongsTo
+    {
+        return $this->belongsTo(RmeRegistrationConsent::class, 'registration_consent_id');
     }
 
     /**

@@ -181,4 +181,65 @@ $registry['candidate_templates'] = [
     ]),
 ];
 
+/*
+|--------------------------------------------------------------------------
+| PERSETUJUAN UMUM — the pre-visit General Consent (RME-PREVISIT-CONSENT-GATE-1)
+|--------------------------------------------------------------------------
+|
+| A separate legal document from the PTM above (68jl §4, 68jm OD-PVC-3): signed
+| at registration, before a visit exists, patient- and branch-bound, consumed by
+| exactly one visit on the same WITA clinical day (validity policy P1).
+| RmeRegistrationConsentService reads ONLY these keys; nothing here changes the
+| PTM forms, their versions or their flag.
+|
+| `registration_template` is the one form the server offers (the request never
+| chooses it). `registration_templates` holds its definition. Contract (68jm
+| §4.1): code, version, title, wording_status (pending|approved), clauses
+| (ordered, non-empty), declaration, signature_labels, location,
+| minimum_signer_age. Forbidden keys (a contract test fails on them):
+| documentation_clause, publication_clause, medical_action and any YA/TIDAK
+| answer — a General Consent asks no clinical-documentation or publication
+| question.
+|
+| The wording is OPEN (OD-PVC-2): clinic management supplies the official text,
+| the clinical lead reviews it, IT digitises it and the Owner approves it. Until
+| then the form ships `wording_status` = `pending` with the draft marker as its
+| only text, so it can never be signed and the gate can never be activated
+| (fail closed: wording approved AND no draft marker in any text). A synthetic
+| test fixture exists only under tests/; it is never a clinical template.
+|
+| `registration_relationships` adds `wali` (a legal guardian, who must state the
+| basis of their authority) to the printed form's list (OD-PVC-4). A patient
+| under `minimum_signer_age` on the signing day never signs `self`; a patient
+| without a recorded date of birth signs nothing until it is recorded.
+|
+| Signatures are clinical evidence: ClinicalEvidenceStorage only, under
+| `registration_signature_directory`, never a public URL (68jm §3).
+*/
+$registry['registration_template'] = 'PERSETUJUAN_UMUM';
+
+$registry['registration_signature_directory'] = 'registration-consents';
+
+$registry['registration_relationships'] = $registry['relationships'] + [
+    'wali' => 'Wali',
+];
+
+$registry['registration_templates'] = [
+    'PERSETUJUAN_UMUM' => [
+        'code' => 'PERSETUJUAN_UMUM',
+        'version' => 'pending-1',
+        'title' => 'PERSETUJUAN UMUM',
+        'wording_status' => 'pending',
+        'clauses' => [
+            1 => $registry['draft_marker'],
+        ],
+        'declaration' => $registry['draft_marker'],
+        'signature_labels' => [
+            'consenter' => $registry['draft_marker'],
+        ],
+        'location' => null,
+        'minimum_signer_age' => 18,
+    ],
+];
+
 return $registry;

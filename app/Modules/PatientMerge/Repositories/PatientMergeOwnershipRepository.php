@@ -18,6 +18,9 @@ use InvalidArgumentException;
 
 class PatientMergeOwnershipRepository implements PatientMergeOwnershipRepositoryInterface
 {
+    /** Read by the dms_registration_consent_guard trigger (68jn B). */
+    public const MERGE_CASE_SETTING = 'dms.patient_merge_case_id';
+
     /** Child tables reached through a parent the canonical patient owns. */
     public const CHILD_TABLES = [
         'trx_odontograms' => ['clinic_visit_id', 'trx_clinic_visits'],
@@ -410,6 +413,31 @@ class PatientMergeOwnershipRepository implements PatientMergeOwnershipRepository
         }
 
         return $references;
+    }
+
+    public function authorizeMergeCaseRepointing(?int $caseId): void
+    {
+        if (DB::getDriverName() !== 'pgsql') {
+            return;
+        }
+
+        // Transaction-local (is_local = true, the same as SET LOCAL): the setting
+        // ends with the transaction, or with the savepoint it was set in if that
+        // rolls back. Outside a transaction it would not outlive the statement.
+        DB::select("SELECT set_config('".self::MERGE_CASE_SETTING."', ?, true)", [$caseId === null ? '' : (string) $caseId]);
+    }
+
+    public function visitsLinkedToRegistrationConsents(array $consentIds): array
+    {
+        $visits = [];
+
+        foreach (array_chunk(array_values(array_map('intval', $consentIds)), 500) as $chunk) {
+            foreach (DB::table('trx_clinic_visits')->whereIn('registration_consent_id', $chunk)->orderBy('id')->pluck('id') as $id) {
+                $visits[] = (int) $id;
+            }
+        }
+
+        return $visits;
     }
 
     private function assertRegistered(string $table, string $column): void
