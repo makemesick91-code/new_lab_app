@@ -541,3 +541,25 @@ it('pins the guest default-privilege digest query the host model mirrors (67b §
         ->and($sql)->toStartWith('SELECT ')
         ->and($sql)->not->toMatch('/\b(INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|GRANT)\b/');
 });
+
+it('refuses a repeated dump id, which pg_restore -L would use to pull an excluded entry back in (68mm M-2)', function (string $fixture, array $m, string $line) {
+    $file = rdgaTemp((string) file_get_contents(rdgaFx($fixture.'.toc')).$line."\n");
+    $run = rdgaLib('dms_archive_toc_validate "$F" "$R" "$E" "$RT" "$OW" "$DO" "$GO" "$C"', ['F' => $file, 'R' => $m[0], 'E' => $m[6] ?? '', 'RT' => $m[1], 'OW' => $m[2], 'DO' => $m[3], 'GO' => $m[4], 'C' => $m[5]]);
+    unlink($file);
+
+    expect($run['exit'])->toBe(1, $run['out'])
+        ->and($run['out'])->toMatch('/dump id \d+ appears twice/');
+})->with([
+    'a COMMENT line carrying a DEFAULT ACL entry\'s id' => ['preshape', RDGA_PRE, '2043; 0 0 COMMENT public TABLE items app_runtime'],
+    'a COMMENT line carrying the SCHEMA entry\'s id' => ['preshape', RDGA_PRE, '5; 0 0 COMMENT public TABLE items app_runtime'],
+    'a second DEFAULT ACL line with an accepted entry\'s id' => ['preshape-in', RDGA_PRE, '2043; 826 16999 DEFAULT ACL - DEFAULT PRIVILEGES FOR TABLES app_runtime'],
+    // the released EXTENSION exclusion (P4P-1(b)) is hardened the same way
+    'an ACL line carrying an extension entry\'s id' => ['pgstat', ['app_runtime', 'app_runtime', 'none', 'none', 'none', '2', 'pg_stat_statements'], '2; 0 0 ACL public TABLE items app_runtime'],
+]);
+
+it('keeps every committed fixture listing free of repeated dump ids (pg_dump never repeats one)', function () {
+    foreach (glob(base_path('tests/Fixtures/restore-drill/*.toc')) as $toc) {
+        $ids = array_map(fn (string $l): string => explode(';', $l)[0], array_filter(explode("\n", (string) file_get_contents($toc)), fn (string $l): bool => $l !== '' && $l[0] !== ';'));
+        expect(count($ids))->toBe(count(array_unique($ids)), basename($toc));
+    }
+});
