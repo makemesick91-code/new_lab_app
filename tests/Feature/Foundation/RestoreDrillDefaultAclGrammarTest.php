@@ -289,7 +289,30 @@ it('refuses malformed manifest facts instead of widening the grammar', function 
     'a list role outside ROLES' => ['"app_runtime fixture_su" "" app_runtime none ghost none 3', 'is not one of the manifest roles'],
     'contract 2 with a list' => ['"app_runtime fixture_su" "" app_runtime none fixture_su none 2', 'a contract-2 manifest has no DEFAULT_ACL_ONLY or GRANT_ONLY roles'],
     'an unknown contract' => ['"app_runtime fixture_su" "" app_runtime none fixture_su none 4', 'unsupported manifest contract'],
+    // 68mm M-1: an empty fact is malformed, never read as none
+    'an empty runtime role' => ['"app_runtime fixture_su" "" "" none fixture_su none 3', 'the runtime role is not one of the manifest roles'],
+    'an empty R6 owner role' => ['"app_runtime fixture_su" "" app_runtime "" fixture_su none 3', 'the R6 owner role fact is empty or malformed'],
+    'an empty DEFAULT_ACL_ONLY list' => ['"app_runtime fixture_su" "" app_runtime none "" none 3', 'the DEFAULT_ACL_ONLY roles fact is empty or malformed'],
+    'an empty GRANT_ONLY list' => ['"app_runtime fixture_su" "" app_runtime none fixture_su "" 3', 'the GRANT_ONLY roles fact is empty or malformed'],
+    'an empty contract' => ['"app_runtime fixture_su" "" app_runtime none fixture_su none ""', 'unsupported manifest contract'],
+    'a padded list' => ['"app_runtime fixture_su" "" app_runtime none " fixture_su" none 3', 'the DEFAULT_ACL_ONLY roles fact is empty or malformed'],
+    'a glob in a list' => ['"app_runtime fixture_su" "" app_runtime none "*" none 3', 'the DEFAULT_ACL_ONLY roles fact is empty or malformed'],
 ]);
+
+it('never reads an empty DEFAULT_ACL_ONLY, GRANT_ONLY or R6 owner fact as none, so R-T15, R-T17 and R-T20 always hold (68mm M-1)', function () {
+    $toc = (string) file_get_contents(rdgaFx('preshape.toc'))."9001; 1255 99001 FUNCTION public planted() fixture_su\n";
+    $file = rdgaTemp($toc);
+    $named = rdgaLib('dms_archive_toc_validate "$F" "app_runtime fixture_su" "" app_runtime none fixture_su none 3', ['F' => $file]);
+    $empty = rdgaLib('dms_archive_toc_validate "$F" "app_runtime fixture_su" "" app_runtime none "" none 3', ['F' => $file]);
+    unlink($file);
+    $owners = rdgaLib('dms_archive_toc_validate "$FX/preshape.toc" "app_runtime fixture_su" "" app_runtime none fixture_su none 3 > /dev/null; dms_archive_owner_set_result "app_runtime fixture_su" ""');
+    $parse = rdgaLib('dms_archive_defacl_parse /nonexistent "app_runtime fixture_su" ""');
+
+    expect($named['exit'])->toBe(1)->and($named['out'])->toContain('(R-T15)')
+        ->and($empty['exit'])->toBe(1)->and($empty['out'])->toContain('the DEFAULT_ACL_ONLY roles fact is empty or malformed')
+        ->and($owners['exit'])->toBe(1)->and($owners['out'])->toContain('the GRANT_ONLY roles fact is empty or malformed')
+        ->and($parse['exit'])->toBe(1)->and($parse['out'])->toContain('the DEFAULT_ACL_ONLY roles fact is empty or malformed');
+});
 
 it('registers the new SCHEMA and DEFAULT ACL owners with every other owner, so the host P5 check sees them (AC-13; 68k drift D-13)', function () {
     // The orchestrator's P5 refusal (restore-drill-vm.sh, STAGE=archive_p5) reads DMS_ARCHIVE_OWNERS[<runtime>].
