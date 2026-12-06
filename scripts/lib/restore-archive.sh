@@ -642,7 +642,9 @@ _dms_archive_defacl_entry() {
     forrole="${BASH_REMATCH[1]}"; inclause="${BASH_REMATCH[2]}"; insch="${BASH_REMATCH[3]}"; privs="${BASH_REMATCH[4]}"
     ontype="${BASH_REMATCH[5]}"; grantee="${BASH_REMATCH[6]}"; extra="${BASH_REMATCH[7]}"
     [ -z "$extra" ] || { _dms_archive_fail "entry ${id}: WITH GRANT OPTION (S-1)"; return 1; }
-    [ "$grantee" != PUBLIC ] || { _dms_archive_fail "entry ${id}: a grant to PUBLIC (S-2)"; return 1; }
+    # Unquoted, public is PUBLIC in any letter case (68mm L-1); the role keywords are never a grantee either.
+    case "${grantee,,}" in public) _dms_archive_fail "entry ${id}: a grant to PUBLIC (S-2)"; return 1 ;; esac
+    case "$grantee" in none | current_user | session_user | current_role) _dms_archive_fail "entry ${id}: a role keyword as the grantee (S-9)"; return 1 ;; esac
     [[ "$forrole" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] && [[ "$grantee" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { _dms_archive_fail "entry ${id}: a role name that is not a plain lowercase identifier (S-9)"; return 1; }
     [ "$forrole" = "$owner" ] || { _dms_archive_fail "entry ${id}: FOR ROLE differs from the listing's owner (S-6)"; return 1; }
     if [ "$schema" = public ]; then
