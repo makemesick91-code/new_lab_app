@@ -207,8 +207,33 @@ it('refuses a revoked manifest, or one issued before the revocation list\'s not-
     ];
 });
 
-/** The facts the orchestrator verifies on the host (restore-evidence.sh), for a development install. */
-const RDME_HOST_VERIFIED = 'backup_sha256,archive_custom_format,manifest_signature,manifest_not_revoked,archive_toc,owners,extensions,per_table_counts,catalog_shape,image_sha256,no_nic_by_construction,limits,env_contract,env_compatibility';
+/** The facts the orchestrator verifies on the host (restore-evidence.sh), for a development install (evidence contract 6). */
+const RDME_HOST_VERIFIED = 'backup_sha256,archive_custom_format,manifest_signature,manifest_not_revoked,archive_toc,owners,extensions,per_table_counts,catalog_shape,image_sha256,no_nic_by_construction,limits,env_contract,env_compatibility,toc_listing,owner_set,data_size';
+
+/**
+ * Evidence contract 6 (R6-B6-REOPEN-1): the full EXPECTED value list, with the three TOC facts and the expected fidelity
+ * facts. data_bytes=64 with the requests' BACKUP_BYTES=4304 gives the D6 working space 256 MiB (fits).
+ */
+function rdmeExpected(array $over = []): string
+{
+    $h = str_repeat('a', 64);
+
+    return collect(array_merge([
+        'tables' => '2', 'rows' => '6', 'per_table_digest' => $h, 'catalog_shape' => '1:2:0:2:0:0:1', 'env_contract' => str_repeat('c', 64), 'env' => str_repeat('e', 64),
+        'toc_sha256' => str_repeat('1', 64), 'pg_restore_version' => '16.15', 'toc_owners' => 'equal', 'toc_owners_sha256' => str_repeat('2', 64), 'toc_owners_missing' => '0',
+        'data_bytes' => '64', 'd6_working_mib' => '256', 'd6_fits' => 'yes', 'schema_owner_sha256' => str_repeat('3', 64), 'default_acl' => str_repeat('4', 64),
+        'defacl_only_owned' => '0', 'grant_only_owned' => '0',
+    ], $over))->map(fn (string $v, string $k): string => "{$k}={$v}")->implode(',');
+}
+
+/** Evidence contract 6: the guest's assertion, equal to rdmeExpected() wherever a GO needs equality. */
+function rdmeGuest(string $replace = '', string $with = ''): string
+{
+    $g = 'restore=ok,tables=2,per_table_digest='.str_repeat('a', 64).',catalog_shape=1:2:0:2:0:0:1,user_code=0,user_code_executed=0,fidelity=0:2:1:0,vm_ifaces=lo,env='.str_repeat('e', 64)
+        .',schema_owner_sha256='.str_repeat('3', 64).',default_acl='.str_repeat('4', 64).',defacl_only_owned=0,grant_only_owned=0';
+
+    return $replace === '' ? $g : str_replace($replace, $with, $g);
+}
 
 /** This host's name as the orchestrator and the signer write it. */
 function rdmeHost(): string
@@ -239,8 +264,9 @@ function rdmeRequest(array $over = []): string
         'DMS_DRILL_EVIDENCE_LIMITS' => 'vcpu=1,memory_mib=2048,disk_gib=10,minutes=30,tasks=64',
         'DMS_DRILL_EVIDENCE_HOST_VERIFIED' => RDME_HOST_VERIFIED,
         // F3 (contract 5): the environment contract and digest expected; the guest's environment digest equal to it.
-        'DMS_DRILL_EVIDENCE_EXPECTED' => 'tables=2,rows=6,per_table_digest='.$h.',catalog_shape=1:2:0:2:0:0:1,env_contract='.str_repeat('c', 64).',env='.str_repeat('e', 64),
-        'DMS_DRILL_EVIDENCE_GUEST_ASSERTED' => 'restore=ok,tables=2,per_table_digest='.$h.',catalog_shape=1:2:0:2:0:0:1,user_code=0,user_code_executed=0,fidelity=0:2:1:0,vm_ifaces=lo,env='.str_repeat('e', 64),
+        // Evidence contract 6: plus the three TOC facts and the fidelity facts (R6-B6-REOPEN-1).
+        'DMS_DRILL_EVIDENCE_EXPECTED' => rdmeExpected(),
+        'DMS_DRILL_EVIDENCE_GUEST_ASSERTED' => rdmeGuest(),
         'DMS_DRILL_EVIDENCE_DECISION' => 'GO',
     ], $over);
 
@@ -310,7 +336,7 @@ it('publishes signed, chained records atomically and keeps an independent head l
     expect($run['exit'])->toBe(0, $run['out'])
         ->and($run['out'])->toStartWith('VERIFIED 3 head=')
         ->and($entries)->toBe(['000001', '000002', '000003'])
-        ->and($first)->toContain("DMS_DRILL_EVIDENCE_CONTRACT=5\nDMS_DRILL_EVIDENCE_SEQ=000001\nDMS_DRILL_EVIDENCE_PREV_SHA256=genesis\n")
+        ->and($first)->toContain("DMS_DRILL_EVIDENCE_CONTRACT=6\nDMS_DRILL_EVIDENCE_SEQ=000001\nDMS_DRILL_EVIDENCE_PREV_SHA256=genesis\n")
         ->and($first)->toContain("DMS_DRILL_EVIDENCE_SIGNER=drill-host@dms\nDMS_DRILL_EVIDENCE_CALLER=operator\nDMS_DRILL_EVIDENCE_INSTALL=unverified:development\nDMS_DRILL_EVIDENCE_STORE_ID=0123456789abcdef0123456789abcdef\n")
         ->and($second)->toContain('DMS_DRILL_EVIDENCE_PREV_SHA256='.hash('sha256', $first)."\n")
         ->and(substr_count($head, "\n"))->toBe(3)
@@ -503,7 +529,7 @@ it('never signs a contradictory or invented record: the signer checks the reques
         ->and($entries)->toBe([]);
 })->with(function () {
     $h = str_repeat('a', 64);
-    $guest = fn (string $replace, string $with) => str_replace($replace, $with, 'restore=ok,tables=2,per_table_digest='.$h.',catalog_shape=1:2:0:2:0:0:1,user_code=0,user_code_executed=0,fidelity=0:2:1:0,vm_ifaces=lo,env='.str_repeat('e', 64));
+    $guest = fn (string $replace, string $with) => rdmeGuest($replace, $with);
 
     return [
         'GO whose guest digest differs' => [['DMS_DRILL_EVIDENCE_GUEST_ASSERTED' => $guest('per_table_digest='.$h, 'per_table_digest='.str_repeat('b', 64))], 'guest per_table_digest differs'],
@@ -521,7 +547,8 @@ it('never signs a contradictory or invented record: the signer checks the reques
         'completed before it started' => [['DMS_DRILL_EVIDENCE_STARTED_AT' => '2030-01-01T00:00:00Z', 'DMS_DRILL_EVIDENCE_COMPLETED_AT' => '2001-01-01T00:00:00Z'], 'out of order'],
         'a drill from long ago' => [['DMS_DRILL_EVIDENCE_STARTED_AT' => '2001-01-01T00:00:00Z', 'DMS_DRILL_EVIDENCE_COMPLETED_AT' => '2001-01-01T00:10:00Z'], 'out of order or not recent'],
         'a duplicated, contradictory guest key (P5-3)' => [['DMS_DRILL_EVIDENCE_GUEST_ASSERTED' => $guest('vm_ifaces=lo', 'vm_ifaces=lo,restore=failed,user_code=7')], 'GUEST_ASSERTED is not the fixed key list'],
-        'an extra expected key (P5-3)' => [['DMS_DRILL_EVIDENCE_EXPECTED' => 'tables=2,rows=6,per_table_digest='.$h.',catalog_shape=1:2:0:2:0:0:1,tables=999'], 'EXPECTED is not the fixed key list'],
+        'an extra expected key (P5-3)' => [['DMS_DRILL_EVIDENCE_EXPECTED' => rdmeExpected().',tables=999'], 'EXPECTED is not the contract-6 value list'],
+        'a contract-5 expectation in a GO (contract 6)' => [['DMS_DRILL_EVIDENCE_EXPECTED' => 'tables=2,rows=6,per_table_digest='.$h.',catalog_shape=1:2:0:2:0:0:1,env_contract='.str_repeat('c', 64).',env='.str_repeat('e', 64)], 'EXPECTED is not the contract-6 value list'],
     ];
 });
 
@@ -530,7 +557,7 @@ it('still records a FAIL whose guest facts differ from the expectation: a failur
     mkdir("{$dir}/store", 0700);
     rdmeSignerConf($dir);
     $signerPath = rdmeInstallSigner();
-    $run = rdmeSignRun($dir, $signerPath, rdmeRequest(['DMS_DRILL_EVIDENCE_DECISION' => 'FAIL:per_table_rows_mismatch', 'DMS_DRILL_EVIDENCE_GUEST_ASSERTED' => 'restore=ok,tables=1,per_table_digest='.str_repeat('b', 64).',catalog_shape=1:1:0:1:0:0:1,user_code=0,user_code_executed=0,fidelity=0:1:1:0,vm_ifaces=lo,env='.str_repeat('e', 64)]));
+    $run = rdmeSignRun($dir, $signerPath, rdmeRequest(['DMS_DRILL_EVIDENCE_DECISION' => 'FAIL:per_table_rows_mismatch', 'DMS_DRILL_EVIDENCE_GUEST_ASSERTED' => rdmeGuest('tables=2,per_table_digest='.str_repeat('a', 64).',catalog_shape=1:2:0:2:0:0:1', 'tables=1,per_table_digest='.str_repeat('b', 64).',catalog_shape=1:1:0:1:0:0:1')]));
     rdmeCleanup($dir);
     rdmeCleanup(dirname($signerPath, 2));
 
@@ -593,12 +620,17 @@ it('publishes the head log atomically and removes a crashed staging directory un
         ->and($evidence)->toContain('sync -- "$store"');
 });
 
-/** A refused or aborted drill's request: no host-verified facts, no guest facts, `none` for what was never known. */
+/**
+ * A refused or aborted drill's request: no host-verified facts, no guest facts, `none` for what was never known; under
+ * evidence contract 6, a refusal before archive_size marks each TOC fact NOT_REACHED at its own stage.
+ */
 function rdmeRefusal(string $decision, array $over = []): string
 {
+    $m = 'NOT_REACHED:'.substr($decision, (int) strpos($decision, ':') + 1);
+
     return rdmeRequest(array_merge([
         'DMS_DRILL_EVIDENCE_MANIFEST_ID' => 'none', 'DMS_DRILL_EVIDENCE_MANIFEST_SHA256' => 'none', 'DMS_DRILL_EVIDENCE_IMAGE_SHA256' => 'none',
-        'DMS_DRILL_EVIDENCE_BACKUP_BYTES' => '0', 'DMS_DRILL_EVIDENCE_HOST_VERIFIED' => 'none', 'DMS_DRILL_EVIDENCE_EXPECTED' => 'none',
+        'DMS_DRILL_EVIDENCE_BACKUP_BYTES' => '0', 'DMS_DRILL_EVIDENCE_HOST_VERIFIED' => 'none', 'DMS_DRILL_EVIDENCE_EXPECTED' => "toc_listing={$m},owner_set={$m},data_size={$m}",
         'DMS_DRILL_EVIDENCE_GUEST_ASSERTED' => 'none', 'DMS_DRILL_EVIDENCE_DECISION' => $decision,
     ], $over));
 }
@@ -624,10 +656,11 @@ it('records refused and aborted drills as signed non-GO events, asserting nothin
 
     return [
         'a refusal at the manifest stage' => [rdmeRefusal('REFUSED:manifest'), 0, 'RECORD 000002 '],
-        'an abort during the VM' => [rdmeRefusal('ABORTED:vm', ['DMS_DRILL_EVIDENCE_IMAGE_SHA256' => $h, 'DMS_DRILL_EVIDENCE_EXPECTED' => 'tables=2,rows=6,per_table_digest='.$h.',catalog_shape=1:2:0:2:0:0:1,env_contract='.str_repeat('c', 64).',env='.str_repeat('e', 64)]), 0, 'RECORD 000002 '],
+        // Evidence contract 6: after the collection point an abort in the VM carries the three facts' values.
+        'an abort during the VM' => [rdmeRefusal('ABORTED:vm', ['DMS_DRILL_EVIDENCE_IMAGE_SHA256' => $h, 'DMS_DRILL_EVIDENCE_BACKUP_BYTES' => '4304', 'DMS_DRILL_EVIDENCE_EXPECTED' => rdmeExpected()]), 0, 'RECORD 000002 '],
         'a refusal that claims host-verified facts' => [rdmeRefusal('REFUSED:manifest', ['DMS_DRILL_EVIDENCE_HOST_VERIFIED' => RDME_HOST_VERIFIED]), 1, 'claims host-verified facts'],
         'an abort that carries guest facts' => [rdmeRefusal('ABORTED:vm', ['DMS_DRILL_EVIDENCE_GUEST_ASSERTED' => 'restore=ok,tables=2,per_table_digest='.$h.',catalog_shape=1:2:0:2:0:0:1,user_code=0,user_code_executed=0,fidelity=0:2:1:0,vm_ifaces=lo']), 1, 'carries guest facts'],
-        'a refusal naming an image the signer does not pin' => [rdmeRefusal('REFUSED:vm', ['DMS_DRILL_EVIDENCE_IMAGE_SHA256' => str_repeat('c', 64)]), 1, 'is not a drill image pinned'],
+        'a refusal naming an image the signer does not pin' => [rdmeRefusal('REFUSED:manifest', ['DMS_DRILL_EVIDENCE_IMAGE_SHA256' => str_repeat('c', 64)]), 1, 'is not a drill image pinned'],
         'a GO without a manifest' => [rdmeRequest(['DMS_DRILL_EVIDENCE_MANIFEST_SHA256' => 'none']), 1, 'a GO record without MANIFEST_SHA256'],
         'a FAIL without an image' => [rdmeRequest(['DMS_DRILL_EVIDENCE_DECISION' => 'FAIL:vm_exit_1', 'DMS_DRILL_EVIDENCE_IMAGE_SHA256' => 'none']), 1, 'a FAIL record without IMAGE_SHA256'],
     ];
@@ -760,6 +793,8 @@ it('binds every outcome to the newest open start, refuses a closed run, and clos
         ->and($startC['out'])->toContain("closed {$b} as 000004")
         ->and($closed)->toContain("DMS_DRILL_EVIDENCE_RUN_ID={$b}\n")
         ->and($closed)->toContain("DMS_DRILL_EVIDENCE_DECISION=ABORTED:unclosed\n")
+        // MK-3 (evidence contract 6): the signer marks each TOC fact of the unclosed run UNAVAILABLE at its own stage.
+        ->and($closed)->toContain("DMS_DRILL_EVIDENCE_EXPECTED=toc_listing=UNAVAILABLE:unclosed,owner_set=UNAVAILABLE:unclosed,data_size=UNAVAILABLE:unclosed\n")
         ->and($lateB['out'])->toContain('has no open STARTED record')
         ->and($verify['out'])->toStartWith('VERIFIED 5 ');
 });
@@ -798,17 +833,20 @@ it('re-checks every record at verification: consistency, one store id, a witness
 
 it('accepts the longest guest list the orchestrator can build, and a FAIL from a VM that asserted nothing (R6A-4, R6C-4)', function () {
     $h = str_repeat('a', 64);
-    $long = 'restore='.str_repeat('a', 20).',tables='.str_repeat('9', 12).',per_table_digest='.$h.',catalog_shape='.str_repeat('1:', 40).',user_code='.str_repeat('0', 12).',user_code_executed='.str_repeat('0', 12).',fidelity='.str_repeat('1:', 20).',vm_ifaces='.str_repeat('a', 40);
+    $long = 'restore='.str_repeat('a', 20).',tables='.str_repeat('9', 12).',per_table_digest='.$h.',catalog_shape='.str_repeat('1:', 40).',user_code='.str_repeat('0', 12).',user_code_executed='.str_repeat('0', 12).',fidelity='.str_repeat('1:', 20).',vm_ifaces='.str_repeat('a', 40)
+        .',env=invalid,schema_owner_sha256='.$h.',default_acl='.$h.',defacl_only_owned='.str_repeat('9', 12).',grant_only_owned='.str_repeat('9', 12);
     $q1 = tempnam(sys_get_temp_dir(), 'rdq');
     $q2 = tempnam(sys_get_temp_dir(), 'rdq');
-    file_put_contents($q1, rdmeRequest(['DMS_DRILL_EVIDENCE_DECISION' => 'FAIL:profile_not_attested', 'DMS_DRILL_EVIDENCE_GUEST_ASSERTED' => substr($long, 0, 380)]));
+    file_put_contents($q1, rdmeRequest(['DMS_DRILL_EVIDENCE_DECISION' => 'FAIL:profile_not_attested', 'DMS_DRILL_EVIDENCE_GUEST_ASSERTED' => $long]));
     file_put_contents($q2, rdmeRequest(['DMS_DRILL_EVIDENCE_DECISION' => 'FAIL:vm_output_unreadable', 'DMS_DRILL_EVIDENCE_GUEST_ASSERTED' => 'none']));
-    $long1 = rdmeSh('dms_evidence_request_parse "$Q" && echo PARSED', ['Q' => $q1]);
+    // Evidence contract 6: the longest guest list grows by its four fidelity keys and still fits the 1024 cap (IF-37).
+    $long1 = rdmeSh('dms_evidence_request_parse "$Q" && echo PARSED && dms_evidence_request_policy "$H" "$I" "$(date -u +%s)" && echo ALLOWED', ['Q' => $q1, 'H' => rdmeHost(), 'I' => $h]);
     $none = rdmeSh('dms_evidence_request_parse "$Q" && dms_evidence_request_policy "$H" "$I" "$(date -u +%s)" && echo ALLOWED', ['Q' => $q2, 'H' => rdmeHost(), 'I' => $h]);
     @unlink($q1);
     @unlink($q2);
 
-    expect(strlen(substr($long, 0, 380)))->toBeGreaterThan(300)
+    expect(strlen($long))->toBeGreaterThan(600)->toBeLessThanOrEqual(1024)
         ->and($long1['out'])->toContain('PARSED')
+        ->and($long1['out'])->toContain('ALLOWED')
         ->and($none['out'])->toContain('ALLOWED');
 });
