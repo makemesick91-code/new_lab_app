@@ -69,7 +69,7 @@ _dms_archive_fail() { echo "archive: $*"; return 1; }
 dms_archive_toc_validate() {
   local toc="${1:?toc}" owners=" ${2-} " exts=" ${3-} " line n=0 rest type schema tagowner tag owner t catid dumpid
   local runtime="${4-}" r6owner="${5:-none}" defonly=" ${6:-none} " grantonly=" ${7:-none} " contract="${8-2}" w
-  local -A tables=() datas=() shape=() extset=() defacl_keys=()
+  local -A tables=() datas=() shape=() extset=() defacl_keys=() dumpids=()
   local schema_lines=0 defacl_lines=0
   DMS_ARCHIVE_DATA_TABLES=()
   DMS_ARCHIVE_OWNERS=()
@@ -107,6 +107,11 @@ dms_archive_toc_validate() {
     dumpid="${BASH_REMATCH[1]}"
     catid="${BASH_REMATCH[2]}"
     rest="${BASH_REMATCH[3]}"
+    # 68mm M-2: pg_restore -L selects entries by dump id, and keeps EVERY entry whose id is listed. pg_dump never
+    # repeats an id; an archive that does could pull an excluded entry (a DEFAULT ACL text, an extension's script)
+    # back into a restore list through another line carrying the same id. Every id is therefore unique.
+    [ -z "${dumpids[$dumpid]:-}" ] || { _dms_archive_fail "TOC line ${n}: dump id ${dumpid} appears twice (an entry would be selected through another line)"; return 1; }
+    dumpids[$dumpid]=1
     [[ "$rest" =~ ^[[:print:]]+$ ]] || { _dms_archive_fail "TOC line ${n} is not printable"; return 1; }
     # R6-B6-REOPEN-1: SCHEMA and DEFAULT ACL entries never reach the generic split below (a last-space split would read
     # `public x <role>` as owner <role>, 67b §2.1); each is accepted only in its exact whole-line form.
