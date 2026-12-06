@@ -21,8 +21,11 @@ DMS_RESTORE_ARCHIVE_LOADED=1
 # list is a reviewed code change, never configuration.
 # Multi-word types come first: they are matched as prefixes of the listing line.
 DMS_ARCHIVE_ALLOWED_TYPES=("SEQUENCE OWNED BY" "SEQUENCE SET" "FK CONSTRAINT" "TABLE DATA" ACL COMMENT CONSTRAINT DEFAULT FUNCTION INDEX SEQUENCE TABLE TRIGGER EXTENSION)
-# P4P-7: pg_dump types that START with an allowed word are refused by their full name, never read as the shorter type.
-DMS_ARCHIVE_REFUSED_COMPOUND_TYPES=("TABLE ATTACH" "INDEX ATTACH" "DEFAULT ACL")
+# P4P-7: pg_dump types that START with an allowed word are matched by their full name, never read as the shorter
+# type: ATTACH types are refused; `DEFAULT ACL` is accepted only in its bounded whole-line form (G-D1, R6-B6-REOPEN-1).
+DMS_ARCHIVE_REFUSED_COMPOUND_TYPES=("TABLE ATTACH" "INDEX ATTACH")
+# R6-B6-REOPEN-1 (Pack 67b §2.2): at most this many DEFAULT ACL entries (G-D1, R-T14).
+DMS_ARCHIVE_MAX_DEFACL_ENTRIES=16
 DMS_ARCHIVE_ALLOWED_SCHEMAS="public"
 DMS_ARCHIVE_MAX_TOC_LINES=50000
 DMS_ARCHIVE_MAX_TABLES=2000
@@ -31,6 +34,10 @@ DMS_ARCHIVE_TOC_MAX_BYTES=8388608
 DMS_ARCHIVE_COUNTS_MAX_BYTES=4194304
 declare -ga DMS_ARCHIVE_DATA_TABLES=()
 declare -gA DMS_ARCHIVE_OWNERS=()
+# R6-B6-REOPEN-1 (Pack 67b §2.2, IF-03): the accepted G-D1 entries, "<dump id> <owner> <schema -|public> <TABLES|SEQUENCES>",
+# in TOC order; and the owner of schema public (G-S1), pg_database_owner when the archive has no SCHEMA entry.
+declare -ga DMS_ARCHIVE_DEFACL_ENTRIES=()
+DMS_ARCHIVE_SCHEMA_OWNER=pg_database_owner
 # P4P-1: the catalog shape the archive creates, "functions:tables:indexes:constraints:fk_constraints:triggers:sequences";
 # the guest reports the same shape from the restored catalog, and GO needs them equal.
 DMS_ARCHIVE_SHAPE=""
@@ -39,15 +46,35 @@ DMS_ARCHIVE_EXTENSIONS=""
 _dms_archive_fail() { echo "archive: $*"; return 1; }
 
 # dms_archive_toc_validate <pg_restore -l output> <allowed owner roles (space-separated)> <extension allowlist (space-separated, may be empty)>
-# Fills DMS_ARCHIVE_DATA_TABLES (schema.table, TOC order), DMS_ARCHIVE_OWNERS and DMS_ARCHIVE_EXTENSIONS. Returns 1
-# with the reason.
+#                          [<runtime role> <R6 owner role|none> <DEFAULT_ACL_ONLY roles|none> <GRANT_ONLY roles|none> <manifest contract 2|3>]
+# Fills DMS_ARCHIVE_DATA_TABLES (schema.table, TOC order), DMS_ARCHIVE_OWNERS, DMS_ARCHIVE_EXTENSIONS,
+# DMS_ARCHIVE_DEFACL_ENTRIES and DMS_ARCHIVE_SCHEMA_OWNER. Returns 1 with the reason.
+# R6-B6-REOPEN-1 (Pack 67b §2.2): with the five manifest facts, the validator also accepts at most one whole-line
+# `SCHEMA - public <owner>` entry (G-S1) and bounded whole-line `DEFAULT ACL` entries (G-D1); every refusal names its
+# R-T case. Called with three arguments (the released callers), it knows no runtime role and no contract-3 list, so it
+# refuses every SCHEMA and DEFAULT ACL entry, fail closed, as before the reopening.
 dms_archive_toc_validate() {
-  local toc="${1:?toc}" owners=" ${2-} " exts=" ${3-} " line n=0 rest type schema tagowner tag owner t
-  local -A tables=() datas=() shape=() extset=()
+  local toc="${1:?toc}" owners=" ${2-} " exts=" ${3-} " line n=0 rest type schema tagowner tag owner t catid dumpid
+  local runtime="${4-}" r6owner="${5:-none}" defonly=" ${6:-none} " grantonly=" ${7:-none} " contract="${8:-2}" w
+  local -A tables=() datas=() shape=() extset=() defacl_keys=()
+  local schema_lines=0 defacl_lines=0
   DMS_ARCHIVE_DATA_TABLES=()
   DMS_ARCHIVE_OWNERS=()
   DMS_ARCHIVE_SHAPE=""
   DMS_ARCHIVE_EXTENSIONS=""
+  DMS_ARCHIVE_DEFACL_ENTRIES=()
+  DMS_ARCHIVE_SCHEMA_OWNER=pg_database_owner
+  # The manifest facts are checked like any input: a malformed fact refuses, it never widens the grammar.
+  if [ "$#" -gt 3 ]; then
+    [ "$#" = 8 ] || { _dms_archive_fail "the validator needs all five manifest facts or none"; return 1; }
+    [[ "$runtime" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] && [[ "$owners" == *" ${runtime} "* ]] || { _dms_archive_fail "the runtime role is not one of the manifest roles"; return 1; }
+    [ "$r6owner" = none ] || [[ "$owners" == *" ${r6owner} "* ]] || { _dms_archive_fail "the R6 owner role is neither none nor one of the manifest roles"; return 1; }
+    case "$contract" in 2 | 3) ;; *) _dms_archive_fail "unsupported manifest contract"; return 1 ;; esac
+    for w in $defonly $grantonly; do
+      [ "$w" = none ] || [[ "$owners" == *" ${w} "* ]] || { _dms_archive_fail "a DEFAULT_ACL_ONLY or GRANT_ONLY role is not one of the manifest roles"; return 1; }
+    done
+    [ "$contract" = 3 ] || { [ "$defonly" = " none " ] && [ "$grantonly" = " none " ]; } || { _dms_archive_fail "a contract-2 manifest has no DEFAULT_ACL_ONLY or GRANT_ONLY roles"; return 1; }
+  fi
   local fmt_ok=0 ver_ok=0 dumpver_ok=0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
@@ -59,9 +86,23 @@ dms_archive_toc_validate() {
       ';     Dumped by pg_dump version: 16.'*) dumpver_ok=1; continue ;;
       ';'*) [[ "$line" =~ ^[[:print:]]*$ ]] || { _dms_archive_fail "a TOC comment line is not printable"; return 1; }; continue ;;
     esac
-    [[ "$line" =~ ^[0-9]{1,9}\;\ [0-9]{1,10}\ [0-9]{1,10}\ (.+)$ ]] || { _dms_archive_fail "TOC line ${n} is malformed (a name with a control character splits lines)"; return 1; }
-    rest="${BASH_REMATCH[1]}"
+    [[ "$line" =~ ^([0-9]{1,9})\;\ ([0-9]{1,10})\ [0-9]{1,10}\ (.+)$ ]] || { _dms_archive_fail "TOC line ${n} is malformed (a name with a control character splits lines)"; return 1; }
+    dumpid="${BASH_REMATCH[1]}"
+    catid="${BASH_REMATCH[2]}"
+    rest="${BASH_REMATCH[3]}"
     [[ "$rest" =~ ^[[:print:]]+$ ]] || { _dms_archive_fail "TOC line ${n} is not printable"; return 1; }
+    # R6-B6-REOPEN-1: SCHEMA and DEFAULT ACL entries never reach the generic split below (a last-space split would read
+    # `public x <role>` as owner <role>, 67b §2.1); each is accepted only in its exact whole-line form.
+    case "$rest" in
+      SCHEMA*)
+        _dms_archive_schema_line || return 1
+        schema_lines=$((schema_lines + 1))
+        continue ;;
+      "DEFAULT ACL"*)
+        _dms_archive_defacl_line || return 1
+        defacl_lines=$((defacl_lines + 1))
+        continue ;;
+    esac
     for t in "${DMS_ARCHIVE_REFUSED_COMPOUND_TYPES[@]}"; do
       [ "${rest#"$t "}" = "$rest" ] || { _dms_archive_fail "TOC line ${n} has an entry type outside the allowlist: ${t}"; return 1; }
     done
@@ -99,6 +140,8 @@ dms_archive_toc_validate() {
         || { _dms_archive_fail "TOC line ${n} makes pg_database_owner the owner of a ${type}; only the public schema's ACL or comment may name it (P4P-3)"; return 1; }
     else
       [[ "$owners" == *" ${owner} "* ]] || { _dms_archive_fail "the archive makes '${owner}' an owner and the manifest does not list it (D-Q6-a)"; return 1; }
+      [[ "$grantonly" != *" ${owner} "* ]] || { _dms_archive_fail "TOC line ${n}: '${owner}' is a GRANT_ONLY role and owns a ${type} entry (R-T20)"; return 1; }
+      [[ "$defonly" != *" ${owner} "* ]] || { _dms_archive_fail "TOC line ${n}: '${owner}' is a DEFAULT_ACL_ONLY role and owns a ${type} entry (R-T15)"; return 1; }
       DMS_ARCHIVE_OWNERS[$owner]=1
     fi
     case "$type" in
@@ -129,6 +172,87 @@ dms_archive_toc_validate() {
   DMS_ARCHIVE_EXTENSIONS="$(for t in "${!extset[@]}"; do printf '%s\n' "$t"; done | LC_ALL=C sort | paste -sd' ' -)"
   DMS_ARCHIVE_SHAPE="${shape[FUNCTION]:-0}:${shape[TABLE]:-0}:${shape[INDEX]:-0}:${shape[CONSTRAINT]:-0}:${shape["FK CONSTRAINT"]:-0}:${shape[TRIGGER]:-0}:${shape[SEQUENCE]:-0}"
   return 0
+}
+
+# _dms_archive_schema_line — G-S1 (Pack 67b §2.2), called by dms_archive_toc_validate with its locals in scope
+# ($line, $n, $catid, $rest, $owners, $runtime, $r6owner, $defonly, $grantonly, $schema_lines).
+_dms_archive_schema_line() {
+  local col tail o
+  [[ "$rest" =~ ^SCHEMA\ ([^ ]+)\ (.*)$ ]] || { _dms_archive_fail "TOC line ${n}: a SCHEMA entry outside the form 'SCHEMA - public <owner>' (R-T4)"; return 1; }
+  col="${BASH_REMATCH[1]}"
+  tail="${BASH_REMATCH[2]}"
+  [ "$col" = "-" ] || { _dms_archive_fail "TOC line ${n}: a SCHEMA entry with schema column '${col}', not '-' (R-T3)"; return 1; }
+  [ "${tail%% *}" = public ] || { _dms_archive_fail "TOC line ${n}: a SCHEMA entry for a schema other than public: only public is allowed (R-T2)"; return 1; }
+  o="${tail#public }"
+  [ "$o" != "$tail" ] && [[ "$o" != *" "* ]] || { _dms_archive_fail "TOC line ${n}: the SCHEMA tag is not exactly 'public' (a space or newline in a name; R-T4)"; return 1; }
+  [[ "$o" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { _dms_archive_fail "TOC line ${n}: the SCHEMA owner is not a plain lowercase role name (R-T19)"; return 1; }
+  [ "$catid" = 2615 ] || { _dms_archive_fail "TOC line ${n}: a SCHEMA entry with catalog id ${catid}, not pg_namespace 2615 (R-T18)"; return 1; }
+  [[ "$line" =~ ^[0-9]{1,9}\;\ 2615\ [0-9]{1,10}\ SCHEMA\ -\ public\ ([a-z_][a-z0-9_]{0,62})$ ]] || { _dms_archive_fail "TOC line ${n}: a SCHEMA entry outside the whole-line form (R-T4)"; return 1; }
+  [ "$schema_lines" = 0 ] || { _dms_archive_fail "TOC line ${n}: a second SCHEMA public entry (R-T1)"; return 1; }
+  [ "$o" != pg_database_owner ] || { _dms_archive_fail "TOC line ${n}: SCHEMA public owned by pg_database_owner, which pg_dump never writes (R-T5, P4P-3)"; return 1; }
+  [[ "$owners" == *" ${o} "* ]] || { _dms_archive_fail "the archive makes '${o}' the owner of schema public and the manifest does not list it (R-T6, D-Q6-a)"; return 1; }
+  [[ "$grantonly" != *" ${o} "* ]] || { _dms_archive_fail "TOC line ${n}: '${o}' is a GRANT_ONLY role and owns schema public (R-T20)"; return 1; }
+  [[ "$defonly" != *" ${o} "* ]] || { _dms_archive_fail "TOC line ${n}: '${o}' is a DEFAULT_ACL_ONLY role and owns schema public (R-T7)"; return 1; }
+  # Rule 245 #1: before R6 the runtime owns public; after R6 the R6 owner role does.
+  if [ "$r6owner" = none ]; then
+    [ -n "$runtime" ] && [ "$o" = "$runtime" ] || { _dms_archive_fail "TOC line ${n}: schema public must be owned by the runtime role before R6 (R-T8)"; return 1; }
+  else
+    [ "$o" = "$r6owner" ] || { _dms_archive_fail "TOC line ${n}: schema public must be owned by the R6 owner role after R6 (R-T8, P5)"; return 1; }
+  fi
+  DMS_ARCHIVE_OWNERS[$o]=1
+  DMS_ARCHIVE_SCHEMA_OWNER="$o"
+}
+
+# _dms_archive_defacl_line — G-D1 (Pack 67b §2.2), with dms_archive_toc_validate's locals in scope ($dumpid, $defacl_keys,
+# $defacl_lines, $contract as well). The grantees and privileges are not in the listing line: dms_archive_defacl_parse
+# reads them from the entry's own text.
+_dms_archive_defacl_line() {
+  local col objtype o
+  [[ "$rest" =~ ^DEFAULT\ ACL\ ([^ ]+)\ DEFAULT\ PRIVILEGES\ FOR\ ([^ ]+)\ (.*)$ ]] || { _dms_archive_fail "TOC line ${n}: a DEFAULT ACL entry whose tag is not 'DEFAULT PRIVILEGES FOR <type>' (R-T11)"; return 1; }
+  col="${BASH_REMATCH[1]}"
+  objtype="${BASH_REMATCH[2]}"
+  o="${BASH_REMATCH[3]}"
+  case "$objtype" in
+    TABLES | SEQUENCES) ;;
+    FUNCTIONS | TYPES | SCHEMAS) _dms_archive_fail "TOC line ${n}: default privileges for ${objtype}; only TABLES and SEQUENCES are allowed (R-T9)"; return 1 ;;
+    *) _dms_archive_fail "TOC line ${n}: a DEFAULT ACL tag other than exactly 'DEFAULT PRIVILEGES FOR TABLES' or '... SEQUENCES' (R-T11)"; return 1 ;;
+  esac
+  [ "$col" = "-" ] || [ "$col" = public ] || { _dms_archive_fail "TOC line ${n}: default privileges in a schema other than public (R-T10)"; return 1; }
+  [[ "$o" != *" "* ]] || { _dms_archive_fail "TOC line ${n}: the DEFAULT ACL tag is not exact (a space or newline in a name; R-T11)"; return 1; }
+  [[ "$o" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { _dms_archive_fail "TOC line ${n}: the DEFAULT ACL owner is not a plain lowercase role name (R-T19)"; return 1; }
+  [ "$catid" = 826 ] || { _dms_archive_fail "TOC line ${n}: a DEFAULT ACL entry with catalog id ${catid}, not pg_default_acl 826 (R-T18)"; return 1; }
+  [[ "$line" =~ ^[0-9]{1,9}\;\ 826\ [0-9]{1,10}\ DEFAULT\ ACL\ (-|public)\ DEFAULT\ PRIVILEGES\ FOR\ (TABLES|SEQUENCES)\ ([a-z_][a-z0-9_]{0,62})$ ]] || { _dms_archive_fail "TOC line ${n}: a DEFAULT ACL entry outside the whole-line form (R-T11)"; return 1; }
+  [ "$contract" = 3 ] || { _dms_archive_fail "TOC line ${n}: a DEFAULT ACL entry, and the manifest is not contract 3 (R-T16)"; return 1; }
+  [ "$o" != pg_database_owner ] || { _dms_archive_fail "TOC line ${n}: a DEFAULT ACL entry owned by pg_database_owner (R-T12, P4P-3)"; return 1; }
+  [[ "$owners" == *" ${o} "* ]] || { _dms_archive_fail "the archive makes '${o}' the owner of default privileges and the manifest does not list it (R-T12, D-Q6-a)"; return 1; }
+  [[ "$grantonly" != *" ${o} "* ]] || { _dms_archive_fail "TOC line ${n}: '${o}' is a GRANT_ONLY role and owns a DEFAULT ACL entry (R-T20)"; return 1; }
+  [ "$r6owner" = none ] || [ "$o" != "$runtime" ] || { _dms_archive_fail "TOC line ${n}: the runtime role owns default privileges after R6 (R-T17, P5)"; return 1; }
+  [ -z "${defacl_keys["${o}:${col}:${objtype}"]:-}" ] || { _dms_archive_fail "TOC line ${n}: a second DEFAULT ACL entry for the same owner, schema and type (R-T13)"; return 1; }
+  defacl_keys["${o}:${col}:${objtype}"]=1
+  [ "$defacl_lines" -lt "$DMS_ARCHIVE_MAX_DEFACL_ENTRIES" ] || { _dms_archive_fail "the archive has more than ${DMS_ARCHIVE_MAX_DEFACL_ENTRIES} DEFAULT ACL entries (R-T14)"; return 1; }
+  DMS_ARCHIVE_OWNERS[$o]=1
+  DMS_ARCHIVE_DEFACL_ENTRIES+=("${dumpid} ${o} ${col} ${objtype}")
+}
+
+# dms_archive_owner_set_result <manifest roles> <GRANT_ONLY roles|none>
+# After dms_archive_toc_validate (Pack 67b §2.4, §4.4; IF-04): the TOC owner set (the keys of DMS_ARCHIVE_OWNERS) against
+# the manifest's OWNING roles (ROLES minus GRANT_ONLY_ROLES). Prints toc_owners=equal|subset, toc_owners_sha256 (sha256
+# of the owner names, C-sorted, one per line, each ending in a newline: binds the set without naming it) and
+# toc_owners_missing=<number of owning roles that own nothing>. A superset is never a result: the validator refuses an
+# owner outside ROLES (D-Q6-a) or in GRANT_ONLY_ROLES (R-T20) first, so one here is refused as an internal error.
+dms_archive_owner_set_result() {
+  local grantonly=" ${2:-none} " r missing=0 sha
+  local -A owning=()
+  for r in ${1:?roles}; do [[ "$grantonly" == *" ${r} "* ]] || owning[$r]=1; done
+  for r in "${!DMS_ARCHIVE_OWNERS[@]}"; do
+    [ -n "${owning[$r]:-}" ] || { _dms_archive_fail "the TOC owner set is not a subset of the owning roles (never reached after validation)"; return 1; }
+  done
+  for r in "${!owning[@]}"; do [ -n "${DMS_ARCHIVE_OWNERS[$r]:-}" ] || missing=$((missing + 1)); done
+  [ "${#DMS_ARCHIVE_OWNERS[@]}" -ge 1 ] || { _dms_archive_fail "the TOC has no owner"; return 1; }
+  sha="$(for r in "${!DMS_ARCHIVE_OWNERS[@]}"; do printf '%s\n' "$r"; done | LC_ALL=C sort | sha256sum | cut -d' ' -f1)"
+  if [ "$missing" = 0 ]; then echo "toc_owners=equal"; else echo "toc_owners=subset"; fi
+  echo "toc_owners_sha256=${sha}"
+  echo "toc_owners_missing=${missing}"
 }
 
 # dms_archive_verify_copy <staged copy> <expected sha256>
