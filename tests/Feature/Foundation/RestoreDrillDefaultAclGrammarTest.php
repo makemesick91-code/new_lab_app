@@ -470,6 +470,10 @@ it('refuses a malformed or forged inspection stream before anything is parsed (A
     'a forged @@VERSION inside a text' => [fn (string $s): string => str_replace(RDGA_GRANT_T, RDGA_GRANT_T."\n@@VERSION\npg_restore (PostgreSQL) 16.99", $s), 'a marker line out of place'],
     'a forged @@END inside a text' => [fn (string $s): string => str_replace(RDGA_GRANT_T, RDGA_GRANT_T."\n@@END", $s), 'a marker line out of place'],
     'a section for an entry the TOC does not have' => [fn (string $s): string => str_replace('@@VERSION', "@@DEFACL 9999\n-- stray\n@@VERSION", $s), 'which the validated TOC does not accept'],
+    // 68mm L-3: forged sections with fresh ids are bounded by the unit's own maximum (17)
+    'eighteen @@DEFACL sections' => [fn (string $s): string => str_replace('@@VERSION', implode('', array_map(fn (int $i): string => '@@DEFACL '.(7000 + $i)."\n-- forged\n", range(1, 16))).'@@VERSION', $s), 'more DEFAULT ACL sections than the inspection unit prints'],
+    // test gap (f): a text without its final newline glues the next marker to its last line
+    'a section text without its final newline' => [fn (string $s): string => str_replace("\\unrestrict fixture0\n\n@@DEFACL 2043", '\\unrestrict fixture0@@DEFACL 2043', $s), 'entry 2044: a statement other than ALTER DEFAULT PRIVILEGES'],
     'markers out of order' => [fn (string $s): string => str_replace("@@COUNTS\n", '', str_replace("@@BYTES\n", "@@BYTES\n@@COUNTS\n", $s)), 'a marker line out of place'],
 ]);
 

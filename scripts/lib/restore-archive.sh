@@ -529,7 +529,7 @@ dms_archive_inspect_stream_cap() {
 dms_archive_inspect_split() {
   local raw="${1:?raw}" out="${2:?out}" f
   rm -f -- "${out}"/defacl.[0-9]*
-  awk -v dir="$out" '
+  awk -v dir="$out" -v maxdefacl="$DMS_ARCHIVE_DEFACL_UNIT_MAX_ENTRIES" '
     function fail(why) { print "archive: the inspection stream is malformed: " why; bad = 1; exit 1 }
     NR == 1 { if ($0 != "INSPECT ok") fail("no INSPECT ok line"); next }
     /^@@/ {
@@ -540,6 +540,8 @@ dms_archive_inspect_split() {
         id = substr($0, 10)
         if (length(id) > 9) fail("a dump id is too long")
         if (id in seen) fail("a DEFAULT ACL section appears twice")
+        # 68mm L-3: no more sections than the unit ever prints, so forged sections cannot create files without bound
+        if (++sections > maxdefacl) fail("more DEFAULT ACL sections than the inspection unit prints")
         seen[id] = 1; st = 4; cur = dir "/defacl." id; printf "" > cur; next
       }
       if ((st == 3 || st == 4) && $0 == "@@VERSION") { st = 5; next }
