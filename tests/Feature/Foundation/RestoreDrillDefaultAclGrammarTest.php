@@ -366,13 +366,17 @@ it('prints each DEFAULT ACL entry alone, bounded, with the pg_restore version, u
     expect($script)->toContain("export LC_ALL=C\n")
         ->and($script)->toContain("export TZ=UTC\n")
         ->and(strpos($script, 'export TZ=UTC'))->toBeLessThan(strpos($script, '"$B/pg_restore" -l "$A"'))
-        ->and($script)->toContain('"$B/pg_restore" -L /srv/defacl.list --restrict-key=dmsinspect0 -f "/srv/defacl.$i" "$A" 2> /dev/null || { echo "INSPECT defacl_failed"; exit 1; }')
+        // IF-07 (68mm L-2): head -c DEFACL_MAX+1; above the cap refused as defacl_too_large before the pipeline status
+        ->and($script)->toContain('"$B/pg_restore" -L /srv/defacl.list --restrict-key=dmsinspect0 -f - "$A" 2> /dev/null | /usr/bin/head -c $((DEFACL_MAX + 1)) > "/srv/defacl.$i"')
+        ->and(strpos($script, 'echo "INSPECT defacl_too_large"'))->toBeLessThan(strpos($script, 'echo "INSPECT defacl_failed"'))
+        // 68mm L-5: the version line is refused above its cap, never cut
+        ->and($script)->toContain('"$B/pg_restore" --version 2> /dev/null | /usr/bin/head -c $((VERSION_MAX + 1)) > /srv/version.txt')
+        ->and($script)->toContain('{ echo "INSPECT version_too_large"; exit 1; }')
         ->and($script)->toContain("IFS=';' read -r i rest <<< \"\$l\"")
         // systemd-run expands a dollar-brace form in the command it is given before bash sees it: none may appear
         ->and($script)->not->toContain('${')
         ->and($script)->toContain('[ "$k" -le "$DEFACL_ENTRIES_MAX" ] || { echo "INSPECT defacl_too_many"; exit 1; }')
         ->and($script)->toContain('[ "$(/usr/bin/wc -c < "/srv/defacl.$i")" -le "$DEFACL_MAX" ] || { echo "INSPECT defacl_too_large"; exit 1; }')
-        ->and($script)->toContain('"$B/pg_restore" --version 2> /dev/null | /usr/bin/head -c "$VERSION_MAX" > /srv/version.txt')
         ->and($script)->toContain('printf "@@DEFACL %s\n" "$i"; /usr/bin/head -c "$DEFACL_MAX" "/srv/defacl.$i"')
         ->and($script)->toContain('printf "@@VERSION\n"')
         // only bash builtins and the unit's own executables: no new program enters the unit
@@ -566,3 +570,28 @@ it('keeps every committed fixture listing free of repeated dump ids (pg_dump nev
         expect(count($ids))->toBe(count(array_unique($ids)), basename($toc));
     }
 });
+
+it('refuses, never truncates, in the real hardened unit: a DEFAULT ACL text above its cap, too many entries, a version line above its cap (68mm L-2, L-5; test gap (e), (h))', function (string $limit, string $reason) {
+    $probe = new Process(['systemd-run', '--user', '--wait', '--pipe', '--collect', '--quiet', '-p', 'PrivateNetwork=yes',
+        '-p', 'TemporaryFileSystem=/etc:ro', '-p', 'ProtectControlGroups=yes', '-p', 'InaccessiblePaths=/sys/fs/cgroup', '--', '/usr/bin/true']);
+    $probe->run();
+    if ($probe->getExitCode() !== 0 || ! is_executable(RDGA_PG_RESTORE)) {
+        $this->markTestSkipped('no per-user systemd manager with mount-namespace sandboxing, or no PostgreSQL 16, here (the system-mode gate runs S-unit-env)');
+    }
+    $out = sys_get_temp_dir().'/rdga-insp-'.bin2hex(random_bytes(6));
+    mkdir($out, 0700);
+    // The limits are lowered for this run only (the unit receives them as its environment), so preshape's two ordinary
+    // DEFAULT ACL texts (about 700 bytes each) and its version line cross them without a crafted archive.
+    $run = rdgaLib($limit.'; u="dmsinspect-$(od -An -N6 -tx1 /dev/urandom | tr -d " \n")"; dms_archive_inspect "$FX/preshape.dump" "$O" /usr/lib/postgresql/16/bin "$u"; echo "rc=$?"; ls "$O"',
+        ['O' => $out, 'XDG_RUNTIME_DIR' => (string) getenv('XDG_RUNTIME_DIR'), 'DBUS_SESSION_BUS_ADDRESS' => (string) getenv('DBUS_SESSION_BUS_ADDRESS')]);
+    (new Process(['rm', '-rf', '--', $out]))->run();
+
+    expect($run['out'])->toContain("archive: the sandboxed inspection failed (INSPECT {$reason})")
+        ->and($run['out'])->toContain('rc=1')
+        // nothing is split out of a refused stream
+        ->and($run['out'])->not->toContain('toc.txt');
+})->with([
+    'a DEFAULT ACL text above its cap' => ['DMS_ARCHIVE_DEFACL_TEXT_MAX_BYTES=100', 'defacl_too_large'],
+    'more DEFAULT ACL entries than the unit handles' => ['DMS_ARCHIVE_DEFACL_UNIT_MAX_ENTRIES=1', 'defacl_too_many'],
+    'a version line above its cap' => ['DMS_ARCHIVE_VERSION_MAX_BYTES=10', 'version_too_large'],
+]);

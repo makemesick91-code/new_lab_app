@@ -401,9 +401,10 @@ t=$(/usr/bin/wc -c < /srv/toc.txt) && c=$(/usr/bin/wc -c < /srv/counts.txt) || {
 [ "$c" -le "$COUNTS_MAX" ] || { echo "INSPECT counts_too_large"; exit 1; }
 # R6-B6-REOPEN-1 (Pack 67b §2.3): the text of every DEFAULT ACL entry, printed alone by its own pg_restore -L call, so
 # that the association of a text with its entry comes from the call, never from a "-- Name:" header inside the text.
-# Bounded: at most DEFACL_ENTRIES_MAX entries and DEFACL_MAX bytes each, refused (never truncated) above; the text is
-# written whole to the capped /srv tmpfs first. Bash builtins only, and no dollar-brace expansion anywhere in this
-# script: systemd-run expands that form itself, in the command it is given, before bash sees it.
+# Bounded: at most DEFACL_ENTRIES_MAX entries and DEFACL_MAX bytes each, read through head -c DEFACL_MAX+1 (IF-07) and
+# refused (never truncated) above, as defacl_too_large, before the pipeline's status is looked at (a text head stopped reading
+# ends pg_restore with SIGPIPE). Bash builtins only, and no dollar-brace expansion anywhere in this script: systemd-run
+# expands that form itself, in the command it is given, before bash sees it.
 ids=""
 k=0
 while IFS= read -r l; do
@@ -412,12 +413,18 @@ while IFS= read -r l; do
   k=$((k + 1))
   [ "$k" -le "$DEFACL_ENTRIES_MAX" ] || { echo "INSPECT defacl_too_many"; exit 1; }
   printf '%s\n' "$l" > /srv/defacl.list
-  "$B/pg_restore" -L /srv/defacl.list --restrict-key=dmsinspect0 -f "/srv/defacl.$i" "$A" 2> /dev/null || { echo "INSPECT defacl_failed"; exit 1; }
+  "$B/pg_restore" -L /srv/defacl.list --restrict-key=dmsinspect0 -f - "$A" 2> /dev/null | /usr/bin/head -c $((DEFACL_MAX + 1)) > "/srv/defacl.$i"
+  rc=$?
   [ "$(/usr/bin/wc -c < "/srv/defacl.$i")" -le "$DEFACL_MAX" ] || { echo "INSPECT defacl_too_large"; exit 1; }
+  [ "$rc" = 0 ] || { echo "INSPECT defacl_failed"; exit 1; }
   ids="$ids $i"
 done < /srv/toc.txt
 # The version of the pg_restore that produced the listing (Pack 67b §4.4; owner decision 68k Q7: taken from this unit).
-"$B/pg_restore" --version 2> /dev/null | /usr/bin/head -c "$VERSION_MAX" > /srv/version.txt || { echo "INSPECT version_unknown"; exit 1; }
+# Refused, never shortened, above VERSION_MAX (68mm L-5).
+"$B/pg_restore" --version 2> /dev/null | /usr/bin/head -c $((VERSION_MAX + 1)) > /srv/version.txt
+rc=$?
+[ "$(/usr/bin/wc -c < /srv/version.txt)" -le "$VERSION_MAX" ] || { echo "INSPECT version_too_large"; exit 1; }
+[ "$rc" = 0 ] || { echo "INSPECT version_unknown"; exit 1; }
 echo "INSPECT ok"
 printf "@@TOC\n"; /usr/bin/head -c "$TOC_MAX" /srv/toc.txt
 printf "@@COUNTS\n"; /usr/bin/head -c "$COUNTS_MAX" /srv/counts.txt
