@@ -313,6 +313,10 @@ dd if="$MANIFEST" iflag=nofollow,nonblock bs=8192 count=1 status=none > "$WORK/m
 dms_restore_manifest_verify "$WORK/manifest" "${C[DMS_DRILL_MANIFEST_ANCHOR]}" > "$WORK/manifest.verify" || refuse "$(head -c 300 "$WORK/manifest.verify")"
 MANIFEST_SHA="$(head -n 1 "$WORK/manifest.verify")"
 [[ "$MANIFEST_SHA" =~ ^[0-9a-f]{64}$ ]] && [ -n "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_ROLES]:-}" ] || { MANIFEST_SHA=""; refuse "the manifest did not verify in this shell"; }
+# R6-B6-REOPEN-1 (review 68mm M-3): a contract-3 manifest's restrictions (DEFAULT_ACL_ONLY_ROLES, GRANT_ONLY_ROLES) are
+# enforced only by the eight-argument TOC validation; while this drill calls the three-argument form, contract 3 is
+# refused here rather than silently ignored.
+[ "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_CONTRACT]}" = 2 ] || refuse "manifest contract ${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_CONTRACT]} is not yet enforced by this drill"
 # PR-9: a revoked manifest, or one issued before the list's not-before, is never used.
 STAGE=manifest_revoked
 why="$(dms_restore_manifest_revocation_check "${C[DMS_DRILL_MANIFEST_REVOCATIONS]}")" || refuse "$why"
