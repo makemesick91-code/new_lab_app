@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Modules\Branch\Services\BranchService;
+use App\Modules\Satusehat\Exceptions\SyntheticRehearsalWriteRefusedException;
 use App\Modules\Satusehat\Services\Pilot\SatusehatPilotRehearsalService;
 use Illuminate\Console\Command;
 
@@ -37,7 +38,14 @@ class SatusehatPilotRehearseCommand extends Command
         // A persisted run requires explicit --confirm; otherwise dry-run.
         $dryRun = ! $this->option('confirm') || (bool) $this->option('dry-run');
 
-        $result = $rehearsal->run($branch, null, $dryRun);
+        try {
+            $result = $rehearsal->run($branch, null, $dryRun);
+        } catch (SyntheticRehearsalWriteRefusedException $e) {
+            // RME-PREVISIT-CONSENT-GATE-1 PR-A — refused before any write.
+            $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
 
         if ($this->option('json')) {
             $this->line(json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));

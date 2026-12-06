@@ -1755,6 +1755,15 @@ return [
         'tests/Feature/Satusehat/Satusehat4aSyntheticRehearsalTest.php',
         'tests/Feature/Satusehat/Satusehat4aRemediationLifecycleTest.php',
 
+        // RME-PREVISIT-CONSENT-GATE-1 PR-A (owner approval 68jo) — the alternate
+        // clinical-visit writers refuse production before any write: the
+        // SATUSEHAT synthetic rehearsal (web, console, service; a read-only
+        // rehearsal persists nothing) and the smoke-test seeder / stress seed.
+        // Selected by the `Satusehat4aSyntheticRehearsal` and `FoundationGovernance`
+        // tokens in BOTH critical variants; declared so a rename cannot drop them.
+        'tests/Feature/Satusehat/Satusehat4aSyntheticRehearsalProductionRefusalTest.php',
+        'tests/Feature/Foundation/FoundationGovernanceSyntheticVisitWriterRefusalTest.php',
+
         // SECURITY-F3-CSV-CELL-GUARD-1 — one rule for every CSV cell, and a scan
         // that fails when a file starts writing CSV without it. A formula in a
         // patient or product name becomes live in the spreadsheet a user opens;
