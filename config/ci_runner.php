@@ -2270,6 +2270,11 @@ return [
         // DEFAULT ACL canary, over committed synthetic fixtures. Selected by the `RestoreDrill` token in BOTH critical
         // variants; declared so a rename cannot drop it (bash and awk; the pg_restore check needs the PG 16 client).
         'tests/Feature/Foundation/RestoreDrillDefaultAclGrammarTest.php',
+        // R6-B6-REOPEN-1 T5: evidence contract 6 (the three TOC facts, the NOT_REACHED/UNAVAILABLE markers by outcome
+        // and stage per OD-R6-2 v19 §8.9 part 3 and owner decision #32, contract 6 extending a contract-5 store, the
+        // RSM custody line). Synthetic signed records; needs ssh-keygen only. Selected by the `RestoreDrill` token in
+        // BOTH critical variants; declared so a rename cannot drop it.
+        'tests/Feature/Foundation/RestoreDrillTocEvidenceTest.php',
         // R6-B6 F3 (owner decision RECORD AND PIN): the signed Restore Environment Compatibility Contract, its
         // refusals, revocation, the exact/compatible/pinned classes checked before boot, the canonical environment
         // digest and the read-only production collector. Selected by the `RestoreDrill` token in BOTH critical
