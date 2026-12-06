@@ -68,7 +68,7 @@ _dms_archive_fail() { echo "archive: $*"; return 1; }
 # refuses every SCHEMA and DEFAULT ACL entry, fail closed, as before the reopening.
 dms_archive_toc_validate() {
   local toc="${1:?toc}" owners=" ${2-} " exts=" ${3-} " line n=0 rest type schema tagowner tag owner t catid dumpid
-  local runtime="${4-}" r6owner="${5:-none}" defonly=" ${6:-none} " grantonly=" ${7:-none} " contract="${8:-2}" w
+  local runtime="${4-}" r6owner="${5:-none}" defonly=" ${6:-none} " grantonly=" ${7:-none} " contract="${8-2}" w
   local -A tables=() datas=() shape=() extset=() defacl_keys=()
   local schema_lines=0 defacl_lines=0
   DMS_ARCHIVE_DATA_TABLES=()
@@ -77,9 +77,13 @@ dms_archive_toc_validate() {
   DMS_ARCHIVE_EXTENSIONS=""
   DMS_ARCHIVE_DEFACL_ENTRIES=()
   DMS_ARCHIVE_SCHEMA_OWNER=pg_database_owner
-  # The manifest facts are checked like any input: a malformed fact refuses, it never widens the grammar.
+  # The manifest facts are checked like any input: a malformed fact refuses, it never widens the grammar. An EMPTY fact
+  # is malformed (68mm M-1): it is never read as none.
   if [ "$#" -gt 3 ]; then
     [ "$#" = 8 ] || { _dms_archive_fail "the validator needs all five manifest facts or none"; return 1; }
+    _dms_archive_role_value "$5" one || { _dms_archive_fail "the R6 owner role fact is empty or malformed"; return 1; }
+    _dms_archive_role_value "$6" list || { _dms_archive_fail "the DEFAULT_ACL_ONLY roles fact is empty or malformed"; return 1; }
+    _dms_archive_role_value "$7" list || { _dms_archive_fail "the GRANT_ONLY roles fact is empty or malformed"; return 1; }
     [[ "$runtime" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] && [[ "$owners" == *" ${runtime} "* ]] || { _dms_archive_fail "the runtime role is not one of the manifest roles"; return 1; }
     [ "$r6owner" = none ] || [[ "$owners" == *" ${r6owner} "* ]] || { _dms_archive_fail "the R6 owner role is neither none nor one of the manifest roles"; return 1; }
     case "$contract" in 2 | 3) ;; *) _dms_archive_fail "unsupported manifest contract"; return 1 ;; esac
@@ -187,6 +191,17 @@ dms_archive_toc_validate() {
   return 0
 }
 
+# _dms_archive_role_value <value> <one|list> — a manifest fact passed to this library: the word none, or one plain role
+# name (one), or plain role names separated by single spaces (list). Empty, padded or glob-like values are refused, so
+# no fact is ever silently read as none and no word can expand as a glob (68mm M-1, L-4).
+_dms_archive_role_value() {
+  case "$2" in
+    one) [ "$1" = none ] || [[ "$1" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] ;;
+    list) [ "$1" = none ] || [[ "$1" =~ ^[a-z_][a-z0-9_]{0,62}(\ [a-z_][a-z0-9_]{0,62})*$ ]] ;;
+    *) return 1 ;;
+  esac
+}
+
 # _dms_archive_schema_line — G-S1 (Pack 67b §2.2), called by dms_archive_toc_validate with its locals in scope
 # ($line, $n, $catid, $rest, $owners, $runtime, $r6owner, $defonly, $grantonly, $schema_lines).
 _dms_archive_schema_line() {
@@ -254,7 +269,8 @@ _dms_archive_defacl_line() {
 # toc_owners_missing=<number of owning roles that own nothing>. A superset is never a result: the validator refuses an
 # owner outside ROLES (D-Q6-a) or in GRANT_ONLY_ROLES (R-T20) first, so one here is refused as an internal error.
 dms_archive_owner_set_result() {
-  local grantonly=" ${2:-none} " r missing=0 sha
+  _dms_archive_role_value "${2-}" list || { _dms_archive_fail "the GRANT_ONLY roles fact is empty or malformed"; return 1; }
+  local grantonly=" ${2} " r missing=0 sha
   local -A owning=()
   for r in ${1:?roles}; do [[ "$grantonly" == *" ${r} "* ]] || owning[$r]=1; done
   for r in "${!DMS_ARCHIVE_OWNERS[@]}"; do
@@ -565,7 +581,8 @@ dms_archive_pg_restore_version() {
 # that list is for). Refusals S-1...S-12, each named. Fills DMS_ARCHIVE_DEFACL_TUPLES with C-sorted tuples
 # owner:schema:type:grantee:privs (type r or S; privs in the fixed letter order arwd or rwU), at most 32.
 dms_archive_defacl_parse() {
-  local dir="${1:?inspect dir}" roles=" ${2-} " defonly=" ${3:-none} " e id owner schema objtype f
+  _dms_archive_role_value "${3-}" list || { _dms_archive_fail "the DEFAULT_ACL_ONLY roles fact is empty or malformed"; return 1; }
+  local dir="${1:?inspect dir}" roles=" ${2-} " defonly=" ${3} " e id owner schema objtype f
   local -a tuples=()
   local -A want=()
   DMS_ARCHIVE_DEFACL_TUPLES=()
