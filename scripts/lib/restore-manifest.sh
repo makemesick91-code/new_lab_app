@@ -138,7 +138,9 @@ _dms_manifest_check_content() {
   local -A uniq=()
   for r in ${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_ROLES]}; do
     [[ "$r" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { echo "manifest: role name '${r}' is not a plain lowercase role name"; return 1; }
-    case "$r" in drill_super | drill_restore* | pg_*) echo "manifest: role name '${r}' is reserved"; return 1 ;; esac
+    # public, none and the current_/session_ role keywords are not role names in SQL (unquoted, public IS PUBLIC):
+    # R6-B6-REOPEN-1, review 68mm L-1.
+    case "$r" in drill_super | drill_restore* | pg_* | public | none | current_user | session_user | current_role) echo "manifest: role name '${r}' is reserved"; return 1 ;; esac
     [ -z "${uniq[$r]:-}" ] || { echo "manifest: role '${r}' listed twice"; return 1; }
     uniq[$r]=1
     [ "$r" = "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_RUNTIME_ROLE]}" ] && runtime_ok=1
@@ -176,7 +178,7 @@ _dms_manifest_check_role_lists() {
     for r in $value; do
       [ "$r" != none ] || { echo "manifest: ${short} mixes none with role names"; return 1; }
       [[ "$r" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { echo "manifest: ${short} role name '${r}' is not a plain lowercase role name"; return 1; }
-      case "$r" in drill_super | drill_restore* | pg_*) echo "manifest: ${short} role name '${r}' is reserved"; return 1 ;; esac
+      case "$r" in drill_super | drill_restore* | pg_* | public | current_user | session_user | current_role) echo "manifest: ${short} role name '${r}' is reserved"; return 1 ;; esac
       [ -z "${uniq[$r]:-}" ] || { echo "manifest: ${short} lists '${r}' twice"; return 1; }
       uniq[$r]=1
       [ -n "${roles[$r]:-}" ] || { echo "manifest: ${short} role '${r}' is not one of ROLES"; return 1; }

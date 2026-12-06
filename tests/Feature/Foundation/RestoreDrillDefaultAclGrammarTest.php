@@ -420,6 +420,9 @@ it('refuses every statement outside the grammar, each with its own reason (S-1â€
     return [
         'S-1 WITH GRANT OPTION (fixture defacl-grantopt)' => ['defacl-grantopt', RDGA_PRE, $id, 'WITH GRANT OPTION (S-1)'],
         'S-2 TO PUBLIC (fixture defacl-public)' => ['defacl-public', RDGA_PRE, $id, 'a grant to PUBLIC (S-2)'],
+        // 68mm L-1: unquoted, public is PUBLIC whatever its letter case; the role keywords are never a grantee
+        'S-2 TO public in lower case, even with public in the role list' => ['preshape', ['app_runtime fixture_su public', 'app_runtime', 'none', 'fixture_su', 'none', '3'], $t('ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su GRANT SELECT ON TABLES TO public;'), 'a grant to PUBLIC (S-2)'],
+        'S-9 TO current_user' => ['preshape', ['app_runtime fixture_su current_user', 'app_runtime', 'none', 'fixture_su', 'none', '3'], $t('ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su GRANT SELECT ON TABLES TO current_user;'), 'a role keyword as the grantee (S-9)'],
         'S-3 a REVOKE line' => ['preshape', RDGA_PRE, $t('ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su REVOKE TRUNCATE ON TABLES FROM fixture_su;'), 'a REVOKE, a narrowing default (S-3)'],
         'S-4 TRUNCATE (fixture defacl-truncate)' => ['defacl-truncate', RDGA_PRE, $id, 'privilege TRUNCATE on TABLES is outside the allowlist (S-4)'],
         'S-4 ALL ON TABLES' => ['preshape', RDGA_PRE, $t('ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su GRANT ALL ON TABLES TO app_runtime;'), 'on TABLES is outside the allowlist (S-4)'],
