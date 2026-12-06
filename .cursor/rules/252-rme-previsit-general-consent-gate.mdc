@@ -134,8 +134,13 @@ a `DRIFT_*` value, and exits 0 only with no finding.
 All must hold, recorded in the sprint doc: OD-PVC-2 wording approved and shipped with `wording_status=approved` and no
 draft marker; emergency SOP approved; UAT passed with dedicated test identities (rule 221, CG-13); the release deployed
 and verified (§6g signed release, rule 236); the runner's backup taken; no `registered`/`waiting` visit at any RME
-branch (the owner command refuses otherwise); R6-D status stated as-is. Order: switch → `ACTIVE`, then flag ON, then the
-check exits 0. Procedure: `docs/runbooks/rme-previsit-consent-gate-activation-runbook.md`.
+branch (the owner command refuses otherwise); R6-D status stated as-is; R6-D completed and verified with the R6 migrator
+switch `1`, plus an owner-approved procedure that runs the `--apply` as the dedicated migration OS account over
+`pgsql_migrate` (peer authentication; never the runtime user, a password or a URL), because the owner command writes only
+over that connection and refuses otherwise, for `SUSPENDED` too (runbook AP-11, AP-12, C-1…C-4); both stay true while
+the switch is `ACTIVE`, and changing the migrator switch or the role split then needs its own owner decision first.
+Order: switch → `ACTIVE`, then flag ON, then the check exits 0. Procedure:
+`docs/runbooks/rme-previsit-consent-gate-activation-runbook.md`.
 
 Historical visits (NULL link) are **never backfilled**, never altered, and never displayed as consent-compliant.
 
