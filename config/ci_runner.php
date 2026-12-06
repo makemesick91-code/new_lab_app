@@ -2300,6 +2300,11 @@ return [
         // R6-B6 phase 2 (PR-6, PR-5, PR-8): the structured custom-format archive, its strict TOC and data-section
         // validation and the per-table counts, over committed synthetic fixtures (no PostgreSQL binary needed).
         'tests/Feature/Foundation/RestoreDrillArchiveTest.php',
+        // R6-B6-REOPEN-1 (rule 250 reopening; Pack 67b §2-§3, §6): the bounded public-schema ownership and
+        // default-privilege grammar, the grant-only roles (D-5), the per-entry statement grammar and the same-length
+        // DEFAULT ACL canary, over committed synthetic fixtures. Selected by the `RestoreDrill` token in BOTH critical
+        // variants; declared so a rename cannot drop it (bash and awk; the pg_restore check needs the PG 16 client).
+        'tests/Feature/Foundation/RestoreDrillDefaultAclGrammarTest.php',
         // R6-B6 F3 (owner decision RECORD AND PIN): the signed Restore Environment Compatibility Contract, its
         // refusals, revocation, the exact/compatible/pinned classes checked before boot, the canonical environment
         // digest and the read-only production collector. Selected by the `RestoreDrill` token in BOTH critical

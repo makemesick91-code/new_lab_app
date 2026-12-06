@@ -1,0 +1,33 @@
+;
+; Archive created at 2026-12-06 22:44:06 UTC
+;     dbname: rd_postshape
+;     TOC Entries: 22
+;     Compression: gzip
+;     Dump Version: 1.15-0
+;     Format: CUSTOM
+;     Integer: 4 bytes
+;     Offset: 8 bytes
+;     Dumped from database version: 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
+;     Dumped by pg_dump version: 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
+;
+;
+; Selected TOC Entries:
+;
+5; 2615 2200 SCHEMA - public dms_owner
+3411; 0 0 ACL - SCHEMA public dms_owner
+218; 1255 16446 FUNCTION public synthetic_fn() dms_owner
+217; 1259 16439 TABLE public items dms_owner
+3412; 0 0 ACL public TABLE items dms_owner
+216; 1259 16431 TABLE public migrations dms_owner
+3413; 0 0 ACL public TABLE migrations dms_owner
+215; 1259 16430 SEQUENCE public migrations_id_seq dms_owner
+3414; 0 0 SEQUENCE OWNED BY public migrations_id_seq dms_owner
+3415; 0 0 ACL public SEQUENCE migrations_id_seq dms_owner
+3254; 2604 16434 DEFAULT public migrations id dms_owner
+3404; 0 16439 TABLE DATA public items dms_owner
+3403; 0 16431 TABLE DATA public migrations dms_owner
+3416; 0 0 SEQUENCE SET public migrations_id_seq dms_owner
+3258; 2606 16445 CONSTRAINT public items items_pkey dms_owner
+3256; 2606 16438 CONSTRAINT public migrations migrations_pkey dms_owner
+2044; 826 16429 DEFAULT ACL public DEFAULT PRIVILEGES FOR SEQUENCES dms_owner
+2043; 826 16428 DEFAULT ACL public DEFAULT PRIVILEGES FOR TABLES dms_owner
