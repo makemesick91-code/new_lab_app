@@ -131,6 +131,62 @@ it('refuses a correctly signed manifest whose content is invalid', function (arr
     'an environment contract digest that is not a sha256 (F3)' => [['DMS_ROLE_MANIFEST_ENV_CONTRACT_SHA256' => 'none'], [], 'ENV_CONTRACT_SHA256 is not a sha256'],
 ]);
 
+/** R6-B6-REOPEN-1 (Pack 67b §2.2 G-O1, G-O2; D-5): a contract-3 manifest's two role lists. */
+function rdmeContract3(array $overrides = []): array
+{
+    return array_merge([
+        'DMS_ROLE_MANIFEST_CONTRACT' => '3',
+        'DMS_ROLE_MANIFEST_ROLES' => 'app_runtime dms_owner fixture_su app_reader',
+        'DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES' => 'fixture_su',
+        'DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES' => 'app_reader',
+    ], $overrides);
+}
+
+it('parses a contract-3 manifest with both role lists, and reads a contract-2 manifest\'s lists as none (M-1, M-2)', function (array $overrides, string $expected) {
+    $dir = rdmeDir();
+    $file = rdmeManifest($dir, $overrides);
+    $run = rdmeSh('dms_restore_manifest_verify "$M" "$A" > /dev/null && echo "c=${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_CONTRACT]} d=${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES]} g=${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES]}"', ['M' => $file, 'A' => "{$dir}/anchor"]);
+    rdmeCleanup($dir);
+
+    expect($run['exit'])->toBe(0, $run['out'])
+        ->and($run['out'])->toBe($expected);
+})->with([
+    'M-1 contract 3, both lists' => [rdmeContract3(), 'c=3 d=fixture_su g=app_reader'],
+    'M-1 contract 3, both lists none' => [rdmeContract3(['DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES' => 'none', 'DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES' => 'none']), 'c=3 d=none g=none'],
+    'M-2 contract 2 reads both as none' => [[], 'c=2 d=none g=none'],
+    'M-5 runtime grant-only after R6 (post-split, K-16)' => [rdmeContract3(['DMS_ROLE_MANIFEST_R6_OWNER_ROLE' => 'dms_owner', 'DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES' => 'app_runtime app_reader']), 'c=3 d=fixture_su g=app_runtime app_reader'],
+]);
+
+it('refuses a contract-3 manifest whose role lists are invalid, and a key of the other contract (M-2…M-6)', function (array $overrides, string $message) {
+    $dir = rdmeDir();
+    $file = rdmeManifest($dir, $overrides);
+    $run = rdmeSh('dms_restore_manifest_verify "$M" "$A"; echo "count=${#DMS_ROLE_MANIFEST[@]}"', ['M' => $file, 'A' => "{$dir}/anchor"]);
+    rdmeCleanup($dir);
+
+    expect($run['out'])->toContain($message)
+        ->and($run['out'])->toContain('count=0');
+})->with([
+    'M-2 contract 2 carrying a contract-3 key' => [['DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES' => 'none'], 'unknown key DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES for contract 2'],
+    'M-2 contract 3 without DEFAULT_ACL_ONLY_ROLES' => [rdmeContract3(['DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES' => null]), 'DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES is missing'],
+    'M-2 contract 3 without GRANT_ONLY_ROLES' => [rdmeContract3(['DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES' => null]), 'DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES is missing'],
+    'M-2 an unknown contract' => [rdmeContract3(['DMS_ROLE_MANIFEST_CONTRACT' => '4']), 'unsupported contract'],
+    'M-3 DEFAULT_ACL_ONLY role outside ROLES' => [rdmeContract3(['DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES' => 'ghost']), "DEFAULT_ACL_ONLY_ROLES role 'ghost' is not one of ROLES"],
+    'M-3 DEFAULT_ACL_ONLY reserved name' => [rdmeContract3(['DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES' => 'pg_database_owner']), "DEFAULT_ACL_ONLY_ROLES role name 'pg_database_owner' is reserved"],
+    'M-3 DEFAULT_ACL_ONLY drill name' => [rdmeContract3(['DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES' => 'drill_super']), "DEFAULT_ACL_ONLY_ROLES role name 'drill_super' is reserved"],
+    'M-3 DEFAULT_ACL_ONLY quoted name' => [rdmeContract3(['DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES' => 'q"uote']), 'DEFAULT_ACL_ONLY_ROLES is neither none nor a single-space-separated list'],
+    'M-3 DEFAULT_ACL_ONLY upper-case name' => [rdmeContract3(['DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES' => 'UPPER']), 'DEFAULT_ACL_ONLY_ROLES is neither none nor a single-space-separated list'],
+    'M-3 DEFAULT_ACL_ONLY glob' => [rdmeContract3(['DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES' => '*']), 'DEFAULT_ACL_ONLY_ROLES is neither none nor a single-space-separated list'],
+    'M-3 DEFAULT_ACL_ONLY empty' => [rdmeContract3(['DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES' => '']), 'DEFAULT_ACL_ONLY_ROLES is neither none nor a single-space-separated list'],
+    'M-3 DEFAULT_ACL_ONLY none mixed with a name' => [rdmeContract3(['DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES' => 'none fixture_su']), 'DEFAULT_ACL_ONLY_ROLES mixes none with role names'],
+    'M-3 DEFAULT_ACL_ONLY a name twice' => [rdmeContract3(['DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES' => 'fixture_su fixture_su']), "DEFAULT_ACL_ONLY_ROLES lists 'fixture_su' twice"],
+    'M-3 DEFAULT_ACL_ONLY name starting with a digit' => [rdmeContract3(['DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES' => '9role']), "role name '9role' is not a plain lowercase role name"],
+    'M-4 GRANT_ONLY role outside ROLES' => [rdmeContract3(['DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES' => 'ghost']), "GRANT_ONLY_ROLES role 'ghost' is not one of ROLES"],
+    'M-4 GRANT_ONLY reserved pg_ name' => [rdmeContract3(['DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES' => 'pg_read_all_data']), "GRANT_ONLY_ROLES role name 'pg_read_all_data' is reserved"],
+    'M-4 a role in both lists' => [rdmeContract3(['DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES' => 'fixture_su']), "role 'fixture_su' is both DEFAULT_ACL_ONLY and GRANT_ONLY"],
+    'M-5 runtime grant-only before R6' => [rdmeContract3(['DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES' => 'app_runtime']), "RUNTIME_ROLE 'app_runtime' can be grant-only only after R6"],
+    'M-6 R6 owner grant-only' => [rdmeContract3(['DMS_ROLE_MANIFEST_R6_OWNER_ROLE' => 'dms_owner', 'DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES' => 'dms_owner']), "R6_OWNER_ROLE 'dms_owner' can never be grant-only"],
+]);
+
 it('refuses a revoked manifest, or one issued before the revocation list\'s not-before (PR-9)', function (string $list, int $exit, string $message) {
     $dir = rdmeDir();
     $file = rdmeManifest($dir, ['DMS_ROLE_MANIFEST_ID' => 'manifest-0007']);
