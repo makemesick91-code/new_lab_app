@@ -27,13 +27,21 @@
 #       drift-check                                         scripts/privsep-drift-check.sh (rule 233)
 #       sudo-policy-check                                   scripts/sudo-policy-check.sh (rule 235)
 #       posture                                             scripts/production-posture.sh (read-only)
+#       reservation-status                                  scripts/ops/host-reservation.sh status (read-only)
+#       reservation-reserve --release-id <id> --target-sha <40-hex> --base-sha <40-hex> --not-after <YYYYmmdd-HHMMSS>
+#       reservation-release --release-id <id> (--deploy-id <YYYYmmdd-HHMMSS> | --cancel-reason <slug>)
+#                                                           the central release reservation (OD-MG-CENTRAL-HOST-1);
+#                                                           the gateway appends --creator <64-hex>, the SHA-256 of the
+#                                                           public key sshd authenticated (SSH_USER_AUTH), which the
+#                                                           caller cannot supply itself
 #
 # NOT reachable from here, by design: rollback, database restore, BK-2, the
 # release trust anchor, provisioning, any shell. Those are break-glass actions
 # for the administrator account, whose sudo requires the owner's password.
 #
-# The only environment variables ever read are SSH_ORIGINAL_COMMAND (gateway
-# role) and SUDO_USER (dispatcher role, set by sudo itself after env_reset; a
+# The only environment variables ever read are SSH_ORIGINAL_COMMAND and, for the
+# two reservation writes only, SSH_USER_AUTH (gateway role; sshd sets both, the
+# latter only with ExposeAuthInfo) and SUDO_USER (dispatcher role, set by sudo itself after env_reset; a
 # plain account name is handed to the approval submission for its receipt and
 # to nothing else). Paths are constants: an installed root program never takes
 # a path, a PATH entry or an option from its caller's environment.
@@ -59,6 +67,8 @@ readonly DMS_OPERATOR_TOOLS="bash env sudo git composer node npm php pg_dump run
 readonly DMS_OPERATOR_RE_RELEASE='^[a-z0-9][a-z0-9-]{2,79}$'
 readonly DMS_OPERATOR_RE_SHA='^[0-9a-f]{40}$'
 readonly DMS_OPERATOR_RE_DEPLOY_ID='^[0-9]{8}-[0-9]{6}$'
+readonly DMS_OPERATOR_RE_CANCEL_REASON='^[a-z0-9][a-z0-9-]{9,79}$'
+readonly DMS_OPERATOR_RE_KEY_FP='^[0-9a-f]{64}$'
 # A request is lowercase words of [a-z0-9-] separated by single spaces.
 readonly DMS_OPERATOR_RE_REQUEST='^[a-z0-9-]+( [a-z0-9-]+)*$'
 
@@ -75,14 +85,55 @@ usage (through the deploy operator's SSH key):
   submit-approval --release-id <id>   (the signed approval bundle on stdin)
   follow | status | verify <YYYYmmdd-HHMMSS> | trust-check
   drift-check | sudo-policy-check | posture
+  reservation-status
+  reservation-reserve --release-id <id> --target-sha <40-hex> --base-sha <40-hex> --not-after <YYYYmmdd-HHMMSS>
+  reservation-release --release-id <id> (--deploy-id <YYYYmmdd-HHMMSS> | --cancel-reason <10-80 of [a-z0-9-]>)
 USAGE
 }
 
-# dms_operator_validate <word>... — 0 when the words are exactly one allowlisted request.
+# dms_operator_validate_reservation <word>... — the caller's words of a
+# reservation write, WITHOUT the gateway-supplied --creator.
+dms_operator_validate_reservation() {
+  case "${1:-}" in
+    reservation-reserve)
+      [ "$#" -eq 9 ] \
+        && [ "$2" = "--release-id" ] && [[ "$3" =~ $DMS_OPERATOR_RE_RELEASE ]] \
+        && [ "$4" = "--target-sha" ] && [[ "$5" =~ $DMS_OPERATOR_RE_SHA ]] \
+        && [ "$6" = "--base-sha" ] && [[ "$7" =~ $DMS_OPERATOR_RE_SHA ]] \
+        && [ "$8" = "--not-after" ] && [[ "$9" =~ $DMS_OPERATOR_RE_DEPLOY_ID ]]
+      ;;
+    reservation-release)
+      [ "$#" -eq 5 ] \
+        && [ "$2" = "--release-id" ] && [[ "$3" =~ $DMS_OPERATOR_RE_RELEASE ]] \
+        && { { [ "$4" = "--deploy-id" ] && [[ "$5" =~ $DMS_OPERATOR_RE_DEPLOY_ID ]]; } \
+          || { [ "$4" = "--cancel-reason" ] && [[ "$5" =~ $DMS_OPERATOR_RE_CANCEL_REASON ]]; }; }
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+# dms_operator_validate_request <word>... — the caller's request as the SSH
+# gateway receives it (a reservation write never carries --creator here).
+dms_operator_validate_request() {
+  case "${1:-}" in
+    reservation-reserve|reservation-release) dms_operator_validate_reservation "$@" ;;
+    *) dms_operator_validate "$@" ;;
+  esac
+}
+
+# dms_operator_validate <word>... — 0 when the words are exactly one allowlisted
+# request as the privileged dispatcher receives it (reservation writes end with
+# the gateway's --creator <64-hex>).
 dms_operator_validate() {
   [ "$#" -ge 1 ] || return 1
   case "$1" in
-    follow|status|trust-check|drift-check|sudo-policy-check|posture)
+    reservation-reserve|reservation-release)
+      [ "$#" -ge 3 ] && [ "${@: -2:1}" = "--creator" ] && [[ "${@: -1}" =~ $DMS_OPERATOR_RE_KEY_FP ]] \
+        && dms_operator_validate_reservation "${@:1:$#-2}"
+      ;;
+    follow|status|trust-check|drift-check|sudo-policy-check|posture|reservation-status)
       [ "$#" -eq 1 ]
       ;;
     verify)
@@ -116,8 +167,34 @@ dms_operator_split() {
   set -f
   read -r -a words <<< "$request"
   set +f
-  dms_operator_validate "${words[@]}" || return 1
+  dms_operator_validate_request "${words[@]}" || return 1
   printf '%s\n' "${words[@]}"
+}
+
+# dms_operator_key_fingerprint — the lowercase hex SHA-256 of the public key
+# blob sshd authenticated this session with, read from the file named by
+# SSH_USER_AUTH (sshd ExposeAuthInfo). That is the same digest `ssh-keygen -l
+# -E sha256` prints in base64. Refuses unless the file holds exactly one
+# publickey line and nothing else, so a session authenticated any other way
+# (or a missing file) can never write a reservation.
+dms_operator_key_fingerprint() {
+  local file="${SSH_USER_AUTH:-}" line method keytype blob extra count=0 fp=""
+  local LC_ALL=C
+  [ -n "$file" ] && [ -f "$file" ] && [ ! -L "$file" ] || return 1
+  [ "$(stat -c %s -- "$file" 2>/dev/null || echo 99999)" -le 16384 ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    count=$((count + 1))
+    [ "$count" -eq 1 ] || return 1
+    read -r method keytype blob extra <<< "$line"
+    [ "$method" = "publickey" ] && [ -z "${extra:-}" ] || return 1
+    [[ "$keytype" =~ ^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)$ ]] || return 1
+    [[ "$blob" =~ ^[A-Za-z0-9+/]{16,8192}={0,2}$ ]] || return 1
+    fp="$(printf '%s' "$blob" | base64 -d 2>/dev/null | sha256sum)" || return 1
+    fp="${fp%% *}"
+  done < "$file"
+  [ "$count" -eq 1 ] && [[ "$fp" =~ $DMS_OPERATOR_RE_KEY_FP ]] || return 1
+  printf '%s' "$fp"
 }
 
 # dms_operator_trusted_node <trusted uid> <path> — the path is not a symlink, is
@@ -228,6 +305,7 @@ dms_operator_program() {
     drift-check) echo scripts/privsep-drift-check.sh ;;
     sudo-policy-check) echo scripts/sudo-policy-check.sh ;;
     posture) echo scripts/production-posture.sh ;;
+    reservation-status|reservation-reserve|reservation-release) echo scripts/ops/host-reservation.sh ;;
     *) return 1 ;;
   esac
 }
@@ -246,6 +324,16 @@ dms_operator_gateway() {
     exit 64
   fi
   mapfile -t argv <<< "$words"
+  case "${argv[0]}" in
+    reservation-reserve|reservation-release)
+      local fp
+      if ! fp="$(dms_operator_key_fingerprint)"; then
+        dms_operator_deny "a reservation write needs the authenticating public key (sshd ExposeAuthInfo); refusing"
+        exit 64
+      fi
+      argv+=(--creator "$fp")
+      ;;
+  esac
   exec /usr/bin/sudo -n -- "$DMS_OPERATOR_ENTRYPOINT" "${argv[@]}"
 }
 
@@ -291,6 +379,8 @@ dms_operator_dispatch() {
   [[ "$submitter" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || submitter="unknown"
   case "$action" in
     drift-check|sudo-policy-check|posture) set -- ;;
+    reservation-status) set -- status ;;
+    reservation-reserve|reservation-release) set -- "${1#reservation-}" "${@:2}" ;;
     submit-approval) shift; submission=("SUDO_USER=${submitter}") ;;
   esac
   cd "$DMS_OPERATOR_APP_DIR"

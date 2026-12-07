@@ -27,6 +27,16 @@
 # status read the union of local and central reservations; an unreadable remote
 # refuses. Local files then act as a cache plus metadata (not_after).
 #
+# Optional central HOST reservation (OD-MG-CENTRAL-HOST-1, off by default): with
+# DMS_RESERVATION_CENTRAL_HOST=<ssh destination of the rule-235 deploy operator
+# key> the reservation is ALSO held on the production host through the
+# entrypoint's reservation-* actions (scripts/ops/host-reservation.sh): one
+# active reservation at a time, flock-serialised, attributed to the SSH key.
+# reserve then also needs --base-sha. status / check-merge read the union of
+# the local and host reservations; an unreachable host, a non-zero exit or any
+# output that does not parse exactly refuses (fail closed). The SSH program is
+# DMS_RESERVATION_SSH_BIN (default ssh; the tests stub it).
+#
 # This is a VOLUNTARY tool, not an enforcement boundary (see the runbook).
 set -euo pipefail
 
@@ -34,6 +44,8 @@ STATE_DIR="${DMS_RESERVATION_DIR:-$HOME/.local/state/daengtisiams/release-reserv
 GH_BIN="${GH_BIN:-gh}"
 CENTRAL="${DMS_RESERVATION_CENTRAL_REMOTE:-}"
 GITDIR="${DMS_RESERVATION_GIT_DIR:-.}"
+HOST="${DMS_RESERVATION_CENTRAL_HOST:-}"
+SSH_BIN="${DMS_RESERVATION_SSH_BIN:-ssh}"
 LOG="$STATE_DIR/reservations.log"
 ID_RE='^[a-z0-9][a-z0-9-]{2,79}$'
 SHA_RE='^[0-9a-f]{40}$'
@@ -90,15 +102,55 @@ central_ids() { # prints ids; returns 1 when the remote cannot be read
   [ "$rc" -eq 0 ] || return 1
   printf '%s\n' "$out" | sed -n 's#^[0-9a-f]\{40\}\trefs/release-reservations/##p'
 }
-all_ids() { { local_ids; central_ids || return 1; } | sort -u; }
+# ── central host backend ────────────────────────────────────────────────────
+declare -A H_TSHA=() H_NA=() H_STATE=()
+HOST_IDS=""
+HOST_RC=0; HOST_OUT=""; HOST_ERR=""
+host_call() { # host_call <request words...> — sets HOST_RC / HOST_OUT / HOST_ERR
+  local errf
+  errf="$(mktemp)"
+  HOST_RC=0
+  HOST_OUT="$("$SSH_BIN" -o BatchMode=yes -o ConnectTimeout=15 -T -- "$HOST" "$*" 2>"$errf")" || HOST_RC=$?
+  HOST_ERR="$(head -c 400 "$errf" | tr -cd '[:print:]\n' | tr '\n' ' ')"
+  rm -f -- "$errf"
+}
+# host_status — reads the host's reservations; returns 1 unless the answer is
+# exactly the documented format (fail closed on anything else).
+host_status() {
+  [ -n "$HOST" ] || return 0
+  host_call reservation-status
+  [ "$HOST_RC" -eq 0 ] || return 1
+  local line n=0 first=1 total=""
+  local re_res='^RESERVATION id=([a-z0-9][a-z0-9-]{2,79}) target_sha=([0-9a-f]{40}) base_sha=[0-9a-f]{40} not_after=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z) created_at=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z creator=[0-9a-f]{64} state=(active|expired)$'
+  while IFS= read -r line; do
+    if [ "$first" -eq 1 ]; then [ "$line" = "RESERVATION_STORE=OK" ] || return 1; first=0; continue; fi
+    [ -z "$total" ] || return 1
+    if [[ "$line" =~ $re_res ]]; then
+      H_TSHA[${BASH_REMATCH[1]}]="${BASH_REMATCH[2]}"; H_NA[${BASH_REMATCH[1]}]="${BASH_REMATCH[3]}"
+      H_STATE[${BASH_REMATCH[1]}]="${BASH_REMATCH[4]}"; HOST_IDS+="${BASH_REMATCH[1]}"$'\n'; n=$((n+1))
+    elif [[ "$line" =~ ^ACTIVE_RESERVATIONS=([0-9]+)$ ]]; then total="${BASH_REMATCH[1]}"
+    else return 1; fi
+  done <<< "$HOST_OUT"
+  [ "$first" -eq 0 ] && [ "$total" = "$n" ]
+}
+host_ids() { printf '%s' "$HOST_IDS"; }
+iso_stamp() { date -u -d "@$1" +%Y%m%d-%H%M%S; }
+reason_slug() { # lowercase [a-z0-9-] word, at most 80 characters
+  local r
+  r="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | tr -s '-')"
+  r="${r#-}"; r="${r%-}"; printf '%s' "${r:0:80}" | sed 's/-$//'
+}
+
+all_ids() { { local_ids; central_ids || return 1; host_ids; } | sort -u; }
 
 val() { [ "$#" -ge 2 ] || return 1; printf '%s' "$2"; }  # no die here: a subshell die + the parent trap would print two REFUSE lines
 cmd="${1:-}"; shift || true
-release_id=""; target_sha=""; not_after=""; deploy_id=""; cancel=0; reason=""; pr=""; ref=""; pfile=""
+release_id=""; target_sha=""; base_sha=""; not_after=""; deploy_id=""; cancel=0; reason=""; pr=""; ref=""; pfile=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --release-id) release_id="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
     --target-sha) target_sha="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
+    --base-sha) base_sha="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
     --not-after) not_after="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
     --deploy-id) deploy_id="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
     --cancel) cancel=1; shift ;;
@@ -111,6 +163,9 @@ while [ $# -gt 0 ]; do
 done
 now="$(date -u +%s)"
 check_state_dir
+if [ -n "$HOST" ]; then
+  [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "DMS_RESERVATION_CENTRAL_HOST must be a plain ssh destination name"
+fi
 
 case "$cmd" in
   reserve)
@@ -119,9 +174,15 @@ case "$cmd" in
     na="$(iso_epoch "$not_after")" || die "--not-after must be a canonical UTC instant YYYY-MM-DDTHH:MM:SSZ (the approval's not_after)"
     [ "$na" -gt "$now" ] || die "--not-after $not_after is already in the past"
     [ $((na - now)) -le "$MAX_AHEAD" ] || die "--not-after is more than 72h ahead (approvals are valid at most 72h)"
+    if [ -n "$HOST" ]; then [[ "$base_sha" =~ $SHA_RE ]] || die "--base-sha (full 40-hex) is required with a central host"; fi
     lock
     f="$STATE_DIR/$release_id.reservation"
     [ ! -e "$f" ] || die "reservation $release_id already exists"
+    if [ -n "$HOST" ]; then
+      host_call reservation-reserve --release-id "$release_id" --target-sha "$target_sha" --base-sha "$base_sha" --not-after "$(iso_stamp "$na")"
+      [ "$HOST_RC" -eq 0 ] && [[ "$HOST_OUT" == "RESERVED $release_id $target_sha "* ]] \
+        || die "central host refused or unreachable (rc=$HOST_RC): ${HOST_ERR:-no answer}"
+    fi
     if [ -n "$CENTRAL" ]; then
       rc=0; git -C "$GITDIR" ls-remote --exit-code "$CENTRAL" "refs/release-reservations/$release_id" >/dev/null 2>&1 || rc=$?
       [ "$rc" -eq 2 ] || { [ "$rc" -eq 0 ] && die "reservation $release_id already exists centrally"; die "central remote unreadable (rc=$rc)"; }
@@ -129,7 +190,7 @@ case "$cmd" in
         || die "could not push the central reservation (does $target_sha exist locally?)"
     fi
     printf 'release_id=%s\ntarget_sha=%s\nnot_after=%s\nreserved_at=%s\n' "$release_id" "$target_sha" "$not_after" "$(date -u +%FT%TZ)" > "$f"
-    log "RESERVE $release_id $target_sha not_after=$not_after${CENTRAL:+ central}"
+    log "RESERVE $release_id $target_sha not_after=$not_after${CENTRAL:+ central}${HOST:+ host}"
     echo "RESERVED $release_id $target_sha until $not_after"
     ;;
   release)
@@ -147,6 +208,20 @@ case "$cmd" in
     lock
     f="$STATE_DIR/$release_id.reservation"
     found=0; [ -e "$f" ] && found=1
+    if [ -n "$HOST" ]; then
+      if [ -n "$deploy_id" ]; then
+        host_call reservation-release --release-id "$release_id" --deploy-id "$deploy_id"
+      else
+        slug="$(reason_slug "$reason")"
+        [ "${#slug}" -ge 10 ] || die "--reason must keep at least 10 letters/digits for the central host"
+        host_call reservation-release --release-id "$release_id" --cancel-reason "$slug"
+      fi
+      case "$HOST_RC" in
+        0) [[ "$HOST_OUT" == "RELEASED $release_id "* ]] || die "central host answered unexpectedly"; found=1 ;;
+        5) ;;
+        *) die "central host refused or unreachable (rc=$HOST_RC): ${HOST_ERR:-no answer}" ;;
+      esac
+    fi
     if [ -n "$CENTRAL" ]; then
       rc=0; git -C "$GITDIR" ls-remote --exit-code "$CENTRAL" "refs/release-reservations/$release_id" >/dev/null 2>&1 || rc=$?
       if [ "$rc" -eq 0 ]; then
@@ -161,6 +236,7 @@ case "$cmd" in
     echo "RELEASED $release_id ($why)"
     ;;
   status)
+    host_status || die "central host unreachable or its answer is not well-formed (fail closed)"
     ids="$(all_ids)" || die "central remote unreadable"
     n=0
     while IFS= read -r id; do
@@ -169,6 +245,9 @@ case "$cmd" in
         na="$(iso_epoch "$(field not_after "$f")")" || na=0
         state=active; [ "$na" -gt "$now" ] || state=EXPIRED
         echo "$id target_sha=$(field target_sha "$f") not_after=$(field not_after "$f") state=$state"
+      elif [ -n "${H_TSHA[$id]:-}" ]; then
+        state=active; [ "${H_STATE[$id]}" = active ] || state=EXPIRED
+        echo "$id target_sha=${H_TSHA[$id]} not_after=${H_NA[$id]} state=$state (central host)"
       else
         echo "$id state=central-only (no local metadata)"
       fi
@@ -176,11 +255,13 @@ case "$cmd" in
     echo "ACTIVE_RESERVATIONS=$n"
     ;;
   check-merge)
+    host_status || { verdict_printed=1; echo "REFUSE: central reservation host unreachable or answer malformed (fail closed)" >&2; exit 1; }
     ids="$(all_ids)" || { verdict_printed=1; echo "REFUSE: central reservation remote unreadable (fail closed)" >&2; exit 1; }
     n=0; expired=""
     while IFS= read -r id; do
       [ -n "$id" ] || continue; n=$((n+1)); f="$STATE_DIR/$id.reservation"
-      if [ -e "$f" ]; then na="$(iso_epoch "$(field not_after "$f")")" || na=0; [ "$na" -gt "$now" ] || expired+="$id "; fi
+      if [ -e "$f" ]; then na="$(iso_epoch "$(field not_after "$f")")" || na=0; [ "$na" -gt "$now" ] || expired+="$id "
+      elif [ "${H_STATE[$id]:-}" = expired ]; then expired+="$id "; fi
     done <<< "$ids"
     if [ -n "$pr" ]; then
       [[ "$pr" =~ ^[0-9]+$ ]] || die "--pr must be a number"

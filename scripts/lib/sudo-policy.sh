@@ -75,11 +75,13 @@ _dms_sudo_has_option() {
 # with — the single source for the rendered rule and for the classifier.
 dms_sudo_operator_expressions() {
   printf '%s\n' \
-    '^(status|follow|trust-check|drift-check|sudo-policy-check|posture)$' \
+    '^(status|follow|trust-check|drift-check|sudo-policy-check|posture|reservation-status)$' \
     '^verify [0-9]{8}-[0-9]{6}$' \
     '^start --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --approved-sha [0-9a-f]{40}$' \
     '^submit-approval --release-id [a-z0-9][a-z0-9-][a-z0-9-]+$' \
-    '^check-approval --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --approved-sha [0-9a-f]{40}$'
+    '^check-approval --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --approved-sha [0-9a-f]{40}$' \
+    '^reservation-reserve --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --target-sha [0-9a-f]{40} --base-sha [0-9a-f]{40} --not-after [0-9]{8}-[0-9]{6} --creator [0-9a-f]{64}$' \
+    '^reservation-release --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ (--deploy-id [0-9]{8}-[0-9]{6}|--cancel-reason [a-z0-9][a-z0-9-]+) --creator [0-9a-f]{64}$'
 }
 
 # The PATH the operator's sudo runs the entrypoint with (rendered secure_path).

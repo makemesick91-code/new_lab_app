@@ -34,6 +34,35 @@ outside the release guard's allowlist (`deploy/release-approvals/<id>.approval[.
 Docs-only PRs stay mergeable. The allowlist is duplicated from the guard on purpose (the guard is
 host-installed); a Pest test (`ReleaseReservationMergeGuardTest`) asserts both agree.
 
+## Central host backend (OD-MG-CENTRAL-HOST-1) — optional, OFF by default
+
+`DMS_RESERVATION_CENTRAL_HOST=<ssh destination of the rule-235 deploy operator key>`
+makes `release-reservation.sh` also hold the reservation on the production host,
+through three new entrypoint actions that run `scripts/ops/host-reservation.sh` as root:
+
+| Request (exact words) | Effect |
+|---|---|
+| `reservation-status` | read-only: `RESERVATION_STORE=OK`, one `RESERVATION …` line per reservation, `ACTIVE_RESERVATIONS=N` |
+| `reservation-reserve --release-id <id> --target-sha <40-hex> --base-sha <40-hex> --not-after <YYYYmmdd-HHMMSS UTC>` | acquire (at most one active reservation; ≤72h) |
+| `reservation-release --release-id <id> --deploy-id <YYYYmmdd-HHMMSS>` / `--cancel-reason <10-80 of [a-z0-9-]>` | release / cancel |
+
+- The gateway appends `--creator <sha256 of the authenticating public key>` from
+  `SSH_USER_AUTH` (requires `ExposeAuthInfo yes` for the operator account); the
+  caller cannot supply it. The operator account holds ONE key, so the creator
+  identifies that key, not a person.
+- Store: root 0700 directory, one file per active reservation, `released/`
+  history, append-only `audit.log`; writers hold `flock -x`, status `flock -s`.
+- An expired reservation stays active and blocks until released or cancelled.
+- Fail closed: missing/foreign/group-writable store, an unexpected entry or a
+  record that does not parse exactly → `RESERVATION_STORE=INCONSISTENT|UNAVAILABLE`,
+  exit 3, nothing written. On the client, an unreachable host, a non-zero exit or
+  any status line outside the documented format → REFUSE (check-merge exit 1).
+- `reserve` needs `--base-sha` when the host backend is on; a cancel reason is
+  slugged to lowercase `[a-z0-9-]` (must keep ≥10 characters).
+- Unset the variable to return to the local-only reservation. The backend is
+  useful only after the host install described in the OD-MG-CENTRAL-HOST-1
+  production change contract (separately approved).
+
 ## Auto-merge guard — `scripts/ops/auto-merge-guard.sh`
 
     auto-merge-guard.sh --pr N --head-sha FULL_SHA [--execute]
