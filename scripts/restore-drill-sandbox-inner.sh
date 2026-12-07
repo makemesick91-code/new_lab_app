@@ -127,8 +127,11 @@ DEFAULT_ACLS="${DRILL_DEFAULT_ACLS:-none}"
 TUPLES=()
 declare -A WANT_DEFACL=() SEEN_TUPLE=()
 if [ "$DEFAULT_ACLS" != none ]; then
-  # Length first, then the alphabet with an unbounded "+" (review 68nc HIGH-1: a {1,8192} bound is expanded by the
-  # regex compiler into ~1 GB and the unit's memory cap kills bash).
+  # The HIGH-1 fix at this site (review 68nc) is the unbounded "+" below: a {1,8192} bound is expanded by the regex
+  # compiler into ~1 GB and the unit's memory cap kills bash. The length check before it is DEFENCE IN DEPTH only
+  # (68ni LOW-2, M2 an equivalent mutant): by the tuple grammar the longest valid value is 32 x 141 + 31 = 4543
+  # characters (141 = 63 + ":public:r:" + 63 + ":arwd"), so a value over 8192 already fails the 32-tuple or per-tuple
+  # check below; the check is kept because it is cheap and bounds the "+" match explicitly.
   [ "${#DEFAULT_ACLS}" -le 8192 ] && [[ "$DEFAULT_ACLS" =~ ^[a-zA-Z0-9_:\ -]+$ ]] && [[ "$DEFAULT_ACLS" != *"  "* ]] || fail default_acls_invalid 12
   for t in $DEFAULT_ACLS; do
     [ "${#TUPLES[@]}" -lt 32 ] || fail default_acls_invalid 12

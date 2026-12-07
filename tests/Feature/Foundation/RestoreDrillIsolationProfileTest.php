@@ -340,6 +340,33 @@ it('refuses in the guest a re-creation input the host would refuse too: quotes, 
     'thirty-three tuples' => ['app_runtime', implode(' ', array_fill(0, 33, 'fixture_su:-:r:app_runtime:r')), 'none', 'none', 'default_acls_invalid'],
 ]);
 
+it('refuses in the guest a 33rd DISTINCT tuple and accepts 32 (the duplicate-tuple refusal must not be what refuses it; T8)', function (int $n, string $want) {
+    $r = fn (int $i): string => 'r'.str_pad((string) $i, 62, '0', STR_PAD_LEFT);
+    $roles = implode(' ', array_map($r, range(1, 66)));
+    $acls = implode(' ', array_map(fn (int $i): string => $r($i).':public:r:'.$r($i + 33).':arwd', range(1, $n)));
+    $run = rdipInnerInputs($roles, $r(1), $acls);
+
+    expect($run['out'])->toBe($want, $run['out'].$run['err']);
+})->with(['32 distinct tuples' => [32, 'accepted tuples=32'], '33 distinct tuples' => [33, 'stage=default_acls_invalid exit=12']]);
+
+it('pins the grammar cap that makes the guest\'s 8192-character length check an equivalent mutant (68ni LOW-2, M2): the longest valid value is 32 x 141 + 31 = 4543 characters', function () {
+    $inner = (string) file_get_contents(base_path('scripts/restore-drill-sandbox-inner.sh'));
+    // The bound's inputs: names of at most 63 characters, schema "public" (6) at most, one type letter, at most four
+    // privilege letters, at most 32 tuples, one separator between tuples.
+    expect($inner)->toContain('[[ "$t" =~ ^([a-z_][a-z0-9_]{0,62}):(-|public):(r):([a-z_][a-z0-9_]{0,62}):(a?r?w?d?)$ ]]')
+        ->and($inner)->toContain('[[ "$t" =~ ^([a-z_][a-z0-9_]{0,62}):(-|public):(S):([a-z_][a-z0-9_]{0,62}):(r?w?U?)$ ]]')
+        ->and($inner)->toContain('[ "${#TUPLES[@]}" -lt 32 ] || fail default_acls_invalid 12');
+    $max = 63 + 1 + 6 + 1 + 1 + 1 + 63 + 1 + 4;
+    $cap = 32 * $max + 31;
+    $r = fn (int $i): string => 'r'.str_pad((string) $i, 62, '0', STR_PAD_LEFT);
+    $value = implode(' ', array_map(fn (int $i): string => $r($i).':public:r:'.$r($i + 32).':arwd', range(1, 32)));
+    $run = rdipInnerInputs(implode(' ', array_map($r, range(1, 64))), $r(1), $value);
+
+    expect($max)->toBe(141)->and($cap)->toBe(4543)->and(strlen($value))->toBe($cap)
+        ->and($cap)->toBeLessThan(8192)
+        ->and($run['out'])->toBe('accepted tuples=32', $run['out'].$run['err']);
+});
+
 it('validates the default-privilege header value in dms_sandbox_run with bounded memory before any unit starts (68nc HIGH-1, second site, adversarial)', function (string $case) {
     [$roles, $max] = rdipMaxTuples();
     $value = match ($case) {

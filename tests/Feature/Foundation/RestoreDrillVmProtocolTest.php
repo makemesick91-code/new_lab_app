@@ -91,6 +91,15 @@ it('refuses an input header that is malformed, incomplete or carries an unknown 
     'role list with a quote' => ['sed -i "s/^grant_only_roles=none$/grant_only_roles=app\x27runtime/" "$T/input.raw"'],
 ]);
 
+it('bounds the transport\'s default-privilege value at exactly 32 tuples: 32 distinct tuples parse, a 33rd is refused (68ni LOW-1, M7)', function (int $n, int $exit) {
+    $dir = rdvmDir();
+    $acls = implode(' ', array_map(fn (int $i): string => sprintf('o%02d:public:r:g%02d:arwd', $i, $i), range(1, $n)));
+    $run = rdvmSh(RDVM_BUILD.'sed -i "s/^default_acls=none$/default_acls=$ACLS/" "$T/input.raw"; dms_vm_default_acls_ok "$ACLS"; echo "ok=$?"; dms_vm_input_parse "$T/input.raw"; echo "parse=$?"', ['T' => $dir, 'ACLS' => $acls]);
+    (new Process(['rm', '-rf', '--', $dir]))->run();
+
+    expect($run['out'])->toBe("ok={$exit}\nparse={$exit}", $run['err']);
+})->with(['32 tuples (the boundary)' => [32, 0], '33 tuples' => [33, 1]]);
+
 it('round-trips the input header at its maximum sizes: 64 roles of 63 characters, 32 tuples, both role lists, 16 pins and 16 extensions (68k R2; 68nc LOW-7)', function () {
     $dir = rdvmDir();
     $run = rdvmSh(<<<'SH'
