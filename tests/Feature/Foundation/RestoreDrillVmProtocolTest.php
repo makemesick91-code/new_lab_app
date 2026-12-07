@@ -554,8 +554,9 @@ it('refuses, before any VM, an archive extension the signed contract does not na
         ->and($orch)->not->toContain('[extension_allowlist]="${EXTENSIONS:-none}"')
         ->and($gate)->toContain('--manifest "$INBOX/manifest" "$INBOX/pgstat.dump")"; cp "$OUT/last.txt" "$OUT/V24.txt"')
         ->and($gate)->toContain("has V24 'which the signed environment contract does not name' && ! has V24 'VM boot' && recorded V24")
-        ->and($gate)->toContain('[ "$starts" = 17 ] && [ "$NREC" = 34 ]')
-        ->and(substr_count($gate, 'clean_after V2'))->toBe(4);
+        // R6-B6-REOPEN-1 T8: V25, V26 and V28 add three drills (17 -> 20 starts, 34 -> 40 records) and two clean_after V2x
+        ->and($gate)->toContain('[ "$starts" = 20 ] && [ "$NREC" = 40 ]')
+        ->and(substr_count($gate, 'clean_after V2'))->toBe(6);
 });
 
 it('records a refusal at every orchestrator stage: each stage the orchestrator sets is one the signer accepts (CI run 21)', function () {
@@ -985,4 +986,33 @@ it('keeps the D6 tmpfs limit the orchestrator applies equal to the one the evide
     expect(preg_match_all('/(?:^|[; ])TMPFS_MAX_MIB=(\d+)/m', $o, $om))->toBe(1)
         ->and(preg_match_all('/^DMS_DRILL_EVIDENCE_D6_TMPFS_MAX_MIB=(\d+)$/m', $e, $em))->toBe(1)
         ->and($om[1][0])->toBe($em[1][0]);
+});
+
+it('decides the real-sandbox gate\'s drills like the orchestrator: dms_vm_decide with 7 arguments, then contract 6\'s four fidelity conditions in order, and runs S-preshape, S-postshape and S-canary (R6-B6-REOPEN-1 T8)', function () {
+    $gate = (string) file_get_contents(base_path('deploy/restore-drill-vm/ci/real-sandbox-gate.sh'));
+    $orch = (string) file_get_contents(base_path('scripts/restore-drill-vm.sh'));
+    $order = ['FAIL:schema_owner_mismatch', 'FAIL:default_acl_mismatch', 'FAIL:defacl_only_owned_objects', 'FAIL:grant_only_owned_objects'];
+    $pos = fn (string $hay) => array_map(fn (string $r) => strpos($hay, $r), $order);
+
+    expect($gate)->toContain('dec="$(dms_vm_decide 0 "$run" "$ps" "$ed" "$et" "$es" "")"')
+        ->and($gate)->not->toContain('dms_vm_decide 0 "$run" "$ps" "$ed" "$et" "$es")"')
+        ->and($pos($gate))->each->toBeInt()
+        ->and($pos($gate))->toBe(array_values(array_filter($pos($gate))))
+        ->and($pos($gate)[0])->toBeLessThan($pos($gate)[1])->and($pos($gate)[1])->toBeLessThan($pos($gate)[2])->and($pos($gate)[2])->toBeLessThan($pos($gate)[3])
+        ->and($pos($orch))->each->toBeInt()
+        ->and($gate)->toContain('[schema_owner]="$so" [default_acls]="$da" [defacl_only_roles]="$G_DO" [grant_only_roles]="$G_GO"')
+        ->and($gate)->toContain('d="$(drill S-preshape "$FX/preshape.dump")"')
+        ->and($gate)->toContain('d="$(drill S-postshape "$FX/postshape.dump")"')
+        ->and($gate)->toContain('d="$(drill S-canary "$FX/defacl-canary.dump" none 256 300 "$FX/preshape.dump")"');
+});
+
+it('expects the vm-boot gate to check contract 6 in V1-complete and to run V25 (preshape GO), V26 (postshape GO) and V28 (refused before any VM) under contract-3 manifests (R6-B6-REOPEN-1 T8)', function () {
+    $gate = (string) file_get_contents(base_path('deploy/restore-drill-vm/ci/vm-boot-gate.sh'));
+
+    expect($gate)->toContain('[ "$(dig "$exp" schema_owner_sha256)" = "$(dig "$gst" schema_owner_sha256)" ] && [ "$(dig "$exp" default_acl)" = "$(dig "$gst" default_acl)" ]')
+        ->and($gate)->toContain('manifest "$W/manifest-preshape" ci-manifest-0007 "$W/env-contract" "app_runtime fixture_su" none fixture_su none')
+        ->and($gate)->toContain('manifest "$W/manifest-postshape" ci-manifest-0008 "$W/env-contract" "app_runtime dms_owner" dms_owner none app_runtime')
+        ->and($gate)->toContain("has V25 '^Decision: GO ' && recorded V25 && [ \"\$(gofacts V25)\" = 0 ]")
+        ->and($gate)->toContain("has V26 '^Decision: GO ' && recorded V26 && [ \"\$(gofacts V26)\" = 0 ]")
+        ->and($gate)->toContain("[ \"\$rc\" = 2 ] && has V28 '^REFUSED: ' && ! has V28 'VM boot' && recorded V28");
 });

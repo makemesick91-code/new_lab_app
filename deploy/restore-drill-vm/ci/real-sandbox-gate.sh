@@ -106,8 +106,10 @@ fi
 FX="$REPO/tests/Fixtures/restore-drill"
 # shellcheck source=/dev/null
 . "$REPO/scripts/lib/restore-archive.sh"
-drill() { # <label> <archive> [extension allowlist] [tmpfs MiB] [timeout s] -> prints decision; facts in $OUT/<label>.facts
-  local label="$1" archive="$2" exts="${3:-none}" tmpfs="${4:-256}" timeout="${5:-300}" d et ed es run ps pb pk piv te
+# R6-B6-REOPEN-1 T8: the manifest (contract 3) every drill() uses; the S-preshape/S-postshape/S-canary checks set it.
+G_ROLES="app_runtime dms_owner"; G_RT=app_runtime; G_OW=none; G_DO=none; G_GO=none
+drill() { # <label> <archive> [extension allowlist] [tmpfs MiB] [timeout s] [header archive] -> prints decision; facts in $OUT/<label>.facts
+  local label="$1" archive="$2" exts="${3:-none}" tmpfs="${4:-256}" timeout="${5:-300}" hdr="${6:-$2}" d et ed es run ps pb pk piv te so da eso eda e id dec
   d="$(mktemp -d)"; chmod 0755 "$d"; DRILL_DIRS+=("$d")
   dms_archive_count_program > "$d/count.awk"
   "$PGBIN/pg_restore" --section=data --restrict-key=gatek -f - "$archive" | awk -f "$d/count.awk" > "$d/counts" || { echo "FAIL:host_count"; return 0; }
@@ -115,23 +117,45 @@ drill() { # <label> <archive> [extension allowlist] [tmpfs MiB] [timeout s] -> p
   # P4P-1: the catalog shape from the TOC (an archive the host would refuse still drives the guest here: inner layer).
   "$PGBIN/pg_restore" -l "$archive" > "$d/toc"
   te=""; [ "$exts" = none ] || te="$exts"
-  dms_archive_toc_validate "$d/toc" "app_runtime dms_owner" "$te" > /dev/null; es="$DMS_ARCHIVE_SHAPE"
+  dms_archive_toc_validate "$d/toc" "$G_ROLES" "$te" "$G_RT" "$G_OW" "$G_DO" "$G_GO" 3 > /dev/null; es="$DMS_ARCHIVE_SHAPE"
+  # The header's re-creation fields, parsed by the host's own functions from the header archive (the canary is driven
+  # with the valid pre-split header, SU-4 (b)); an archive the host refuses gets the neutral defaults.
+  so=pg_database_owner; da=none; eso="$(printf 'pg_database_owner\n' | sha256sum | cut -d' ' -f1)"; eda="$(printf '' | sha256sum | cut -d' ' -f1)"
+  TZ=UTC LC_ALL=C "$PGBIN/pg_restore" -l "$hdr" > "$d/htoc"
+  if dms_archive_toc_validate "$d/htoc" "$G_ROLES" "$te" "$G_RT" "$G_OW" "$G_DO" "$G_GO" 3 > /dev/null; then
+    for e in "${DMS_ARCHIVE_DEFACL_ENTRIES[@]}"; do
+      id="${e%% *}"; grep -E "^${id}; " "$d/htoc" > "$d/one"
+      "$PGBIN/pg_restore" -L "$d/one" --restrict-key=dmsinspect0 -f - "$hdr" > "$d/defacl.${id}"
+    done
+    if dms_archive_defacl_parse "$d" "$G_ROLES" "$G_DO" > /dev/null; then
+      so="$DMS_ARCHIVE_SCHEMA_OWNER"; da="${DMS_ARCHIVE_DEFACL_TUPLES[*]:-none}"; eso="$(dms_archive_schema_owner_sha256)"; eda="$(dms_archive_defacl_digest)"
+    fi
+  fi
   run="$(dms_sandbox_unit_name)"
   cp -- "$archive" "$d/payload"
   pb="$(stat -c %s "$d/payload")"; ps="$(sha256sum "$d/payload" | cut -d' ' -f1)"
   read -r pk piv < <(dms_vm_input_key_iv)
   # shellcheck disable=SC2034
   declare -A IN=([run_id]="$run" [payload_bytes]="$pb" [payload_sha256]="$ps" [payload_key]="$pk" [payload_iv]="$piv"
-    [roles]="app_runtime dms_owner" [runtime_role]=app_runtime [extension_allowlist]="$exts" [locale]=C.UTF-8 [env_pins]=none
+    [roles]="$G_ROLES" [runtime_role]="$G_RT" [extension_allowlist]="$exts" [locale]=C.UTF-8 [env_pins]=none
     [tmpfs_mib]="$tmpfs" [memory_mib]=768 [tasks]=64 [timeout_seconds]="$timeout"
-    [schema_owner]=pg_database_owner [default_acls]=none [defacl_only_roles]=none [grant_only_roles]=none)
+    [schema_owner]="$so" [default_acls]="$da" [defacl_only_roles]="$G_DO" [grant_only_roles]="$G_GO")
   dms_vm_input_build "$d/input.raw" "$d/payload" IN
   head -c "$DMS_VM_OUTPUT_BYTES" /dev/zero > "$d/output.raw"
   chmod 0644 "$d/input.raw" "$d/output.raw"
   "${RUNNER[@]}" bash "$REPO/scripts/restore-drill-vm-guest.sh" "$d/input.raw" "$d/output.raw" "$MODE" > /dev/null 2>&1
   dms_vm_output_parse "$d/output.raw" || true
-  for k in "${!DMS_VM_OUTPUT[@]}"; do echo "$k=${DMS_VM_OUTPUT[$k]}"; done | sort > "$OUT/${label}.facts"
-  dms_vm_decision_safe "$(dms_vm_decide 0 "$run" "$ps" "$ed" "$et" "$es")"
+  { for k in "${!DMS_VM_OUTPUT[@]}"; do echo "$k=${DMS_VM_OUTPUT[$k]}"; done; echo "expected_schema_owner_sha256=$eso"; echo "expected_default_acl=$eda"; echo "expected_shape=$es"; } | sort > "$OUT/${label}.facts"
+  # The orchestrator's decision (restore-drill-vm.sh): dms_vm_decide with its 7 arguments (no environment contract in
+  # the gate: "" leaves the environment digest unchecked, it is asserted to be well formed below), then evidence
+  # contract 6's four fidelity conditions, in the orchestrator's order, each its own FAIL reason.
+  dec="$(dms_vm_decide 0 "$run" "$ps" "$ed" "$et" "$es" "")"
+  if [ "$dec" = GO ] && ! [[ "${DMS_VM_OUTPUT[sandbox_env_digest]:-x}" =~ ^[0-9a-f]{64}$ ]]; then dec="FAIL:env_digest_malformed"; fi
+  if [ "$dec" = GO ] && [ "${DMS_VM_OUTPUT[sandbox_schema_owner_sha256]:-x}" != "$eso" ]; then dec="FAIL:schema_owner_mismatch"; fi
+  if [ "$dec" = GO ] && [ "${DMS_VM_OUTPUT[sandbox_default_acl]:-x}" != "$eda" ]; then dec="FAIL:default_acl_mismatch"; fi
+  if [ "$dec" = GO ] && [ "${DMS_VM_OUTPUT[sandbox_defacl_only_owned]:-x}" != 0 ]; then dec="FAIL:defacl_only_owned_objects"; fi
+  if [ "$dec" = GO ] && [ "${DMS_VM_OUTPUT[sandbox_grant_only_owned]:-x}" != 0 ]; then dec="FAIL:grant_only_owned_objects"; fi
+  dms_vm_decision_safe "$dec"
   "${RUNNER[@]}" rm -rf -- "$d"
 }
 fact() { sed -n "s/^$2=//p" "$OUT/$1.facts" | head -n 1; }
@@ -166,6 +190,19 @@ d="$(drill S-vanish "$FX/vanish.dump")"
 check S-vanish "self-erasing pre-data code (review round 5) never runs (P5-1)" "$(undef S-vanish pre_data "$d")" "$d"
 d="$(drill S-r6 "$FX/r6owner.dump")"
 check S-r6 "runtime-owned objects are counted from the restored catalog (P5, PR-3)" "$([ "$(fact S-r6 sandbox_runtime_owned_objects)" -gt 0 ]; echo $?)" "runtime_owned=$(fact S-r6 sandbox_runtime_owned_objects)"
+
+# --- R6-B6-REOPEN-1 T8: the guest excludes the archive's SCHEMA public and DEFAULT ACL entries and re-creates them --
+fid() { [ "$(fact "$1" sandbox_schema_owner_sha256)" = "$(fact "$1" expected_schema_owner_sha256)" ] && [ "$(fact "$1" sandbox_default_acl)" = "$(fact "$1" expected_default_acl)" ] && [ "$(fact "$1" sandbox_defacl_only_owned)" = 0 ] && [ "$(fact "$1" sandbox_grant_only_owned)" = 0 ]; echo $?; }
+G_ROLES="app_runtime fixture_su"; G_RT=app_runtime; G_OW=none; G_DO=fixture_su; G_GO=none
+d="$(drill S-preshape "$FX/preshape.dump")"
+check S-preshape "the pre-split shape restores GO with schema owner and default privileges re-created equal to the host's model (G-1)" "$([ "$d" = GO ] && [ "$(fid S-preshape)" = 0 ]; echo $?)" "$d"
+d="$(drill S-canary "$FX/defacl-canary.dump" none 256 300 "$FX/preshape.dump")"
+check S-canary "the same-length canary entry is excluded: driven with the valid header it is GO, no canary table (SU-4 (b))" "$([ "$d" = GO ] && [ "$(fact S-canary sandbox_base_table_count)" = 2 ] && [ "$(fact S-canary sandbox_catalog_shape)" = "$(fact S-canary expected_shape)" ] && [ "$(fid S-canary)" = 0 ]; echo $?)" "$d tables=$(fact S-canary sandbox_base_table_count)"
+G_ROLES="app_runtime dms_owner"; G_RT=app_runtime; G_OW=dms_owner; G_DO=none; G_GO=app_runtime
+d="$(drill S-postshape "$FX/postshape.dump")"
+check S-postshape "the R6 split shape restores GO, the grant-only runtime role owns nothing (G-2)" "$([ "$d" = GO ] && [ "$(fid S-postshape)" = 0 ]; echo $?)" "$d"
+G_ROLES="app_runtime dms_owner"; G_RT=app_runtime; G_OW=none; G_DO=none; G_GO=none
+limit S-unit-env "the inspection unit's environment under DynamicUser is not exercised by this gate yet (68k S-unit-env: T8 open item)" "not_implemented"
 
 # --- X: resource exhaustion stays inside the unit (hostile archives built here, synthetic data only) ------------------
 "$PGBIN/psql" -X -q -h "$DSHM" -p "$DPORT" -U decoy_super -d postgres -c "CREATE ROLE app_runtime" -c "CREATE DATABASE xfill OWNER app_runtime" -c "CREATE DATABASE xtime OWNER app_runtime" > /dev/null

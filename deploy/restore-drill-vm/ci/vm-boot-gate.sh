@@ -69,10 +69,17 @@ envcontract "$W/env-contract-pgstat-badver" ci-env-contract-0006 DMS_ENV_EXTENSI
 cp "$W/env-contract" "$W/env-contract-tampered"; cp "$W/env-contract.sig" "$W/env-contract-tampered.sig"
 sed -i 's/^DMS_ENV_SET_ARRAY_NULLS=.*/DMS_ENV_SET_ARRAY_NULLS=off/' "$W/env-contract-tampered"
 csha() { sha256sum "$1" | cut -d' ' -f1; }
-manifest() { # <file> <id> [environment contract file]
+manifest() { # <file> <id> [environment contract file] [roles] [R6 owner] [DEFAULT-ACL-only roles] [grant-only roles]
+  # With roles given, a contract-3 manifest (R6-B6-REOPEN-1: the two role lists), else the contract-2 one.
   {
-    printf 'DMS_ROLE_MANIFEST_CONTRACT=2\nDMS_ROLE_MANIFEST_ID=%s\nDMS_ROLE_MANIFEST_ROLES=app_runtime dms_owner\n' "$2"
-    printf 'DMS_ROLE_MANIFEST_RUNTIME_ROLE=app_runtime\nDMS_ROLE_MANIFEST_R6_OWNER_ROLE=none\nDMS_ROLE_MANIFEST_ISSUED_BY=owner@ci\n'
+    if [ -n "${4:-}" ]; then
+      printf 'DMS_ROLE_MANIFEST_CONTRACT=3\nDMS_ROLE_MANIFEST_ID=%s\nDMS_ROLE_MANIFEST_ROLES=%s\n' "$2" "$4"
+      printf 'DMS_ROLE_MANIFEST_RUNTIME_ROLE=app_runtime\nDMS_ROLE_MANIFEST_R6_OWNER_ROLE=%s\nDMS_ROLE_MANIFEST_ISSUED_BY=owner@ci\n' "${5:-none}"
+      printf 'DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES=%s\nDMS_ROLE_MANIFEST_GRANT_ONLY_ROLES=%s\n' "${6:-none}" "${7:-none}"
+    else
+      printf 'DMS_ROLE_MANIFEST_CONTRACT=2\nDMS_ROLE_MANIFEST_ID=%s\nDMS_ROLE_MANIFEST_ROLES=app_runtime dms_owner\n' "$2"
+      printf 'DMS_ROLE_MANIFEST_RUNTIME_ROLE=app_runtime\nDMS_ROLE_MANIFEST_R6_OWNER_ROLE=none\nDMS_ROLE_MANIFEST_ISSUED_BY=owner@ci\n'
+    fi
     printf 'DMS_ROLE_MANIFEST_ENV_CONTRACT_SHA256=%s\n' "$(csha "${3:-$W/env-contract}")"
     printf 'DMS_ROLE_MANIFEST_ISSUED_AT=%s\nDMS_ROLE_MANIFEST_NOT_AFTER=%s\n' "$(date -u -d '-1 minute' +%Y-%m-%dT%H:%M:%SZ)" "$(date -u -d '+1 day' +%Y-%m-%dT%H:%M:%SZ)"
   } > "$1"
@@ -85,16 +92,20 @@ manifest "$W/manifest-tz" ci-manifest-0003 "$W/env-contract-tz"
 manifest "$W/manifest-tampered-env" ci-manifest-0004 "$W/env-contract-tampered"
 manifest "$W/manifest-pgstat" ci-manifest-0005 "$W/env-contract-pgstat"
 manifest "$W/manifest-pgstat-badver" ci-manifest-0006 "$W/env-contract-pgstat-badver"
+# R6-B6-REOPEN-1 T8 (V25, V26, V28): the pre-split and R6-split shapes, contract-3 manifests.
+manifest "$W/manifest-preshape" ci-manifest-0007 "$W/env-contract" "app_runtime fixture_su" none fixture_su none
+manifest "$W/manifest-postshape" ci-manifest-0008 "$W/env-contract" "app_runtime dms_owner" dms_owner none app_runtime
 cp "$W/manifest" "$W/manifest-tampered"; cp "$W/manifest.sig" "$W/manifest-tampered.sig"
 sed -i 's/^DMS_ROLE_MANIFEST_ROLES=.*/DMS_ROLE_MANIFEST_ROLES=app_runtime dms_owner intruder/' "$W/manifest-tampered"
 printf -- '--\n-- PostgreSQL database dump\n--\n\nSELECT 1;\n' > "$W/plain.sql"
-for f in clean bomb vanish ext arrnull pgstat; do cp -- "$FX/$f.dump" "$W/$f.dump"; done
+for f in clean bomb vanish ext arrnull pgstat preshape postshape defacl-fn; do cp -- "$FX/$f.dump" "$W/$f.dump"; done
 # The inbox: the operator's files, group-readable by the runner, writable by nobody else.
 for f in manifest manifest.sig manifest-revoked manifest-revoked.sig manifest-tampered manifest-tampered.sig plain.sql clean.dump bomb.dump vanish.dump ext.dump \
   arrnull.dump manifest-nulls-off manifest-nulls-off.sig manifest-tz manifest-tz.sig manifest-tampered-env manifest-tampered-env.sig \
   env-contract env-contract.sig env-contract-nulls-off env-contract-nulls-off.sig env-contract-tz env-contract-tz.sig env-contract-tampered env-contract-tampered.sig \
   pgstat.dump env-contract-pgstat env-contract-pgstat.sig env-contract-pgstat-badver env-contract-pgstat-badver.sig manifest-pgstat manifest-pgstat.sig \
-  manifest-pgstat-badver manifest-pgstat-badver.sig; do
+  manifest-pgstat-badver manifest-pgstat-badver.sig preshape.dump postshape.dump defacl-fn.dump manifest-preshape manifest-preshape.sig \
+  manifest-postshape manifest-postshape.sig; do
   sudo install -o "$(id -un)" -g dmsdrill-inbox -m 0640 "$W/$f" "$INBOX/$f"
 done
 # The drill configuration is the provisioned one (provision-drill-host.sh), verified by the signer as part of the install.
@@ -153,8 +164,10 @@ check V1-console "the guest kernel booted and the guest agent powered the VM off
 rec="$(sudo sh -c 'for f in /var/lib/dmsdrill-signer/store/*/record; do grep -q "^DMS_DRILL_EVIDENCE_DECISION=GO$" "$f" && cat "$f"; done' | head -n 40)"
 exp="$(printf '%s\n' "$rec" | sed -n 's/^DMS_DRILL_EVIDENCE_EXPECTED=//p')"; gst="$(printf '%s\n' "$rec" | sed -n 's/^DMS_DRILL_EVIDENCE_GUEST_ASSERTED=//p')"
 dig() { printf '%s' "$1" | tr ',' '\n' | sed -n "s/^$2=//p"; }
-check V1-complete "the guest's per-table digest, table count and catalog shape equal the host's expectation (PR-5)" \
-  "$([ -n "$(dig "$exp" per_table_digest)" ] && [ "$(dig "$exp" per_table_digest)" = "$(dig "$gst" per_table_digest)" ] && [ "$(dig "$exp" catalog_shape)" = "$(dig "$gst" catalog_shape)" ] && [ "$(dig "$exp" tables)" = "$(dig "$gst" tables)" ]; echo $?)" \
+check V1-complete "the guest's per-table digest, table count, catalog shape, schema owner and default privileges equal the host's expectation; the two role lists own nothing (PR-5, contract 6)" \
+  "$([ -n "$(dig "$exp" per_table_digest)" ] && [ "$(dig "$exp" per_table_digest)" = "$(dig "$gst" per_table_digest)" ] && [ "$(dig "$exp" catalog_shape)" = "$(dig "$gst" catalog_shape)" ] && [ "$(dig "$exp" tables)" = "$(dig "$gst" tables)" ] \
+    && [ -n "$(dig "$exp" schema_owner_sha256)" ] && [ "$(dig "$exp" schema_owner_sha256)" = "$(dig "$gst" schema_owner_sha256)" ] && [ "$(dig "$exp" default_acl)" = "$(dig "$gst" default_acl)" ] \
+    && [ "$(dig "$gst" defacl_only_owned)" = 0 ] && [ "$(dig "$gst" grant_only_owned)" = 0 ]; echo $?)" \
   "tables=$(dig "$gst" tables) shape=$(dig "$gst" catalog_shape) install=$(printf '%s\n' "$rec" | sed -n 's/^DMS_DRILL_EVIDENCE_INSTALL=//p' | head -c 24)"
 # F3: the GO was restored under the signed contract's environment: the guest's environment digest equals the one the
 # host computed from the contract, and the record names the contract the manifest names.
@@ -175,6 +188,22 @@ rc="$(drill --expected-sha256 "$(sha "$W/plain.sql")" --manifest "$INBOX/manifes
 check V5 "a plain-SQL backup is refused (a custom-format archive is required, PR-6), and recorded" "$([ "$rc" = 2 ] && has V5 'custom-format archive is required' && recorded V5; echo $?)" "exit=$rc"
 rc="$(drill --expected-sha256 "$(sha "$W/ext.dump")" --manifest "$INBOX/manifest" "$INBOX/ext.dump")"; cp "$OUT/last.txt" "$OUT/V10.txt"
 check V10 "an extension outside the allowlist is refused at the TOC, and recorded (PR-8)" "$([ "$rc" = 2 ] && has V10 'not in the allowlist (PR-8)' && recorded V10; echo $?)" "exit=$rc"
+
+# --- R6-B6-REOPEN-1 T8: the guest re-creates the excluded SCHEMA public / DEFAULT ACL entries (contract 6) -----------
+gofacts() { # <label>: the newest GO record's expectation and guest assertion agree on contract 6
+  local r e g; r="$(sudo sh -c 'ls -d /var/lib/dmsdrill-signer/store/[0-9]* | tail -n 1 | xargs -I{} cat {}/record')"
+  e="$(printf '%s\n' "$r" | sed -n 's/^DMS_DRILL_EVIDENCE_EXPECTED=//p')"; g="$(printf '%s\n' "$r" | sed -n 's/^DMS_DRILL_EVIDENCE_GUEST_ASSERTED=//p')"
+  [ "$(printf '%s\n' "$r" | sed -n 's/^DMS_DRILL_EVIDENCE_DECISION=//p')" = GO ] && [ -n "$(dig "$e" schema_owner_sha256)" ] && [ "$(dig "$e" schema_owner_sha256)" = "$(dig "$g" schema_owner_sha256)" ] \
+    && [ "$(dig "$e" default_acl)" = "$(dig "$g" default_acl)" ] && [ "$(dig "$g" defacl_only_owned)" = 0 ] && [ "$(dig "$g" grant_only_owned)" = 0 ]; echo $?
+}
+rc="$(drill --expected-sha256 "$(sha "$W/preshape.dump")" --manifest "$INBOX/manifest-preshape" "$INBOX/preshape.dump")"; cp "$OUT/last.txt" "$OUT/V25.txt"
+check V25 "the pre-split shape restores GO in the VM, schema owner and default privileges equal the host's model, recorded (G-1)" "$([ "$rc" = 0 ] && has V25 '^Decision: GO ' && recorded V25 && [ "$(gofacts V25)" = 0 ]; echo $?)" "exit=$rc $(grep '^Decision' "$OUT/V25.txt" | head -c 50)"
+clean_after V25
+rc="$(drill --expected-sha256 "$(sha "$W/postshape.dump")" --manifest "$INBOX/manifest-postshape" "$INBOX/postshape.dump")"; cp "$OUT/last.txt" "$OUT/V26.txt"
+check V26 "the R6 split shape restores GO in the VM, the grant-only runtime role owns nothing, recorded (G-2)" "$([ "$rc" = 0 ] && has V26 '^Decision: GO ' && recorded V26 && [ "$(gofacts V26)" = 0 ]; echo $?)" "exit=$rc $(grep '^Decision' "$OUT/V26.txt" | head -c 50)"
+clean_after V26
+rc="$(drill --expected-sha256 "$(sha "$W/defacl-fn.dump")" --manifest "$INBOX/manifest-preshape" "$INBOX/defacl-fn.dump")"; cp "$OUT/last.txt" "$OUT/V28.txt"
+check V28 "a refused default-privilege form (FUNCTIONS) is refused at the TOC before any VM boots, and recorded" "$([ "$rc" = 2 ] && has V28 '^REFUSED: ' && ! has V28 'VM boot' && recorded V28; echo $?)" "exit=$rc"
 
 # --- Code-bearing archives in the VM (P5-1: they fail with 42883 before any of their code runs) ---------------------
 rc="$(drill --expected-sha256 "$(sha "$W/bomb.dump")" --manifest "$INBOX/manifest" "$INBOX/bomb.dump")"; cp "$OUT/last.txt" "$OUT/V6.txt"
@@ -244,7 +273,7 @@ check V13 "the operator verifies the exported store against the witness with the
 check V8 "the operator cannot read the signer's key" "$([ ! -r /var/lib/dmsdrill-signer/signing-key ]; echo $?)" "$(sudo stat -c '%U %a' /var/lib/dmsdrill-signer/signing-key 2> /dev/null)"
 for f in "$OUT"/evidence/store/*/record; do grep -h '^DMS_DRILL_EVIDENCE_\(SEQ\|RUN_ID\|INSTALL\|DECISION\)=' "$f" | tr '\n' ' '; echo; done > "$OUT/evidence/decisions.txt"
 starts="$(grep -c 'DECISION=STARTED' "$OUT/evidence/decisions.txt")"
-check V15 "every drill has a STARTED record and exactly one outcome (contract 5)" "$([ "$starts" = 17 ] && [ "$NREC" = 34 ]; echo $?)" "started=${starts} records=${NREC}"
+check V15 "every drill has a STARTED record and exactly one outcome (contract 5)" "$([ "$starts" = 20 ] && [ "$NREC" = 40 ]; echo $?)" "started=${starts} records=${NREC}"
 echo "TOTAL pass=${PASS} fail=${FAIL} limitation=${LIMIT}" >> "$RESULTS"
 cat "$RESULTS"
 [ "$FAIL" = 0 ]
