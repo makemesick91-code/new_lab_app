@@ -191,6 +191,10 @@ return [
         // MEMO-M25-BRANCH-ISOLATION-1 (memo M2.5, OD-M25) — the patient register follows the
         // working-branch scope; tests/Feature/Patient/PatientRegisterBranchIsolationTest.php.
         'PatientRegisterBranchIsolation',
+
+        // R2-2 (OD-R22-DESIGN-1 rev.1) — failed_jobs.exception and the worker log path are
+        // value-free; tests/Feature/Queue/QueueFailedJob*Test.php.
+        'QueueFailedJob',
     ],
 
     /*
@@ -2341,6 +2345,15 @@ return [
         // service drift apart while each suite stays green. Selected by the
         // existing `FrontOffice` token in BOTH critical variants.
         'tests/Feature/RME/FrontOfficeRegistrationConsentEndToEndTest.php',
+        // R2-2 (OD-R22-DESIGN-1 rev.1, AC-R22-11) — failed_jobs.exception holds only the
+        // value-free descriptor, the payload inventory is closed, and worker log records
+        // carry no exception message, raw legacy message or stderr text (LOG-A). A
+        // regression is silent: a failed job still lands in failed_jobs. Selected by the
+        // `QueueFailedJob` token in BOTH critical variants.
+        'tests/Feature/Queue/QueueFailedJobExceptionRedactionTest.php',
+        'tests/Feature/Queue/QueueFailedJobDiagnosticAllowlistTest.php',
+        'tests/Feature/Queue/QueueFailedJobPayloadInventoryTest.php',
+        'tests/Feature/Queue/QueueFailedJobWorkerLogRedactionTest.php',
     ],
 
     /*

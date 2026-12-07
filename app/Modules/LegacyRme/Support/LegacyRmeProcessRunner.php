@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\LegacyRme\Support;
 
+use App\Support\Queue\Diagnostics\StderrClassifier;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
@@ -93,7 +94,9 @@ class LegacyRmeProcessRunner
             // contains filesystem paths.
             'binary' => basename($command[0] ?? 'unknown'),
             'outcome' => $outcome,
-            'stderr' => mb_substr(trim($stderr), 0, 500),
+            // R2-2 LOG-A G3: sizes and a prefix-only class, never the stderr text
+            // (which can carry a storage path).
+            ...(new StderrClassifier)->describe($stderr),
         ]);
     }
 }

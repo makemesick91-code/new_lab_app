@@ -577,8 +577,24 @@ it('TVS-09 lets no workflow read the clause-9 answer: only the consent capture, 
         ->values()
         ->all();
 
+    // R2-2 REG-A: the generated schema-identifier registry must list EVERY column of the
+    // migrated schema (68ma AC-R22-22/-34: deterministic, complete, regenerated with each
+    // migration), so it names this column. It is a sanitiser's allow-list of bare
+    // identifier strings and never reads or emits a value. It is the ONLY exclusion,
+    // and only for this needle; the assertions below pin that it stays a bare name.
+    $registry = 'app/Support/Queue/Diagnostics/SchemaIdentifierRegistry.php';
+    $registrySource = $files->get($registry);
+    expect($registrySource)->not->toBeNull()
+        ->and(substr_count($registrySource, 'publication_consent'))->toBe(1)
+        ->and(preg_match("/^ {8}'publication_consent',$/m", $registrySource))->toBe(1)
+        ->and(preg_match('/public const COLUMNS = \[[^\]]*\n {8}\'publication_consent\',\n[^\]]*\];/', $registrySource))->toBe(1)
+        ->and($registrySource)->not->toContain('->')
+        ->and($registrySource)->not->toContain('$')
+        ->and(preg_match('/^use\s/m', $registrySource))->toBe(0)
+        ->and(preg_match('/\b(?:DB|query|select|where|Model)\b/', $registrySource))->toBe(0);
+
     // The stored answer.
-    expect($readersOf('publication_consent'))->toBe([
+    expect(array_values(array_diff($readersOf('publication_consent'), [$registry])))->toBe([
         'app/Modules/Consent/Models/RmeVisitConsent.php',
         'app/Modules/Consent/Requests/StoreRmeVisitConsentRequest.php',
         'app/Modules/Consent/Services/RmeVisitConsentService.php',

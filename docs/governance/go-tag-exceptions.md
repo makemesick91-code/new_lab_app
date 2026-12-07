@@ -112,6 +112,14 @@ Nothing else is an exception. In particular:
   `c5c361a921200c7f2a1dcda3ef6961fe97bf8c2df6e7e222d10aa8851b57e691`. Between those two the removal and the
   restoration apply as above. A change that removes the alignment again is outside them.
 
+  The QFJ-CI critical selection of the R2-2 privacy remediation (`docs/sprints/r2-2-privacy-remediation.md`;
+  OD-R22-DESIGN-1 rev.1 §4, OD-R22-IMPL-1) is **not** one of these classes either. It inserts exactly one token,
+  `QueueFailedJob`, after `PatientRegisterBranchIsolation` in both critical filters and is released with its sprint.
+  It applies to the FS16-CI file, giving `0a5db0265fab28f60d3435167398ad6dd8d304c38f1ff7f6937071ac6c2a05f2`, and to
+  its rollback target, giving `813f860cd3bfdefc6ec4ec4e39a2736f2820d9bd4ec0f6703ff7b45e0a8239fa`. Between those two
+  the removal and the restoration apply as above. A change that removes the token again is outside them. Proposed
+  only: the owner's merge of this amendment is the decision (CG-22).
+
 ## Registry
 
 ### `dms-biznet-first-production-deploy-infra-1-go`

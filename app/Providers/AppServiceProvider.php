@@ -25,6 +25,9 @@ use App\Support\Devflow\DevflowScanner;
 use App\Support\Devflow\GitChangeInspector;
 use App\Support\Devflow\SharedFoundationScanner;
 use App\Support\Foundation\GovernanceEvaluation;
+use App\Support\Logging\QueueWorkerProcess;
+use App\Support\Queue\FailedJobExceptionSanitizer;
+use App\Support\Queue\SanitizingFailedJobProvider;
 use App\Support\Routing\DatabaseRouteKey;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -56,6 +59,14 @@ class AppServiceProvider extends ServiceProvider
         if ($this->app->resolved('db')) {
             MigrationConnection::register($this->app['db'], $this->app['db.factory']);
         }
+
+        // R2-2 (OD-R22-DESIGN-1 rev.1, design A) — failed_jobs.exception stores the
+        // value-free descriptor only; the payload and every other provider
+        // method pass through unchanged (database-uuids stays the driver).
+        $this->app->extend('queue.failer', fn ($inner, $app) => new SanitizingFailedJobProvider(
+            $inner,
+            $app->make(FailedJobExceptionSanitizer::class),
+        ));
 
         // CICD-GOVERNANCE-EVALUATION-MEMO-1 — shared so every governance gate
         // reached during one evaluation sees the same memo. It caches only while
@@ -153,6 +164,21 @@ class AppServiceProvider extends ServiceProvider
         $this->refuseForbiddenConsoleCommands();
         $this->registerDoctorSessionLeaseListener();
         $this->registerMigrationConnectionBackstop();
+        $this->markQueueWorkerProcess();
+    }
+
+    /**
+     * R2-2 LOG-A (68ma §3.1 G1) — a `queue:work` process sets the process-scoped
+     * flag that activates the worker log processor in the existing
+     * RedactDatabaseErrors tap. A worker process runs nothing else.
+     */
+    private function markQueueWorkerProcess(): void
+    {
+        Event::listen(function (CommandStarting $event): void {
+            if ($event->command === 'queue:work') {
+                QueueWorkerProcess::mark();
+            }
+        });
     }
 
     /**

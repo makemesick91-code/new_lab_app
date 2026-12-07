@@ -16,6 +16,7 @@ use App\Modules\LegacyRme\Support\LegacyRmePdfException;
 use App\Modules\LegacyRme\Support\LegacyRmePdfFailure;
 use App\Modules\LegacyRme\Support\LegacyRmePdfMetadata;
 use App\Modules\LegacyRme\Support\LegacyRmeRasterizationResult;
+use App\Support\Queue\FailedJobExceptionSanitizer;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -48,6 +49,7 @@ class LegacyRmeImportProcessingService
         private readonly LegacyRmePdfRasterizerInterface $rasterizer,
         private readonly LegacyRmeStorageService $storage,
         private readonly LegacyRmeAuditService $audit,
+        private readonly FailedJobExceptionSanitizer $exceptionSanitizer,
     ) {}
 
     public function process(int $importId): void
@@ -101,8 +103,9 @@ class LegacyRmeImportProcessingService
         } catch (\Throwable $exception) {
             Log::error('legacy_rme.processing_failed', [
                 'import_id' => (int) $import->getKey(),
-                'exception' => $exception::class,
-                'message' => mb_substr($exception->getMessage(), 0, 500),
+                // R2-2 LOG-A G2: value-free fields from the failed-job sanitiser
+                // (class, category, template, location, fingerprint); never the message.
+                ...$this->exceptionSanitizer->logFields($exception),
             ]);
 
             $this->fail($import, LegacyRmePdfFailure::PDF_RENDER_FAILED, LegacyRmePdfFailure::message(LegacyRmePdfFailure::PDF_RENDER_FAILED));

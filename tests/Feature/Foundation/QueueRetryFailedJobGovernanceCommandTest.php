@@ -183,7 +183,10 @@ it('stores a failing job in failed_jobs and supports per-uuid retry and forget',
 
     $failed = DB::table('failed_jobs')->first();
     expect($failed->uuid)->not->toBeNull()
-        ->and($failed->exception)->toContain('ENT-5 fixture failure');
+        // R2-2 (OD-R22-DESIGN-1 rev.1, AC-R22-17/-30): failed_jobs.exception now holds
+        // the value-free descriptor; a non-database message is never stored.
+        ->and($failed->exception)->toStartWith('[R2-2 v2] RuntimeException MESSAGE_WITHHELD')
+        ->and($failed->exception)->not->toContain('ENT-5 fixture failure');
 
     Artisan::call('queue:retry', ['id' => [$failed->uuid]]);
 
