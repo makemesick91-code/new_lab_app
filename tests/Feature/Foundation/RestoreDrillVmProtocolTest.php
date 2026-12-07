@@ -51,7 +51,8 @@ const RDVM_BUILD = <<<'SH'
     printf 'SELECT 1;\n' > "$T/payload"
     declare -A IN=([run_id]=dmsdrill-0123456789ab [payload_bytes]=$(stat -c %s "$T/payload") [payload_sha256]=$(sha256sum "$T/payload" | cut -d' ' -f1)
       [payload_key]=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef [payload_iv]=00112233445566778899aabbccddeeff
-      [roles]="app_runtime dms_owner" [runtime_role]=app_runtime [extension_allowlist]=none [locale]=C.UTF-8 [env_pins]=none [tmpfs_mib]=1024 [memory_mib]=1536 [tasks]=64 [timeout_seconds]=1500)
+      [roles]="app_runtime dms_owner" [runtime_role]=app_runtime [extension_allowlist]=none [locale]=C.UTF-8 [env_pins]=none [tmpfs_mib]=1024 [memory_mib]=1536 [tasks]=64 [timeout_seconds]=1500
+      [schema_owner]=pg_database_owner [default_acls]=none [defacl_only_roles]=none [grant_only_roles]=none)
     dms_vm_input_build "$T/input.raw" "$T/payload" IN || exit 9
 
     SH;
@@ -65,7 +66,8 @@ it('builds an input disk without privileges and parses it back exactly (D1)', fu
         ->and($run['out'])->toContain("run_id=dmsdrill-0123456789ab\npayload_bytes=10\n")
         ->and($run['out'])->toContain('roles=app_runtime dms_owner')
         // The payload round-trips through AES-256-CTR, and the plaintext never appears on the disk (VR-6).
-        ->and($run['out'])->toContain("SELECT 1;\n\n4608\n0");
+        // R6-B6-REOPEN-1 (IF-20): a 16384-byte header, then the payload padded to 512 bytes
+        ->and($run['out'])->toContain("SELECT 1;\n\n16896\n0");
 });
 
 it('refuses an input header that is malformed, incomplete or carries an unknown or unsafe value', function (string $mutation) {
@@ -80,11 +82,49 @@ it('refuses an input header that is malformed, incomplete or carries an unknown 
     'injected role' => ['sed -i "s/^roles=app_runtime dms_owner$/roles=app_runtime x;y/" "$T/input.raw"'],
     'unknown key' => ['sed -i "s/^locale=/lokale=/" "$T/input.raw"'],
     'duplicate key' => ['sed -i "s/^locale=C.UTF-8$/run_id=dmsdrill-0123456789ab/" "$T/input.raw"'],
+    // R6-B6-REOPEN-1 (G-6): the four re-creation keys keep strict grammars on the host too
+    'quoted schema owner' => ['sed -i "s/^schema_owner=pg_database_owner$/schema_owner=a\"b/" "$T/input.raw"'],
+    'tuple with an unknown privilege letter' => ['sed -i "s/^default_acls=none$/default_acls=dms_owner:-:r:app_runtime:x/" "$T/input.raw"'],
+    'tuple with privileges out of order' => ['sed -i "s/^default_acls=none$/default_acls=dms_owner:-:r:app_runtime:ra/" "$T/input.raw"'],
+    'tuple of an unknown object type' => ['sed -i "s/^default_acls=none$/default_acls=dms_owner:-:f:app_runtime:X/" "$T/input.raw"'],
+    'tuple with an empty privilege set' => ['sed -i "s/^default_acls=none$/default_acls=dms_owner:-:S:app_runtime:/" "$T/input.raw"'],
+    'role list with a quote' => ['sed -i "s/^grant_only_roles=none$/grant_only_roles=app\x27runtime/" "$T/input.raw"'],
 ]);
+
+it('round-trips the input header at its maximum sizes: 64 roles of 63 characters, 32 tuples, both role lists, 16 pins and 16 extensions (68k R2; 68nc LOW-7)', function () {
+    $dir = rdvmDir();
+    $run = rdvmSh(<<<'SH'
+        . "$LIB/restore-vm.sh"
+        n() { printf '%s%062d' "$1" "$2"; }
+        roles=""; for i in $(seq 1 64); do roles+="${roles:+ }$(n r "$i")"; done
+        donly=""; gonly=""; for i in $(seq 1 32); do donly+="${donly:+ }$(n r "$i")"; gonly+="${gonly:+ }$(n r $((i + 32)))"; done
+        acls=""; for i in $(seq 1 16); do acls+="${acls:+ }$(n r "$i"):public:r:$(n r $((i + 32))):arwd $(n r "$i"):public:S:$(n r $((i + 32))):rwU"; done
+        exts=""; for i in $(seq 1 16); do exts+="${exts:+ }$(n e "$i")"; done
+        pins=""; for p in TimeZone DateStyle IntervalStyle array_nulls lc_monetary lc_numeric lc_time extra_float_digits bytea_output xmlbinary xmloption standard_conforming_strings quote_all_identifiers default_text_search_config timezone_abbreviations transform_null_equals; do pins+="${pins:+;}${p}=$(printf 'v%063d' 0)"; done
+        printf 'SELECT 1;\n' > "$T/payload"
+        declare -A IN=([run_id]=dmsdrill-0123456789ab [payload_bytes]=10 [payload_sha256]=$(sha256sum "$T/payload" | cut -d' ' -f1)
+          [payload_key]=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef [payload_iv]=00112233445566778899aabbccddeeff
+          [roles]="$roles" [runtime_role]="$(n r 64)" [extension_allowlist]="$exts" [locale]=C.UTF-8 [env_pins]="$pins" [tmpfs_mib]=1024 [memory_mib]=1536 [tasks]=64 [timeout_seconds]=1500
+          [schema_owner]="$(n r 1)" [default_acls]="$acls" [defacl_only_roles]="$donly" [grant_only_roles]="$gonly")
+        dms_vm_input_build "$T/input.raw" "$T/payload" IN || { echo "build=refused"; exit 9; }
+        body="$(head -c "$DMS_VM_HEADER_BYTES" "$T/input.raw" | tr -d '\0')"
+        echo "header_bytes=${#body} cap=$DMS_VM_HEADER_BYTES"
+        dms_vm_input_parse "$T/input.raw" || { echo "parse=refused"; exit 8; }
+        same=1; for k in $DMS_VM_INPUT_KEYS; do [ "${DMS_VM_INPUT[$k]}" = "${IN[$k]}" ] || { same=0; echo "differs=$k"; }; done
+        echo "roundtrip=$same"
+        SH, ['T' => $dir, 'LIB' => base_path('scripts/lib')]);
+    (new Process(['rm', '-rf', '--', $dir]))->run();
+    preg_match('/header_bytes=(\d+) cap=(\d+)/', $run['out'], $m);
+
+    expect($run['exit'])->toBe(0, $run['out'].$run['err'])
+        ->and($run['out'])->toContain('roundtrip=1')
+        ->and((int) ($m[1] ?? 0))->toBeGreaterThan(12000)
+        ->and((int) ($m[1] ?? PHP_INT_MAX))->toBeLessThan((int) ($m[2] ?? 0));
+});
 
 it('makes the guest refuse a payload whose digest differs, before it starts any unit', function () {
     $dir = rdvmDir();
-    $run = rdvmSh(RDVM_BUILD.'printf X | dd of="$T/input.raw" bs=1 seek=4097 conv=notrunc status=none; head -c 65536 /dev/zero > "$T/output.raw"; bash "$G" "$T/input.raw" "$T/output.raw" user; echo "guest=$?"; dms_vm_output_parse "$T/output.raw" && echo "stage=${DMS_VM_OUTPUT[guest_stage]} run=${DMS_VM_OUTPUT[run_id]}"', [
+    $run = rdvmSh(RDVM_BUILD.'printf X | dd of="$T/input.raw" bs=1 seek=$((DMS_VM_HEADER_BYTES + 1)) conv=notrunc status=none; head -c 65536 /dev/zero > "$T/output.raw"; bash "$G" "$T/input.raw" "$T/output.raw" user; echo "guest=$?"; dms_vm_output_parse "$T/output.raw" && echo "stage=${DMS_VM_OUTPUT[guest_stage]} run=${DMS_VM_OUTPUT[run_id]}"', [
         'T' => $dir, 'G' => base_path('scripts/restore-drill-vm-guest.sh'),
     ]);
     (new Process(['rm', '-rf', '--', $dir]))->run();
