@@ -1,5 +1,5 @@
 ---
-description: Token-Efficient Hybrid Execution (TEHE), PERMANENT (owner directive DMS-DEV-TEHE-001 v1.0.0, 2026-12-07) — dependency-aware parallel/sequential execution, scoped workers (default one orchestrator + up to three subagents), compact task packets, audit-once/evidence reuse with invalidation, model routing by risk, deterministic automation for repetitive work, compact tool output, delta-only interim reporting, copy-paste MANUAL ACTION REQUIRED requests, verified handovers. Target 30–50% fewer tokens at equal or better throughput. Never overrides safety, testing, authorization or any existing rule.
+description: Token-Efficient Hybrid Execution (TEHE), PERMANENT, with Addendum A (standing merge/deploy) and Addendum C (autonomous execution, completion-or-blocker reporting) (owner directive DMS-DEV-TEHE-001 v1.0.0, 2026-12-07) — dependency-aware parallel/sequential execution, scoped workers (default one orchestrator + up to three subagents), compact task packets, audit-once/evidence reuse with invalidation, model routing by risk, deterministic automation for repetitive work, compact tool output, delta-only interim reporting, copy-paste MANUAL ACTION REQUIRED requests, verified handovers. Target 30–50% fewer tokens at equal or better throughput. Never overrides safety, testing, authorization or any existing rule.
 globs:
 alwaysApply: true
 ---
@@ -63,3 +63,16 @@ supersedes nothing.
     rollback readiness, production-safe additive migrations). Rule 236 remains the deploy mechanism and its owner-key
     signature is still required (a control, not a duplicate approval). Never bypass checks; never migrate:fresh/db:wipe;
     no destructive migration without separate approval; non-deployment production operations keep their own decisions.
+15. **Addendum C — autonomous execution, completion-or-blocker reporting (owner, 2026-12-07).** Run every authorised step
+    (analysis → implementation → tests → review → evidence → commit/push/PR → CI → eligible merge/deploy → verification →
+    acceptance) continuously; report to the owner only when ALL tasks are complete or a GENUINE blocker exists (owner
+    decision, signature, manual terminal/physical action, credentials, extra authorisation, critical security, or an
+    unresolved technical blocker), plus immediate reports of critical incidents. No standalone reports for started/running
+    workers, running CI/tests/reviews, waiting PRs or intermediate milestones — record those in the evidence registry.
+    On completion continue to the next eligible task; when blocked continue unrelated work; never re-request a granted
+    approval; never claim unattended continuation without a real mechanism. Blockers are consolidated into one report with
+    task id, blocker, why the owner, recommendation, copy-paste command, expected result, risk, blocking scope and
+    pre-filled signature templates. Rule 251 milestone reports are still produced and stored internally and consolidated
+    into the final report (task list, implementation and acceptance progress, tests/security, PR/merge/CI, deployment,
+    evidence, tokens if measurable, risks, GO/WATCH/NO-GO). All security, authorisation, signature and release rules stay
+    mandatory.
