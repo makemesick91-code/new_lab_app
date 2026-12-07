@@ -86,15 +86,18 @@ evaluate() { # reads view+checks, sets $verdict or refuses
   local view checks
   view="$("$GH_BIN" pr view "$pr" --json headRefOid,mergeStateStatus,baseRefName)" || refuse "gh pr view failed"
   checks="$("$GH_BIN" pr checks "$pr" --json name,bucket,state,workflow)" || refuse "gh pr checks failed or checks pending"
-  verdict="$(printf '%s\n%s\n' "$view" "$checks" | SHA="$sha" BASE="$EXPECTED_BASE" REQ="$REQUIRED" WF="$WORKFLOW" python3 -I -c "$EVAL_PY")"
+  verdict="$(printf '%s\0%s' "$view" "$checks" | SHA="$sha" BASE="$EXPECTED_BASE" REQ="$REQUIRED" WF="$WORKFLOW" python3 -I -c "$EVAL_PY")"
   [ "$verdict" = "OK" ] || refuse "$verdict"
 }
 EVAL_PY=$(cat <<'PY'
 import json, os, sys
 try:
-    _d = json.JSONDecoder(); _t = sys.stdin.read()
-    v, _i = _d.raw_decode(_t.lstrip()); _t = _t.lstrip()[_i:]
-    c, _i = _d.raw_decode(_t.lstrip())
+    # L2 (68of): exactly two NUL-separated documents, each parsed whole and type-checked,
+    # so a view carrying extra documents can never stand in for the checks list.
+    _parts = sys.stdin.read().split("\0")
+    if len(_parts) != 2: raise ValueError("expected exactly two documents")
+    v = json.loads(_parts[0]); c = json.loads(_parts[1])
+    if not isinstance(v, dict) or not isinstance(c, list): raise ValueError("unexpected document types")
 except Exception:
     print("unparseable gh output"); raise SystemExit
 sha = os.environ["SHA"]
@@ -157,7 +160,8 @@ if ! "$GH_BIN" pr merge "$pr" --squash --match-head-commit "$sha"; then
 fi
 
 merged="$("$GH_BIN" pr view "$pr" --json mergeCommit)" || { say "POST-MERGE ALERT: merged but could not read the merge commit; verify its parent manually"; exit 3; }
-moid="$(printf '%s' "$merged" | py 'import json,sys;m=json.load(sys.stdin).get("mergeCommit") or {};print(m.get("oid",""))')"
+moid="$(printf '%s' "$merged" | py 'import json,sys;m=json.load(sys.stdin).get("mergeCommit") or {};print(m.get("oid",""))')" \
+  || { say "POST-MERGE ALERT: merged but the merge commit JSON was unreadable; verify its parent manually"; exit 3; }
 [[ "$moid" =~ ^[0-9a-f]{40}$ ]] || { say "POST-MERGE ALERT: no merge commit oid reported; verify manually"; exit 3; }
 parent="$("$GH_BIN" api "repos/{owner}/{repo}/commits/$moid" | py 'import json,sys;print(json.load(sys.stdin)["parents"][0]["sha"])')" \
   || { say "POST-MERGE ALERT: could not read the parent of $moid; verify manually"; exit 3; }

@@ -513,3 +513,27 @@ it('prints exactly one REFUSE line for a missing option value (N2)', function ()
         expect(substr_count($r->output().$r->errorOutput(), 'REFUSE'))->toBe(1)->and($r->errorOutput())->toContain('needs a value');
     }
 });
+
+// 68of L2: the view and checks are separate documents. A view carrying extra
+// documents (here the whole valid checks list) must never stand in for checks.
+it('refuses when the view output carries the checks document and checks is empty (68of L2)', function () {
+    $d = rrgDir();
+    rrgFixture($d);
+    $view = file_get_contents($d.'/view.json');
+    file_put_contents($d.'/view.json', $view."\n".json_encode(rrgChecks()));
+    file_put_contents($d.'/checks.json', '');
+    $r = rrgGuard($d, ['--execute']);
+    expect($r->exitCode())->not->toBe(0)->and($r->output())->toContain('REFUSE')
+        ->and(file_exists($d.'/merge.log'))->toBeFalse();
+});
+
+// 68of L1: after a successful merge an unreadable merge-commit document is an
+// ALERT (exit 3), never a generic REFUSE that hides the merge.
+it('alerts, not refuses, when the merge succeeded but the merge commit JSON is malformed (68of L1)', function () {
+    $d = rrgDir();
+    rrgFixture($d);
+    file_put_contents($d.'/merged.json', 'not json');
+    $r = rrgGuard($d, ['--execute']);
+    expect($r->exitCode())->toBe(3)->and($r->output())->toContain('POST-MERGE ALERT')
+        ->and(file_exists($d.'/merge.log'))->toBeTrue();
+});
