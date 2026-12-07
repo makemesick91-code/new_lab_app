@@ -269,3 +269,144 @@ it('starts the guest agent only in system mode inside the VM image (D2)', functi
         ->and($unit)->toContain('ExecStopPost=/usr/bin/systemctl --no-block poweroff')
         ->and($unit)->toContain('StandardError=null');
 });
+
+/**
+ * R6-B6-REOPEN-1 T7: runs the inner script's own re-validation of the four re-creation inputs (extracted between its
+ * markers, the code the unit runs) under a hard address-space limit, with the given manifest roles and inputs.
+ * Prints "accepted tuples=<n>" or the refusal "stage=<s> exit=<n>".
+ */
+function rdipInnerInputs(string $roles, string $owner, string $acls, string $defaclOnly = 'none', string $grantOnly = 'none', int $limitKib = 262144): array
+{
+    $inner = (string) file_get_contents(base_path('scripts/restore-drill-sandbox-inner.sh'));
+    $start = strpos($inner, '# R6-B6-REOPEN-1 (Pack 67b §3.2, G-6)');
+    $end = strpos($inner, '# F3: the pinned restore-session settings: each');
+    expect($start)->toBeInt()->and($end)->toBeInt()->and($end)->toBeGreaterThan($start);
+    $script = 'ulimit -v '.$limitKib.'; fail() { echo "stage=$1 exit=$2"; exit "$2"; }; read -r -a ROLES <<< "$RL"; '
+        .substr($inner, $start, $end - $start)."\n".'echo "accepted tuples=${#TUPLES[@]}"';
+    $p = new Process(['bash', '-c', $script], null, ['RL' => $roles, 'DRILL_SCHEMA_OWNER' => $owner, 'DRILL_DEFAULT_ACLS' => $acls,
+        'DRILL_DEFACL_ONLY_ROLES' => $defaclOnly, 'DRILL_GRANT_ONLY_ROLES' => $grantOnly, 'PATH' => getenv('PATH')]);
+    $p->run();
+
+    return ['exit' => (int) $p->getExitCode(), 'out' => trim($p->getOutput()), 'err' => $p->getErrorOutput()];
+}
+
+/** 32 canonical tuples whose role names are 63 characters long: the largest header value the host can produce. */
+function rdipMaxTuples(): array
+{
+    $n = fn (int $i): string => 'r'.str_pad((string) $i, 62, '0', STR_PAD_LEFT);
+    $roles = implode(' ', array_map($n, range(1, 64)));
+    $t = [];
+    foreach (range(1, 16) as $i) {
+        $t[] = $n($i).':public:r:'.$n($i + 32).':arwd';
+        $t[] = $n($i).':public:S:'.$n($i + 32).':rwU';
+    }
+
+    return [$roles, implode(' ', $t)];
+}
+
+it('re-validates the re-creation inputs in the guest with bounded memory: the largest valid value is accepted and a maximum- or over-length one is refused, under a 256 MiB address-space limit (68nc HIGH-1, adversarial)', function (string $case) {
+    [$roles, $max] = rdipMaxTuples();
+    $value = match ($case) {
+        'max valid' => $max,
+        'exactly 8192 characters of the allowed alphabet' => str_repeat('a', 8192),
+        'over-length by one' => str_repeat('a', 8193),
+        // ~100 KB: close to the largest single value an environment variable may carry (128 KiB on Linux)
+        'over-length, 100 KB' => str_repeat('a:b ', 25000),
+    };
+    $run = rdipInnerInputs($roles, 'r'.str_pad('1', 62, '0', STR_PAD_LEFT), $value);
+
+    // The old "{1,8192}" bound compiled to ~1 GB: under this limit bash died before printing anything.
+    expect($run['out'])->toBe($case === 'max valid' ? 'accepted tuples=32' : 'stage=default_acls_invalid exit=12', $run['out'].$run['err'])
+        ->and(strlen($max))->toBeLessThan(8192);
+})->with(['max valid', 'exactly 8192 characters of the allowed alphabet', 'over-length by one', 'over-length, 100 KB']);
+
+it('refuses in the guest a re-creation input the host would refuse too: quotes, an unknown role, a duplicate tuple, a GRANT_ONLY owner, a DEFAULT_ACL_ONLY grantee, more than 32 tuples (G-6; 68nc LOW-5)', function (string $owner, string $acls, string $do, string $go, string $stage) {
+    $run = rdipInnerInputs('app_runtime fixture_su dms_owner', $owner, $acls, $do, $go);
+
+    expect($run['out'])->toBe("stage={$stage} exit=12", $run['out'].$run['err']);
+})->with([
+    'quoted schema owner' => ['app"runtime', 'none', 'none', 'none', 'schema_owner_invalid'],
+    'schema owner not a manifest role' => ['stranger', 'none', 'none', 'none', 'schema_owner_invalid'],
+    'schema owner is GRANT_ONLY' => ['app_runtime', 'none', 'none', 'app_runtime', 'role_lists_invalid'],
+    'role list names a stranger' => ['app_runtime', 'none', 'stranger', 'none', 'role_lists_invalid'],
+    'a duplicate tuple' => ['app_runtime', 'fixture_su:-:r:app_runtime:r fixture_su:-:r:app_runtime:r', 'none', 'none', 'default_acls_invalid'],
+    'a tuple owned by a GRANT_ONLY role' => ['dms_owner', 'app_runtime:-:r:fixture_su:r', 'none', 'app_runtime', 'default_acls_invalid'],
+    'a DEFAULT_ACL_ONLY grantee' => ['app_runtime', 'dms_owner:-:r:fixture_su:r', 'fixture_su', 'none', 'default_acls_invalid'],
+    'the owner as its own grantee' => ['app_runtime', 'fixture_su:-:r:fixture_su:r', 'none', 'none', 'default_acls_invalid'],
+    'an unknown privilege letter' => ['app_runtime', 'fixture_su:-:r:app_runtime:x', 'none', 'none', 'default_acls_invalid'],
+    'privileges out of order' => ['app_runtime', 'fixture_su:-:r:app_runtime:ra', 'none', 'none', 'default_acls_invalid'],
+    'a quote in a tuple' => ['app_runtime', "fixture_su:-:r:app'runtime:r", 'none', 'none', 'default_acls_invalid'],
+    'two spaces' => ['app_runtime', 'fixture_su:-:r:app_runtime:r  fixture_su:-:S:app_runtime:r', 'none', 'none', 'default_acls_invalid'],
+    'thirty-three tuples' => ['app_runtime', implode(' ', array_fill(0, 33, 'fixture_su:-:r:app_runtime:r')), 'none', 'none', 'default_acls_invalid'],
+]);
+
+it('validates the default-privilege header value in dms_sandbox_run with bounded memory before any unit starts (68nc HIGH-1, second site, adversarial)', function (string $case) {
+    [$roles, $max] = rdipMaxTuples();
+    $value = match ($case) {
+        'max valid' => $max,
+        'exactly 8192 characters' => str_repeat('a', 8192),
+        'over-length by one' => str_repeat('a', 8193),
+        '100 KB' => str_repeat('a:b ', 25000),
+    };
+    // systemd-run is replaced by a stand-in: the test reaches it only if the validation passed.
+    $run = rdipLib('ulimit -v 262144; T=$(mktemp -d); systemd-run() { : > "$T/launched"; return 0; }; DMS_SANDBOX_DEFAULT_ACLS="$V"; '
+        .'dms_sandbox_run user dmsdrill-0123456789ab "$T/raw" "$T/err" "app_runtime" C.UTF-8 app_runtime none; echo "rc=$?"; '
+        .'[ -e "$T/launched" ] && echo launched=yes || echo launched=no; rm -rf -- "$T"', ['V' => $value]);
+
+    if ($case === 'over-length by one' || $case === '100 KB') {
+        expect($run['out'])->toContain('rc=2')->and($run['out'])->toContain('launched=no')->and($run['err'])->toContain('bad default privileges');
+    } else {
+        expect($run['out'])->toContain('launched=yes', $run['out'].$run['err'])->and($run['err'])->not->toContain('bad default privileges');
+    }
+})->with(['max valid', 'exactly 8192 characters', 'over-length by one', '100 KB']);
+
+it('re-creates the schema owner and the default privileges only as the restore role, after the superuser is locked, from :"var" variables and a fixed keyword table (I-2 conditions; SU-1)', function () {
+    $inner = (string) file_get_contents(base_path('scripts/restore-drill-sandbox-inner.sh'));
+    $code = implode("\n", array_filter(explode("\n", $inner), fn (string $l): bool => ! str_starts_with(ltrim($l), '#')));
+    $lock = strpos($code, "<<< 'ALTER ROLE :\"r\" NOLOGIN;'");
+    preg_match_all('/su_sql |-U "\$SU"/', $code, $m, PREG_OFFSET_CAPTURE);
+    $after = array_filter($m[0], fn (array $hit): bool => $hit[1] > $lock && ! str_starts_with(substr($code, $hit[1] - 12, 12), 'su_sql() { '));
+
+    expect($lock)->toBeInt()
+        // SU-1: every superuser statement precedes the lock (the pg_isready probe is not a statement)
+        ->and(array_values(array_filter($after, fn (array $hit): bool => ! str_contains(substr($code, $hit[1] - 40, 80), 'pg_isready'))))->toBe([])
+        // steps 1 and 4: own restore-role sessions, restricted mode, pinned, measured
+        ->and($code)->toContain('| PGOPTIONS="$PIN_OPTS" "$PGBIN/psql" -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate "$@" -h "$R/data" -U "$RR" -d "$DB" -f - > "$R/replay.out" 2> "$R/replay.err" 3>&-')
+        ->and($code)->toContain('printf \'%s\n\' "\\\\restrict ${key}" "$stmts"')
+        ->and($code)->toContain('recreate_part schema_owner \'ALTER SCHEMA public OWNER TO :"o";\' -v o="$SCHEMA_OWNER"')
+        ->and($code)->toContain('ALTER DEFAULT PRIVILEGES FOR ROLE :\"o${i}\" ${inschema}GRANT ${kws} ON ${objs} TO :\"g${i}\";')
+        ->and($code)->toContain('ra) kw=INSERT ;; rr | Sr) kw=SELECT ;; rw | Sw) kw=UPDATE ;; rd) kw=DELETE ;; SU) kw=USAGE ;; *) fail default_acls_invalid 12 ;;')
+        // condition 2: the schema owner before pre-data, the default privileges after the ACL phase
+        ->and(strpos($code, 'recreate_part schema_owner'))->toBeGreaterThan($lock)
+        ->and(strpos($code, 'recreate_part schema_owner'))->toBeLessThan(strpos($code, 'restore_part pre_data "$R/list.schema" pre-data'))
+        ->and(strpos($code, 'recreate_part default_privileges'))->toBeGreaterThan(strpos($code, 'restore_part acls "$R/list.acls"'))
+        ->and(strpos($code, 'recreate_part default_privileges'))->toBeLessThan(strpos($code, 'emit "env_digest=${envd}"'))
+        // condition 3: no grant is created, revoked or altered after the lock
+        ->and(preg_match('/\b(GRANT|REVOKE)\b(?!\s+\$\{kws\})/', substr($code, $lock + 40, (int) strpos($code, 'emit "replay=ok"') - $lock - 40)))->toBe(0)
+        // D-4: 6 sessions, plus one per re-creation step
+        ->and($code)->toContain('[ "${#SECTION_ENV[@]}" = "$SESSIONS_EXPECTED" ] || envd=inconsistent');
+});
+
+it('lets no non-member, non-superuser role set another role\'s default privileges or take schema public (SU-6 negative control, real PostgreSQL 16)', function () {
+    $bin = '/usr/lib/postgresql/16/bin';
+    if (! is_executable("{$bin}/initdb")) {
+        $this->markTestSkipped('needs the PostgreSQL 16 server binaries');
+    }
+    $p = new Process(['bash', '-c', <<<'SH'
+        set -u; B=/usr/lib/postgresql/16/bin; D=$(mktemp -d /tmp/rdsu6.XXXXXX); trap '"$B/pg_ctl" -D "$D/data" -m immediate stop > /dev/null 2>&1; rm -rf -- "$D"' EXIT
+        "$B/initdb" -D "$D/data" -U drill_super --auth=trust > /dev/null 2>&1 || exit 7
+        "$B/pg_ctl" -D "$D/data" -w -o "-k $D -c listen_addresses= -p 55439" start > /dev/null 2>&1 || exit 7
+        q() { "$B/psql" -X -Atq -h "$D" -p 55439 -v VERBOSITY=sqlstate "$@" 2>&1; }
+        q -U drill_super -d postgres -c 'CREATE ROLE fixture_su NOLOGIN' -c 'CREATE ROLE stranger LOGIN NOSUPERUSER' -c 'CREATE DATABASE d OWNER stranger' > /dev/null
+        echo "defacl_superuser=$(q -U stranger -d d -c 'ALTER DEFAULT PRIVILEGES FOR ROLE drill_super GRANT SELECT ON TABLES TO stranger')"
+        echo "defacl_other=$(q -U stranger -d d -c 'ALTER DEFAULT PRIVILEGES FOR ROLE fixture_su GRANT SELECT ON TABLES TO stranger')"
+        echo "schema_to_other=$(q -U stranger -d d -c 'ALTER SCHEMA public OWNER TO fixture_su')"
+        SH]);
+    $p->setTimeout(120);
+    $p->run();
+
+    expect($p->getExitCode())->toBe(0, $p->getOutput().$p->getErrorOutput())
+        ->and($p->getOutput())->toContain('defacl_superuser=ERROR:  42501')
+        ->and($p->getOutput())->toContain('defacl_other=ERROR:  42501')
+        ->and($p->getOutput())->toContain('schema_to_other=ERROR:  42501');
+});

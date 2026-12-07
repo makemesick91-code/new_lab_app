@@ -103,21 +103,29 @@ GUARD=/opt/dmsdrill/guard.sql
 [[ "$LOCALE" =~ ^[A-Za-z0-9_.@-]{1,32}$ ]] || fail locale_invalid 12
 # R6-B6-REOPEN-1 (Pack 67b §3.2, G-6): the four re-creation inputs, re-validated here (exit 12): every role they name
 # is a manifest role; at most 32 tuples, each owner:schema:type:grantee:privs with schema - or public, type r (an
-# ordered subset of arwd) or S (of rwU). Here they only decide which archive entries the partition below may exclude.
+# ordered subset of arwd) or S (of rwU). They decide which archive entries the partition below may exclude, and the
+# re-creation statements are composed from them (steps 1 and 4 below): names only as psql :"var" variables, privileges
+# only through the fixed letter-to-keyword table, never as SQL text (68mu §3 (e) condition 1).
 declare -A IS_ROLE=()
 for r in "${ROLES[@]}"; do IS_ROLE[$r]=1; done
 SCHEMA_OWNER="${DRILL_SCHEMA_OWNER:-pg_database_owner}"
 [ "$SCHEMA_OWNER" = pg_database_owner ] || { [[ "$SCHEMA_OWNER" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] && [ -n "${IS_ROLE[$SCHEMA_OWNER]:-}" ]; } || fail schema_owner_invalid 12
 DEFACL_ONLY="${DRILL_DEFACL_ONLY_ROLES:-none}"
 GRANT_ONLY="${DRILL_GRANT_ONLY_ROLES:-none}"
+declare -A IS_DEFACL_ONLY=() IS_GRANT_ONLY=()
 for v in "$DEFACL_ONLY" "$GRANT_ONLY"; do
   [ "$v" = none ] && continue
   [[ "$v" =~ ^[a-z_][a-z0-9_]{0,62}(\ [a-z_][a-z0-9_]{0,62}){0,63}$ ]] || fail role_lists_invalid 12
   for r in $v; do [ -n "${IS_ROLE[$r]:-}" ] || fail role_lists_invalid 12; done
 done
+[ "$DEFACL_ONLY" = none ] || for r in $DEFACL_ONLY; do IS_DEFACL_ONLY[$r]=1; done
+[ "$GRANT_ONLY" = none ] || for r in $GRANT_ONLY; do IS_GRANT_ONLY[$r]=1; done
+# 68nc LOW-5 (defence in depth; the host refuses these too, R-T20 and S-5): a GRANT_ONLY role owns neither schema
+# public nor a default-privilege entry, a DEFAULT_ACL_ONLY role is never a grantee, and no tuple appears twice.
+[ -z "${IS_GRANT_ONLY[$SCHEMA_OWNER]:-}" ] || fail role_lists_invalid 12
 DEFAULT_ACLS="${DRILL_DEFAULT_ACLS:-none}"
 TUPLES=()
-declare -A WANT_DEFACL=()
+declare -A WANT_DEFACL=() SEEN_TUPLE=()
 if [ "$DEFAULT_ACLS" != none ]; then
   # Length first, then the alphabet with an unbounded "+" (review 68nc HIGH-1: a {1,8192} bound is expanded by the
   # regex compiler into ~1 GB and the unit's memory cap kills bash).
@@ -128,6 +136,9 @@ if [ "$DEFAULT_ACLS" != none ]; then
       || [[ "$t" =~ ^([a-z_][a-z0-9_]{0,62}):(-|public):(S):([a-z_][a-z0-9_]{0,62}):(r?w?U?)$ ]]; then
       [ -n "${BASH_REMATCH[5]}" ] && [ -n "${IS_ROLE[${BASH_REMATCH[1]}]:-}" ] && [ -n "${IS_ROLE[${BASH_REMATCH[4]}]:-}" ] \
         && [ "${BASH_REMATCH[1]}" != "${BASH_REMATCH[4]}" ] || fail default_acls_invalid 12
+      [ -z "${IS_GRANT_ONLY[${BASH_REMATCH[1]}]:-}" ] && [ -z "${IS_DEFACL_ONLY[${BASH_REMATCH[4]}]:-}" ] || fail default_acls_invalid 12
+      [ -z "${SEEN_TUPLE[${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}]:-}" ] || fail default_acls_invalid 12
+      SEEN_TUPLE["${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}"]=1
       WANT_DEFACL["${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}"]=1
       TUPLES+=("$t")
     else
@@ -329,6 +340,40 @@ restore_part() { # <label> <list file> [section] -> 0, or emits the failure and 
   SECTION_ENV+=("$env")
   : > "$R/replay.out"
 }
+# R6-B6-REOPEN-1 (Pack 67b §3.2 steps 1 and 4; 68mu §3 (e) I-2): the effect of the archive's own SCHEMA public and
+# DEFAULT ACL entries (excluded from every list above, so their text never runs) is re-created by statements composed
+# HERE from the validated header fields. Each step is its own session as the NOSUPERUSER restore role (the superuser
+# is NOLOGIN), in psql's restricted mode under a fresh key (no meta-command can run), every role name a psql -v
+# variable quoted by :"var", every privilege keyword from the fixed table below, with the pinned session settings, and
+# its environment measured at the end like every restore session. The restore role's membership in every manifest role
+# (GRANT … WITH INHERIT TRUE, SET TRUE, above, before the lock) is what lets it change the schema's owner and another
+# role's default privileges; no grant is created, revoked or altered after the lock (68mu §3 (e) condition 3).
+recreate_part() { # <label> <statements> [psql -v name=value …] -> 0, or emits the failure and exits
+  local label="$1" stmts="$2" key nonce rc state env=missing l
+  shift 2
+  key="$(printf '%08x%08x%08x%08x%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM")"
+  nonce="$(printf '%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM")"
+  printf '%s\n' "\\restrict ${key}" "$stmts" "SELECT pg_catalog.concat('DMSENV:${nonce}:', ${ENV_EXPR}) ${ENV_FROM};" 3>&- \
+    | PGOPTIONS="$PIN_OPTS" "$PGBIN/psql" -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate "$@" -h "$R/data" -U "$RR" -d "$DB" -f - > "$R/replay.out" 2> "$R/replay.err" 3>&-
+  rc="${PIPESTATUS[1]}"
+  if [ "$rc" -ne 0 ]; then
+    state=unknown
+    while IFS= read -r l; do [[ "$l" =~ ERROR:\ +([0-9A-Z]{5})$ ]] && state="${BASH_REMATCH[1]}"; done < "$R/replay.err"
+    emit "replay_section=${label}"
+    emit "replay_exit=${rc}"
+    emit "replay_sqlstate=$state"
+    fail replay 20
+  fi
+  while IFS= read -r l; do [[ "$l" =~ ^DMSENV:${nonce}:([0-9a-f]{64})$ ]] && env="${BASH_REMATCH[1]}"; done < "$R/replay.out"
+  SECTION_ENV+=("$env")
+  : > "$R/replay.out"
+}
+# Step 1, before the first restore session: the public schema's owner (skipped when the archive has no SCHEMA entry).
+SESSIONS_EXPECTED=6
+if [ "$SCHEMA_OWNER" != pg_database_owner ]; then
+  recreate_part schema_owner 'ALTER SCHEMA public OWNER TO :"o";' -v o="$SCHEMA_OWNER"
+  SESSIONS_EXPECTED=$((SESSIONS_EXPECTED + 1))
+fi
 restore_part pre_data "$R/list.schema" pre-data
 if ! PGOPTIONS="$PIN_OPTS" "$PGBIN/psql" -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -h "$R/data" -U "$RR" -d "$DB" -f "$GUARD" > /dev/null 2> "$R/guard.err" 3>&-; then
   emit "replay_section=load_guard"
@@ -455,10 +500,36 @@ envd="$(PGOPTIONS="$PIN_OPTS -c search_path=pg_catalog -c default_transaction_re
 restore_part functions "$R/list.functions"
 restore_part triggers "$R/list.triggers"
 restore_part acls "$R/list.acls"
-# All six restore sessions (pre-data, data, post-data, functions, triggers, ACLs) must have ended in the fresh
-# session's environment (R6F-E14: the last three were measured but not compared).
+# Step 4, after the ACL phase: one ALTER DEFAULT PRIVILEGES per tuple, FOR ROLE the owner, IN SCHEMA public only for a
+# per-schema entry, the keywords from the letter of each privilege (TABLES: a INSERT, r SELECT, w UPDATE, d DELETE;
+# SEQUENCES: r SELECT, w UPDATE, U USAGE). The grantor PostgreSQL records is the FOR ROLE, as in production.
+if [ "${#TUPLES[@]}" != 0 ]; then
+  DEFACL_STMTS=""
+  DEFACL_VARS=()
+  i=0
+  for t in "${TUPLES[@]}"; do
+    i=$((i + 1))
+    IFS=: read -r o sc ty g pv <<< "$t"
+    kws=""
+    for ((c = 0; c < ${#pv}; c++)); do
+      case "${ty}${pv:c:1}" in
+        ra) kw=INSERT ;; rr | Sr) kw=SELECT ;; rw | Sw) kw=UPDATE ;; rd) kw=DELETE ;; SU) kw=USAGE ;; *) fail default_acls_invalid 12 ;;
+      esac
+      kws="${kws}${kws:+, }${kw}"
+    done
+    case "$ty" in r) objs=TABLES ;; S) objs=SEQUENCES ;; *) fail default_acls_invalid 12 ;; esac
+    case "$sc" in public) inschema="IN SCHEMA public " ;; -) inschema="" ;; *) fail default_acls_invalid 12 ;; esac
+    DEFACL_STMTS="${DEFACL_STMTS}ALTER DEFAULT PRIVILEGES FOR ROLE :\"o${i}\" ${inschema}GRANT ${kws} ON ${objs} TO :\"g${i}\";"$'\n'
+    DEFACL_VARS+=(-v "o${i}=${o}" -v "g${i}=${g}")
+  done
+  recreate_part default_privileges "$DEFACL_STMTS" "${DEFACL_VARS[@]}"
+  SESSIONS_EXPECTED=$((SESSIONS_EXPECTED + 1))
+fi
+# All restore sessions (pre-data, data, post-data, functions, triggers, ACLs, and the schema-owner and
+# default-privilege steps when the header names them: 6, 7 or 8, 68k drift D-4) must have ended in the fresh session's
+# environment (R6F-E14: the last three were measured but not compared).
 for e in "${SECTION_ENV[@]}"; do [ "$e" = "$envd" ] || envd=inconsistent; done
-[ "${#SECTION_ENV[@]}" = 6 ] || envd=inconsistent
+[ "${#SECTION_ENV[@]}" = "$SESSIONS_EXPECTED" ] || envd=inconsistent
 emit "env_digest=${envd}"
 emit "replay=ok"
 

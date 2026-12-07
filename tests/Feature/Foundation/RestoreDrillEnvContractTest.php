@@ -262,7 +262,9 @@ it('binds the contract into the drill: manifest contract 2 names it, the orchest
         ->and($inner)->toContain('| PGOPTIONS="$PIN_OPTS" "$PGBIN/psql" -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -h "$R/data" -U "$RR" -d "$DB" -f - > "$R/replay.out" 2> "$R/replay.err" 3>&-')
         // F3 review: the digest is measured at the end of EVERY restore session too, not only in a fresh one.
         ->and($inner)->toContain('for e in "${SECTION_ENV[@]}"; do [ "$e" = "$envd" ] || envd=inconsistent; done')
-        ->and($inner)->toContain('[ "${#SECTION_ENV[@]}" = 6 ] || envd=inconsistent')
+        // R6-B6-REOPEN-1 (68k drift D-4): 6 sessions, 7 or 8 with the schema-owner and default-privilege steps
+        ->and($inner)->toContain('[ "${#SECTION_ENV[@]}" = "$SESSIONS_EXPECTED" ] || envd=inconsistent')
+        ->and($inner)->toContain('SESSIONS_EXPECTED=6')
         // R6F-E14: each session's marker carries a nonce drawn after the archive is fixed; the archive cannot forge it.
         ->and($inner)->toContain('nonce="$(printf \'%08x%08x%08x%08x\' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM")"')
         ->and($inner)->toContain("\"SELECT pg_catalog.concat('DMSENV:\${nonce}:', \${ENV_EXPR}) \${ENV_FROM};\"")
