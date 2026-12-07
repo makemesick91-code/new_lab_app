@@ -461,7 +461,9 @@ declare -A IN=([run_id]="$RUN_ID" [payload_bytes]="$PAYLOAD_BYTES" [payload_sha2
   [roles]="${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_ROLES]}" [runtime_role]="${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_RUNTIME_ROLE]}"
   [extension_allowlist]="${DMS_ARCHIVE_EXTENSIONS:-none}"
   [locale]="${DMS_ENV_CONTRACT[DMS_ENV_DATCOLLATE]}" [env_pins]="$ENV_PINS" [tmpfs_mib]="$TMPFS_MIB"
-  [memory_mib]="$UNIT_MEMORY_MIB" [tasks]="$TASKS" [timeout_seconds]="$UNIT_TIMEOUT")
+  [memory_mib]="$UNIT_MEMORY_MIB" [tasks]="$TASKS" [timeout_seconds]="$UNIT_TIMEOUT"
+  [schema_owner]="$DMS_ARCHIVE_SCHEMA_OWNER" [default_acls]="${DMS_ARCHIVE_DEFACL_TUPLES[*]:-none}"
+  [defacl_only_roles]="${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES]}" [grant_only_roles]="${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES]}")
 dms_vm_input_build "$WORK/input.raw" "$WORK/payload" IN || refuse "cannot build the input disk"
 rm -f -- "$WORK/payload"
 STAGE=vm

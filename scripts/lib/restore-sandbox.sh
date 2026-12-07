@@ -140,12 +140,23 @@ dms_sandbox_run() {
   # F3: the pinned restore-session settings of the signed environment contract (the inner script validates them again).
   local pins="${DMS_SANDBOX_ENV_PINS:-none}"
   [[ "$pins" =~ ^(none|[A-Za-z_]{1,40}=[A-Za-z0-9_.,/@\ :+-]{1,64}(\;[A-Za-z_]{1,40}=[A-Za-z0-9_.,/@\ :+-]{1,64}){15})$ ]] || { _dms_sandbox_err "bad environment pins"; return 2; }
+  # R6-B6-REOPEN-1 (Pack 67b §3.2): the public schema's owner, the default-privilege tuples and the two contract-3 role
+  # lists, from the host's validated header; the inner script re-validates them before it uses any of them.
+  local sown="${DMS_SANDBOX_SCHEMA_OWNER:-pg_database_owner}" dacls="${DMS_SANDBOX_DEFAULT_ACLS:-none}"
+  local donly="${DMS_SANDBOX_DEFACL_ONLY_ROLES:-none}" gonly="${DMS_SANDBOX_GRANT_ONLY_ROLES:-none}"
+  [[ "$sown" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { _dms_sandbox_err "bad schema owner"; return 2; }
+  # Length first, then the alphabet with an unbounded "+" (review 68nc HIGH-1: a {1,8192} bound compiles to ~1 GB).
+  [ "$dacls" = none ] || { [ "${#dacls}" -le 8192 ] && [[ "$dacls" =~ ^[a-zA-Z0-9_:\ -]+$ ]]; } || { _dms_sandbox_err "bad default privileges"; return 2; }
+  [[ "$donly" =~ ^(none|[a-z_][a-z0-9_]{0,62}(\ [a-z_][a-z0-9_]{0,62}){0,63})$ ]] && [[ "$gonly" =~ ^(none|[a-z_][a-z0-9_]{0,62}(\ [a-z_][a-z0-9_]{0,62}){0,63})$ ]] \
+    || { _dms_sandbox_err "bad role lists"; return 2; }
   local status_file
   status_file="$(mktemp)" || return 2
   {
     systemd-run "${scope[@]}" --wait --pipe --collect --quiet --unit="${unit}" "$@" \
       "--setenv=DRILL_ROLES=${roles}" "--setenv=DRILL_LOCALE=${locale}" "--setenv=DRILL_RUNTIME_ROLE=${runtime}" \
       "--setenv=DRILL_EXTENSIONS=${exts}" "--setenv=DRILL_ENV_PINS=${pins}" \
+      "--setenv=DRILL_SCHEMA_OWNER=${sown}" "--setenv=DRILL_DEFAULT_ACLS=${dacls}" \
+      "--setenv=DRILL_DEFACL_ONLY_ROLES=${donly}" "--setenv=DRILL_GRANT_ONLY_ROLES=${gonly}" \
       -- /usr/bin/bash "$DMS_SANDBOX_INNER_TARGET" < /dev/null 2> >(head -c "$DMS_SANDBOX_MAX_STDERR_BYTES" > "$err")
     echo $? > "$status_file"
   } | head -c $((DMS_SANDBOX_MAX_RESULT_BYTES + 1)) > "$raw"

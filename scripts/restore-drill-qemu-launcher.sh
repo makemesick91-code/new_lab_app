@@ -86,7 +86,7 @@ fi
 
 # --- D6, fixed here: the caller chooses none of it --------------------------------------------------------------------
 VCPU=1; MEMORY_MIB=2048; DISK_GIB=10; MINUTES=30
-INPUT_MAX_BYTES=$((256 * 1024 * 1024 + 4096))
+INPUT_MAX_BYTES=$((256 * 1024 * 1024 + DMS_VM_HEADER_BYTES))
 [ -r /dev/kvm ] && [ -w /dev/kvm ] || die kvm_unavailable
 # One VM at a time: the supervisor's fixed unit name; no lock file the QEMU identity could keep or remove.
 
@@ -109,7 +109,7 @@ dms_vm_image_info_ok "$QWORK/image-info.json" $((DISK_GIB * 1024 * 1024 * 1024))
 RT=/run/dmsqemu
 timeout 120 head -c $((INPUT_MAX_BYTES + 1)) > "$RT/input.raw" || die input_read
 IN_BYTES="$(stat -c %s -- "$RT/input.raw")"
-[ "$IN_BYTES" -ge 4096 ] && [ "$IN_BYTES" -le "$INPUT_MAX_BYTES" ] || die input_size
+[ "$IN_BYTES" -ge "$DMS_VM_HEADER_BYTES" ] && [ "$IN_BYTES" -le "$INPUT_MAX_BYTES" ] || die input_size
 [ "$(head -n 1 -- "$RT/input.raw" | head -c 32)" = "DMSDRILL-INPUT 1" ] || die input_magic
 head -c "$DMS_VM_OUTPUT_BYTES" /dev/zero > "$RT/output.raw"
 "${C[DMS_QEMU_IMG]}" create -q -f qcow2 -F qcow2 -b "${C[DMS_QEMU_IMAGE]}" "$QWORK/root.qcow2" > /dev/null 2>&1 || die overlay_create

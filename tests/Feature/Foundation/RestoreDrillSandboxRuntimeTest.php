@@ -47,7 +47,8 @@ function rdsrDrill(string $fixture, string $extensions = 'none', string $pins = 
         read -r PK PIV < <(dms_vm_input_key_iv)
         declare -A IN=([run_id]=$RUN [payload_bytes]=$PB [payload_sha256]=$PS [payload_key]=$PK [payload_iv]=$PIV
           [roles]="app_runtime dms_owner" [runtime_role]=app_runtime [extension_allowlist]="$EXTS" [locale]=C.UTF-8 [env_pins]="$PINS"
-          [tmpfs_mib]=256 [memory_mib]=768 [tasks]=64 [timeout_seconds]=300)
+          [tmpfs_mib]=256 [memory_mib]=768 [tasks]=64 [timeout_seconds]=300
+          [schema_owner]=pg_database_owner [default_acls]=none [defacl_only_roles]=none [grant_only_roles]=none)
         dms_vm_input_build "$T/input.raw" "$T/payload" IN || exit 9
         head -c 65536 /dev/zero > "$T/output.raw"
         bash "$GUEST" "$T/input.raw" "$T/output.raw" user
