@@ -32,7 +32,11 @@
 # key> the reservation is ALSO held on the production host through the
 # entrypoint's reservation-* actions (scripts/ops/host-reservation.sh): one
 # active reservation at a time, flock-serialised, attributed to the SSH key.
-# reserve then also needs --base-sha. status / check-merge read the union of
+# reserve then also needs --base-sha; a cancel may name --reason-code
+# (superseded|aborted|expired|install-verification|other, default other). The
+# host receives only that code and the SHA-256 of --reason, never the text.
+# With the host backend OFF, --base-sha and --reason-code are unknown arguments
+# exactly as before. status / check-merge read the union of
 # the local and host reservations; an unreachable host, a non-zero exit or any
 # output that does not parse exactly refuses (fail closed). The SSH program is
 # DMS_RESERVATION_SSH_BIN (default ssh; the tests stub it).
@@ -135,22 +139,19 @@ host_status() {
 }
 host_ids() { printf '%s' "$HOST_IDS"; }
 iso_stamp() { date -u -d "@$1" +%Y%m%d-%H%M%S; }
-reason_slug() { # lowercase [a-z0-9-] word, at most 80 characters
-  local r
-  r="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | tr -s '-')"
-  r="${r#-}"; r="${r%-}"; printf '%s' "${r:0:80}" | sed 's/-$//'
-}
+reason_sha256() { local h; h="$(printf '%s' "$1" | sha256sum)" || return 1; printf '%s' "${h%% *}"; }
 
 all_ids() { { local_ids; central_ids || return 1; host_ids; } | sort -u; }
 
 val() { [ "$#" -ge 2 ] || return 1; printf '%s' "$2"; }  # no die here: a subshell die + the parent trap would print two REFUSE lines
 cmd="${1:-}"; shift || true
-release_id=""; target_sha=""; base_sha=""; not_after=""; deploy_id=""; cancel=0; reason=""; pr=""; ref=""; pfile=""
+release_id=""; target_sha=""; base_sha=""; reason_code=""; not_after=""; deploy_id=""; cancel=0; reason=""; pr=""; ref=""; pfile=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --release-id) release_id="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
     --target-sha) target_sha="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
-    --base-sha) base_sha="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
+    --base-sha) [ -n "$HOST" ] || die "unknown argument: $1"; base_sha="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
+    --reason-code) [ -n "$HOST" ] || die "unknown argument: $1"; reason_code="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
     --not-after) not_after="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
     --deploy-id) deploy_id="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
     --cancel) cancel=1; shift ;;
@@ -212,13 +213,16 @@ case "$cmd" in
       if [ -n "$deploy_id" ]; then
         host_call reservation-release --release-id "$release_id" --deploy-id "$deploy_id"
       else
-        slug="$(reason_slug "$reason")"
-        [ "${#slug}" -ge 10 ] || die "--reason must keep at least 10 letters/digits for the central host"
-        host_call reservation-release --release-id "$release_id" --cancel-reason "$slug"
+        code="${reason_code:-other}"
+        [[ "$code" =~ ^(superseded|aborted|expired|install-verification|other)$ ]] \
+          || die "--reason-code must be superseded|aborted|expired|install-verification|other"
+        digest="$(reason_sha256 "$reason")" || die "sha256sum is required"
+        host_call reservation-release --release-id "$release_id" --cancel-code "$code" --reason-sha256 "$digest"
       fi
       case "$HOST_RC" in
         0) [[ "$HOST_OUT" == "RELEASED $release_id "* ]] || die "central host answered unexpectedly"; found=1 ;;
         5) ;;
+        6) die "the central reservation was created by another key; only its creator may release it" ;;
         *) die "central host refused or unreachable (rc=$HOST_RC): ${HOST_ERR:-no answer}" ;;
       esac
     fi

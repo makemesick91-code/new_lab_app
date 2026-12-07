@@ -9,7 +9,9 @@
 #   status
 #   reserve --release-id <id> --target-sha <40-hex> --base-sha <40-hex>
 #           --not-after <YYYYmmdd-HHMMSS, UTC> --creator <64-hex>
-#   release --release-id <id> (--deploy-id <YYYYmmdd-HHMMSS> | --cancel-reason <slug>)
+#   release --release-id <id> (--deploy-id <YYYYmmdd-HHMMSS>
+#           | --cancel-code <superseded|aborted|expired|install-verification|other>
+#             --reason-sha256 <64-hex>)
 #           --creator <64-hex>
 #
 # --creator is never typed by the caller: the entrypoint's SSH gateway derives
@@ -24,12 +26,20 @@
 # be active at a time (single owner); an EXPIRED reservation is still active and
 # still blocks until it is released with a deploy id or a reasoned cancel.
 #
+# No free text ever reaches the host (68or M-1): a cancel carries a fixed code
+# and the SHA-256 of the operator's reason; the text stays on the operator's
+# workstation. A release or cancel must come from the SAME key that created the
+# reservation (68or L-4, exit 6 otherwise). Break-glass for a lost key: the
+# administrator, as root on the host, runs this script with the record's own
+# creator (shown by `status`) — an audited, deliberate act outside the channel.
+#
 # Fail closed: a missing, symlinked, foreign-owned or group/other-writable store,
 # an unexpected entry, or a record that does not parse exactly is reported as
 # RESERVATION_STORE=UNAVAILABLE / INCONSISTENT and nothing is written.
 #
 # Exit codes: 0 done; 2 refused (invalid request, conflict, already reserved);
-# 3 store unavailable or inconsistent; 4 lock busy; 5 no such reservation.
+# 3 store unavailable or inconsistent; 4 lock busy; 5 no such reservation;
+# 6 not the creator of the reservation.
 # No database, no network, no secrets: SHAs, UTC instants, key fingerprints.
 set -euo pipefail
 umask 077
@@ -41,7 +51,7 @@ readonly RE_SHA='^[0-9a-f]{40}$'
 readonly RE_FP='^[0-9a-f]{64}$'
 readonly RE_STAMP='^[0-9]{8}-[0-9]{6}$'
 readonly RE_ISO='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
-readonly RE_REASON='^[a-z0-9][a-z0-9-]{9,79}$'
+readonly RE_CANCEL_CODE='^(superseded|aborted|expired|install-verification|other)$'
 readonly MAX_AHEAD=259200     # 72h, the release approval's maximum validity
 readonly CLOCK_SKEW=300
 
@@ -165,7 +175,7 @@ audit() { # audit <fields...> — one line, appended
 
 # ── arguments ────────────────────────────────────────────────────────────────
 cmd="${1:-}"; [ "$#" -gt 0 ] && shift
-release_id=""; target_sha=""; base_sha=""; not_after=""; creator=""; deploy_id=""; reason=""
+release_id=""; target_sha=""; base_sha=""; not_after=""; creator=""; deploy_id=""; code=""; digest=""
 have() { [ "$#" -ge 2 ] || refuse "option $1 needs a value"; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -175,14 +185,15 @@ while [ "$#" -gt 0 ]; do
     --not-after) have "$@"; [ -z "$not_after" ] || refuse "duplicate $1"; not_after="$2"; shift 2 ;;
     --creator) have "$@"; [ -z "$creator" ] || refuse "duplicate $1"; creator="$2"; shift 2 ;;
     --deploy-id) have "$@"; [ -z "$deploy_id" ] || refuse "duplicate $1"; deploy_id="$2"; shift 2 ;;
-    --cancel-reason) have "$@"; [ -z "$reason" ] || refuse "duplicate $1"; reason="$2"; shift 2 ;;
+    --cancel-code) have "$@"; [ -z "$code" ] || refuse "duplicate $1"; code="$2"; shift 2 ;;
+    --reason-sha256) have "$@"; [ -z "$digest" ] || refuse "duplicate $1"; digest="$2"; shift 2 ;;
     *) refuse "unknown argument" ;;
   esac
 done
 
 case "$cmd" in
   status)
-    [ -z "$release_id$target_sha$base_sha$not_after$creator$deploy_id$reason" ] || refuse "status takes no arguments"
+    [ -z "$release_id$target_sha$base_sha$not_after$creator$deploy_id$code$digest" ] || refuse "status takes no arguments"
     check_store; take_lock -s
     scan
     now="$(date -u +%s)"; n=0; lines=""
@@ -202,7 +213,7 @@ case "$cmd" in
     [[ "$target_sha" =~ $RE_SHA ]] || refuse "--target-sha must be a full 40-hex SHA"
     [[ "$base_sha" =~ $RE_SHA ]] || refuse "--base-sha must be a full 40-hex SHA"
     [[ "$creator" =~ $RE_FP ]] || refuse "--creator must be a 64-hex key fingerprint"
-    [ -z "$deploy_id$reason" ] || refuse "reserve takes no release arguments"
+    [ -z "$deploy_id$code$digest" ] || refuse "reserve takes no release arguments"
     na_iso="$(stamp_iso "$not_after")" || refuse "--not-after must be a real UTC instant YYYYmmdd-HHMMSS"
     now="$(date -u +%s)"; na="$(iso_epoch "$na_iso")"
     [ "$na" -gt "$now" ] || refuse "--not-after is already in the past"
@@ -233,20 +244,22 @@ case "$cmd" in
     [[ "$creator" =~ $RE_FP ]] || refuse "--creator must be a 64-hex key fingerprint"
     [ -z "$target_sha$base_sha$not_after" ] || refuse "release takes no reserve arguments"
     if [ -n "$deploy_id" ]; then
-      [ -z "$reason" ] || refuse "use either --deploy-id or --cancel-reason, not both"
+      [ -z "$code$digest" ] || refuse "use either --deploy-id or a cancel, not both"
       [[ "$deploy_id" =~ $RE_STAMP ]] || refuse "--deploy-id must look like YYYYmmdd-HHMMSS"
       event=RELEASE; why="deploy=${deploy_id}"
-    elif [ -n "$reason" ]; then
-      [[ "$reason" =~ $RE_REASON ]] || refuse "--cancel-reason must be 10-80 characters of [a-z0-9-]"
-      event=CANCEL; why="reason=${reason}"
+    elif [ -n "$code$digest" ]; then
+      [[ "$code" =~ $RE_CANCEL_CODE ]] || refuse "--cancel-code must be superseded|aborted|expired|install-verification|other"
+      [[ "$digest" =~ $RE_FP ]] || refuse "--reason-sha256 must be the 64-hex SHA-256 of the reason"
+      event=CANCEL; why="code=${code} reason_sha256=${digest}"
     else
-      refuse "release needs --deploy-id or --cancel-reason"
+      refuse "release needs --deploy-id or --cancel-code with --reason-sha256"
     fi
     check_store; take_lock -x
     scan
     f="$STORE/${release_id}.reservation"
     [ -e "$f" ] || refuse "no active reservation ${release_id}" 5
     parse_record "$f" || inconsistent "record ${release_id} does not parse"
+    [ "${REC[creator]}" = "$creator" ] || refuse "reservation ${release_id} was created by another key; only its creator may release it" 6
     if [ ! -e "$STORE/released" ] && [ ! -L "$STORE/released" ]; then mkdir -m 700 -- "$STORE/released"; fi
     private_node "$STORE/released" d || inconsistent "released/ symlinked, foreign-owned or not private"
     stamp="$(date -u +%Y%m%dT%H%M%SZ)"

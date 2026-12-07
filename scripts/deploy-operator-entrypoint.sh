@@ -29,7 +29,7 @@
 #       posture                                             scripts/production-posture.sh (read-only)
 #       reservation-status                                  scripts/ops/host-reservation.sh status (read-only)
 #       reservation-reserve --release-id <id> --target-sha <40-hex> --base-sha <40-hex> --not-after <YYYYmmdd-HHMMSS>
-#       reservation-release --release-id <id> (--deploy-id <YYYYmmdd-HHMMSS> | --cancel-reason <slug>)
+#       reservation-release --release-id <id> (--deploy-id <YYYYmmdd-HHMMSS> | --cancel-code <code> --reason-sha256 <64-hex>)
 #                                                           the central release reservation (OD-MG-CENTRAL-HOST-1);
 #                                                           the gateway appends --creator <64-hex>, the SHA-256 of the
 #                                                           public key sshd authenticated (SSH_USER_AUTH), which the
@@ -67,7 +67,7 @@ readonly DMS_OPERATOR_TOOLS="bash env sudo git composer node npm php pg_dump run
 readonly DMS_OPERATOR_RE_RELEASE='^[a-z0-9][a-z0-9-]{2,79}$'
 readonly DMS_OPERATOR_RE_SHA='^[0-9a-f]{40}$'
 readonly DMS_OPERATOR_RE_DEPLOY_ID='^[0-9]{8}-[0-9]{6}$'
-readonly DMS_OPERATOR_RE_CANCEL_REASON='^[a-z0-9][a-z0-9-]{9,79}$'
+readonly DMS_OPERATOR_RE_CANCEL_CODE='^(superseded|aborted|expired|install-verification|other)$'
 readonly DMS_OPERATOR_RE_KEY_FP='^[0-9a-f]{64}$'
 # A request is lowercase words of [a-z0-9-] separated by single spaces.
 readonly DMS_OPERATOR_RE_REQUEST='^[a-z0-9-]+( [a-z0-9-]+)*$'
@@ -87,7 +87,7 @@ usage (through the deploy operator's SSH key):
   drift-check | sudo-policy-check | posture
   reservation-status
   reservation-reserve --release-id <id> --target-sha <40-hex> --base-sha <40-hex> --not-after <YYYYmmdd-HHMMSS>
-  reservation-release --release-id <id> (--deploy-id <YYYYmmdd-HHMMSS> | --cancel-reason <10-80 of [a-z0-9-]>)
+  reservation-release --release-id <id> (--deploy-id <YYYYmmdd-HHMMSS> | --cancel-code <superseded|aborted|expired|install-verification|other> --reason-sha256 <64-hex>)
 USAGE
 }
 
@@ -103,10 +103,10 @@ dms_operator_validate_reservation() {
         && [ "$8" = "--not-after" ] && [[ "$9" =~ $DMS_OPERATOR_RE_DEPLOY_ID ]]
       ;;
     reservation-release)
-      [ "$#" -eq 5 ] \
-        && [ "$2" = "--release-id" ] && [[ "$3" =~ $DMS_OPERATOR_RE_RELEASE ]] \
-        && { { [ "$4" = "--deploy-id" ] && [[ "$5" =~ $DMS_OPERATOR_RE_DEPLOY_ID ]]; } \
-          || { [ "$4" = "--cancel-reason" ] && [[ "$5" =~ $DMS_OPERATOR_RE_CANCEL_REASON ]]; }; }
+      [ "$2" = "--release-id" ] && [[ "$3" =~ $DMS_OPERATOR_RE_RELEASE ]] \
+        && { { [ "$#" -eq 5 ] && [ "$4" = "--deploy-id" ] && [[ "$5" =~ $DMS_OPERATOR_RE_DEPLOY_ID ]]; } \
+          || { [ "$#" -eq 7 ] && [ "$4" = "--cancel-code" ] && [[ "$5" =~ $DMS_OPERATOR_RE_CANCEL_CODE ]] \
+            && [ "$6" = "--reason-sha256" ] && [[ "$7" =~ $DMS_OPERATOR_RE_KEY_FP ]]; }; }
       ;;
     *)
       return 1
@@ -181,7 +181,12 @@ dms_operator_key_fingerprint() {
   local file="${SSH_USER_AUTH:-}" line method keytype blob extra count=0 fp=""
   local LC_ALL=C
   [ -n "$file" ] && [ -f "$file" ] && [ ! -L "$file" ] || return 1
-  [ "$(stat -c %s -- "$file" 2>/dev/null || echo 99999)" -le 16384 ] || return 1
+  # 68or L-2: the file sshd wrote — owned by root or this account, writable by nobody else.
+  local st; st="$(stat -c '%u %a %s' -- "$file" 2>/dev/null)" || return 1
+  read -r -a st <<< "$st"
+  { [ "${st[0]}" = 0 ] || [ "${st[0]}" = "$(id -u)" ]; } || return 1
+  [ $(( 8#${st[1]} & 8#022 )) -eq 0 ] || return 1
+  [ "${st[2]}" -le 16384 ] || return 1
   while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
     count=$((count + 1))

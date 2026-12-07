@@ -158,9 +158,9 @@ it('keeps an expired reservation blocking until it is released', function () {
     $r = chrHost($c, chrReserveArgs('rel-new'));
     expect($r->exitCode())->toBe(2)->and($r->errorOutput())->toContain('held by rel-old');
 
-    expect(chrHost($c, ['release', '--release-id', 'rel-old', '--cancel-reason', 'approval-expired-superseded', '--creator', chrFp()])->exitCode())->toBe(0);
+    expect(chrHost($c, ['release', '--release-id', 'rel-old', '--cancel-code', 'expired', '--reason-sha256', str_repeat('d', 64), '--creator', chrFp()])->exitCode())->toBe(0);
     expect(chrHost($c, chrReserveArgs('rel-new'))->exitCode())->toBe(0);
-    expect(file_get_contents($c['store'].'/audit.log'))->toContain('event=CANCEL id=rel-old target_sha='.CHR_SHA.' reason=approval-expired-superseded');
+    expect(file_get_contents($c['store'].'/audit.log'))->toContain('event=CANCEL id=rel-old target_sha='.CHR_SHA.' code=expired reason_sha256='.str_repeat('d', 64));
 });
 
 it('validates release: a deploy id or a reasoned cancel, never both, never neither', function () {
@@ -169,10 +169,12 @@ it('validates release: a deploy id or a reasoned cancel, never both, never neith
     $rel = fn (array $a) => chrHost($c, array_merge(['release', '--release-id', 'rel-one'], $a, ['--creator', chrFp()]))->exitCode();
     expect($rel([]))->toBe(2)
         ->and($rel(['--deploy-id', 'nope']))->toBe(2)
-        ->and($rel(['--cancel-reason', 'short']))->toBe(2)
-        ->and($rel(['--cancel-reason', 'Has Spaces And Caps']))->toBe(2)
-        ->and($rel(['--cancel-reason', str_repeat('a', 81)]))->toBe(2)
-        ->and($rel(['--deploy-id', '20261208-101010', '--cancel-reason', 'superseded-by-new']))->toBe(2);
+        ->and($rel(['--cancel-code', 'superseded']))->toBe(2)
+        ->and($rel(['--reason-sha256', str_repeat('d', 64)]))->toBe(2)
+        ->and($rel(['--cancel-code', 'because-i-said-so', '--reason-sha256', str_repeat('d', 64)]))->toBe(2)
+        ->and($rel(['--cancel-code', 'other', '--reason-sha256', 'Patient Name Here']))->toBe(2)
+        ->and($rel(['--cancel-code', 'other', '--reason-sha256', str_repeat('d', 63)]))->toBe(2)
+        ->and($rel(['--deploy-id', '20261208-101010', '--cancel-code', 'other', '--reason-sha256', str_repeat('d', 64)]))->toBe(2);
     expect(chrHost($c, ['release', '--release-id', 'rel-one', '--deploy-id', '20261208-101010'])->exitCode())->toBe(2); // no creator
     expect(chrHost($c, ['release', '--release-id', 'rel-x', '--deploy-id', '20261208-101010', '--creator', chrFp()])->exitCode())->toBe(5);
     expect(glob($c['store'].'/*.reservation'))->toHaveCount(1);
@@ -329,22 +331,24 @@ it('refuses every injected or malformed reservation request at the gateway', fun
     'release with caller creator' => ['reservation-release --release-id rel-a --deploy-id 20261210-120000 --creator '.str_repeat('a', 64)],
     'status with an argument' => ['reservation-status --all'],
     'chaining' => ['reservation-status; id'],
-    'substitution' => ['reservation-release --release-id rel-a --cancel-reason $(id)aaaaaaaa'],
-    'spaces in a reason' => ['reservation-release --release-id rel-a --cancel-reason too many words here'],
-    'short reason' => ['reservation-release --release-id rel-a --cancel-reason short'],
-    'uppercase reason' => ['reservation-release --release-id rel-a --cancel-reason Superseded-Release'],
+    'substitution' => ['reservation-release --release-id rel-a --cancel-code $(id) --reason-sha256 '.str_repeat('d', 64)],
+    'free text instead of a code' => ['reservation-release --release-id rel-a --cancel-code patient-name-here --reason-sha256 '.str_repeat('d', 64)],
+    'old free-text reason form' => ['reservation-release --release-id rel-a --cancel-reason superseded-release'],
+    'code without digest' => ['reservation-release --release-id rel-a --cancel-code superseded'],
+    'short digest' => ['reservation-release --release-id rel-a --cancel-code superseded --reason-sha256 '.str_repeat('d', 63)],
+    'uppercase code' => ['reservation-release --release-id rel-a --cancel-code Superseded --reason-sha256 '.str_repeat('d', 64)],
     'traversal id' => ['reservation-reserve --release-id ../x --target-sha '.CHR_SHA.' --base-sha '.CHR_BASE.' --not-after 20261210-120000'],
     'abbreviated sha' => ['reservation-reserve --release-id rel-a --target-sha bfc99abb --base-sha '.CHR_BASE.' --not-after 20261210-120000'],
     'iso not-after' => ['reservation-reserve --release-id rel-a --target-sha '.CHR_SHA.' --base-sha '.CHR_BASE.' --not-after 2026-12-10T12:00:00Z'],
     'missing base' => ['reservation-reserve --release-id rel-a --target-sha '.CHR_SHA.' --not-after 20261210-120000'],
-    'both release forms' => ['reservation-release --release-id rel-a --deploy-id 20261210-120000 --cancel-reason superseded-release'],
+    'both release forms' => ['reservation-release --release-id rel-a --deploy-id 20261210-120000 --cancel-code other --reason-sha256 '.str_repeat('d', 64)],
     'swapped flags' => ['reservation-reserve --target-sha '.CHR_SHA.' --release-id rel-a --base-sha '.CHR_BASE.' --not-after 20261210-120000'],
     'newline' => ["reservation-status\nid"],
 ]);
 
 it('accepts the gateway form, the dispatcher form only with a creator, and sudo agrees', function () {
     $req = 'reservation-reserve --release-id rel-a --target-sha '.CHR_SHA.' --base-sha '.CHR_BASE.' --not-after 20261210-120000';
-    $rel = 'reservation-release --release-id rel-a --cancel-reason superseded-release';
+    $rel = 'reservation-release --release-id rel-a --cancel-code superseded --reason-sha256 '.str_repeat('d', 64);
     foreach (['reservation-status', $req, $rel, 'reservation-release --release-id rel-a --deploy-id 20261210-120000'] as $r) {
         $out = Process::run(['bash', '-c', chrEntry('dms_operator_split '.escapeshellarg($r))]);
         expect($out->exitCode())->toBe(0, $r)->and(trim(str_replace("\n", ' ', $out->output())))->toBe($r);
@@ -422,8 +426,14 @@ it('shares one reservation across machines through the central host and fails cl
     unlink($c['dir'].'/garbage');
 
     // A cancel from machine B releases it centrally (reason slugged); merges are free again.
-    expect(chrClient($c, ['release', '--release-id', 'rel-c', '--cancel', '--reason', 'Superseded by a newer release!'], $b)->exitCode())->toBe(0);
-    expect(file_get_contents($c['store'].'/audit.log'))->toContain('event=CANCEL id=rel-c target_sha='.CHR_SHA.' reason=superseded-by-a-newer-release by='.chrFp());
+    $text = 'Superseded by a newer release (drg Example)';
+    expect(chrClient($c, ['release', '--release-id', 'rel-c', '--cancel', '--reason', $text, '--reason-code', 'superseded'], $b)->exitCode())->toBe(0);
+    $audit = file_get_contents($c['store'].'/audit.log');
+    expect($audit)->toContain('event=CANCEL id=rel-c target_sha='.CHR_SHA.' code=superseded reason_sha256='.hash('sha256', $text).' by='.chrFp());
+    // M-1: no free text reaches the host store, in any file.
+    foreach (array_merge([$c['store'].'/audit.log'], glob($c['store'].'/released/*')) as $f) {
+        expect(file_get_contents($f))->not->toContain('Example')->not->toContain('newer');
+    }
     expect(chrClient($c, ['check-merge', '--paths-file', $c['dir'].'/p'], $b)->exitCode())->toBe(0);
     // Machine A still holds its local file; releasing it with a deploy id works even though the host no longer has it.
     expect(chrClient($c, ['release', '--release-id', 'rel-c', '--deploy-id', '20261208-101010'], $on)->exitCode())->toBe(0);
@@ -450,4 +460,63 @@ it('refuses an option-shaped or unsafe central host name', function () {
             expect($r->exitCode())->toBe(2, $host)->and(file_exists($c['dir'].'/ssh.log'))->toBeFalse();
         }
     }
+});
+
+// ── 4. 68or fixes ───────────────────────────────────────────────────────────
+
+it('refuses a valid-shaped authinfo line that is not publickey (68or L-1)', function () {
+    $c = chrDir();
+    foreach (['hostbased', 'keyboard-interactive', 'password', 'gssapi-with-mic'] as $method) {
+        file_put_contents($c['dir'].'/auth-m', $method.' ssh-ed25519 '.CHR_BLOB."\n");
+        $r = Process::env(['SSH_USER_AUTH' => $c['dir'].'/auth-m'])->run(['bash', '-c', chrEntry('dms_operator_key_fingerprint')]);
+        expect($r->exitCode())->not->toBe(0, $method)->and(trim($r->output()))->toBe('', $method);
+    }
+});
+
+it('requires the authinfo file to be a private regular file (68or L-2)', function () {
+    $c = chrDir();
+    $fp = fn (string $path) => Process::env(['SSH_USER_AUTH' => $path])->run(['bash', '-c', chrEntry('dms_operator_key_fingerprint')]);
+    expect(trim($fp($c['dir'].'/auth')->output()))->toBe(chrFp());
+
+    symlink($c['dir'].'/auth', $c['dir'].'/auth-link');
+    expect($fp($c['dir'].'/auth-link')->exitCode())->not->toBe(0);
+    foreach ([0620, 0602, 0666] as $mode) {
+        copy($c['dir'].'/auth', $c['dir'].'/auth-w');
+        chmod($c['dir'].'/auth-w', $mode);
+        expect($fp($c['dir'].'/auth-w')->exitCode())->not->toBe(0, sprintf('%o', $mode));
+        unlink($c['dir'].'/auth-w');
+    }
+    mkdir($c['dir'].'/auth-dir');
+    expect($fp($c['dir'].'/auth-dir')->exitCode())->not->toBe(0);
+    expect(file_get_contents(base_path('scripts/deploy-operator-entrypoint.sh')))
+        ->toContain('{ [ "${st[0]}" = 0 ] || [ "${st[0]}" = "$(id -u)" ]; } || return 1');
+});
+
+it('keeps the default (host backend OFF) argument parsing identical to before (68or L-3)', function () {
+    $c = chrDir();
+    foreach (['--base-sha' => CHR_BASE, '--reason-code' => 'other'] as $opt => $val) {
+        $r = chrClient($c, ['reserve', '--release-id', 'rel-l', '--target-sha', CHR_SHA, $opt, $val, '--not-after', gmdate('Y-m-d\TH:i:s\Z', time() + 3600)]);
+        expect($r->exitCode())->toBe(2)
+            ->and(trim($r->errorOutput()))->toBe('REFUSE: release-reservation: unknown argument: '.$opt);
+    }
+    expect(glob($c['dir'].'/local/*.reservation'))->toBe([])->and(file_exists($c['dir'].'/ssh.log'))->toBeFalse();
+});
+
+it('lets only the creating key release or cancel a reservation (68or L-4)', function () {
+    $c = chrDir();
+    chrHost($c, chrReserveArgs());
+    $other = str_repeat('e', 64);
+    $r = chrHost($c, ['release', '--release-id', 'rel-one', '--deploy-id', '20261208-101010', '--creator', $other]);
+    expect($r->exitCode())->toBe(6)->and($r->errorOutput())->toContain('only its creator');
+    $r = chrHost($c, ['release', '--release-id', 'rel-one', '--cancel-code', 'aborted', '--reason-sha256', str_repeat('d', 64), '--creator', $other]);
+    expect($r->exitCode())->toBe(6);
+    expect(glob($c['store'].'/*.reservation'))->toHaveCount(1)
+        ->and(substr_count(file_get_contents($c['store'].'/audit.log'), "\n"))->toBe(1);
+    expect(chrHost($c, ['release', '--release-id', 'rel-one', '--deploy-id', '20261208-101010', '--creator', chrFp()])->exitCode())->toBe(0);
+
+    // Through the client: a reservation made by another key is reported, not released.
+    chrHost($c, ['reserve', '--release-id', 'rel-two', '--target-sha', CHR_SHA, '--base-sha', CHR_BASE, '--not-after', chrStamp(), '--creator', $other]);
+    $r = chrClient($c, ['release', '--release-id', 'rel-two', '--deploy-id', '20261208-101010'], ['DMS_RESERVATION_CENTRAL_HOST' => 'central-test']);
+    expect($r->exitCode())->toBe(2)->and($r->errorOutput())->toContain('created by another key');
+    expect(glob($c['store'].'/rel-two.reservation'))->toHaveCount(1);
 });

@@ -44,7 +44,7 @@ through three new entrypoint actions that run `scripts/ops/host-reservation.sh` 
 |---|---|
 | `reservation-status` | read-only: `RESERVATION_STORE=OK`, one `RESERVATION …` line per reservation, `ACTIVE_RESERVATIONS=N` |
 | `reservation-reserve --release-id <id> --target-sha <40-hex> --base-sha <40-hex> --not-after <YYYYmmdd-HHMMSS UTC>` | acquire (at most one active reservation; ≤72h) |
-| `reservation-release --release-id <id> --deploy-id <YYYYmmdd-HHMMSS>` / `--cancel-reason <10-80 of [a-z0-9-]>` | release / cancel |
+| `reservation-release --release-id <id> --deploy-id <YYYYmmdd-HHMMSS>` / `--cancel-code <superseded\|aborted\|expired\|install-verification\|other> --reason-sha256 <64-hex>` | release / cancel (creator key only) |
 
 - The gateway appends `--creator <sha256 of the authenticating public key>` from
   `SSH_USER_AUTH` (requires `ExposeAuthInfo yes` for the operator account); the
@@ -57,8 +57,17 @@ through three new entrypoint actions that run `scripts/ops/host-reservation.sh` 
   record that does not parse exactly → `RESERVATION_STORE=INCONSISTENT|UNAVAILABLE`,
   exit 3, nothing written. On the client, an unreachable host, a non-zero exit or
   any status line outside the documented format → REFUSE (check-merge exit 1).
-- `reserve` needs `--base-sha` when the host backend is on; a cancel reason is
-  slugged to lowercase `[a-z0-9-]` (must keep ≥10 characters).
+- `reserve` needs `--base-sha` when the host backend is on. A cancel sends only
+  a fixed code (`--reason-code`, default `other`) and the SHA-256 of `--reason`;
+  the reason text never leaves the workstation. With the backend OFF,
+  `--base-sha` and `--reason-code` are unknown arguments, exactly as before.
+- Only the key that created a host reservation may release or cancel it (exit 6
+  otherwise). Break-glass for a lost key: the administrator, as root on the host,
+  runs `scripts/ops/host-reservation.sh release … --creator <the record's creator
+  from status>` — deliberate and audited, outside the operator channel.
+- A crash between the temp write and the rename leaves `.tmp-<id>` in the store,
+  which then reports INCONSISTENT (fail closed). Recovery (administrator, root):
+  inspect it, then `rm -- /var/lib/daengtisiams-release/reservations/.tmp-<id>`.
 - Unset the variable to return to the local-only reservation. The backend is
   useful only after the host install described in the OD-MG-CENTRAL-HOST-1
   production change contract (separately approved).
