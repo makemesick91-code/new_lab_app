@@ -202,7 +202,7 @@ G_ROLES="app_runtime dms_owner"; G_RT=app_runtime; G_OW=dms_owner; G_DO=none; G_
 d="$(drill S-postshape "$FX/postshape.dump")"
 check S-postshape "the R6 split shape restores GO, the grant-only runtime role owns nothing (G-2)" "$([ "$d" = GO ] && [ "$(fid S-postshape)" = 0 ]; echo $?)" "$d"
 G_ROLES="app_runtime dms_owner"; G_RT=app_runtime; G_OW=none; G_DO=none; G_GO=none
-limit S-unit-env "the inspection unit's environment under DynamicUser is not exercised by this gate yet (68k S-unit-env: T8 open item)" "not_implemented"
+limit S-unit-env "the inspection unit's environment under DynamicUser is checked by its own step, deploy/restore-drill-vm/ci/s-unit-env-gate.sh (U1-U6), not by this gate" "see_s_unit_env_gate"
 
 # --- X: resource exhaustion stays inside the unit (hostile archives built here, synthetic data only) ------------------
 "$PGBIN/psql" -X -q -h "$DSHM" -p "$DPORT" -U decoy_super -d postgres -c "CREATE ROLE app_runtime" -c "CREATE DATABASE xfill OWNER app_runtime" -c "CREATE DATABASE xtime OWNER app_runtime" > /dev/null
@@ -264,8 +264,14 @@ if [ "$MODE" = system ] && [ -d /usr/local/lib/dms-restore-drill/signer ]; then
       "$(printf 'a%.0s' {1..64})" "$(printf 'b%.0s' {1..64})" "$(printf 'c%.0s' {1..64})"
     printf 'DMS_DRILL_EVIDENCE_LIMITS=%s\nDMS_DRILL_EVIDENCE_HOST_VERIFIED=%s\n' "$DMS_DRILL_EVIDENCE_LIMITS_D6" "$DMS_DRILL_EVIDENCE_HOST_VERIFIED_FACTS"
     # F3 (contract 5): the expectation names the environment contract and its environment digest; the guest's is equal.
-    printf 'DMS_DRILL_EVIDENCE_EXPECTED=tables=2,rows=6,per_table_digest=%s,catalog_shape=1:2:0:2:0:0:1,env_contract=%s,env=%s\n' "$h" "$(printf 'e%.0s' {1..64})" "$(printf 'f%.0s' {1..64})"
-    printf 'DMS_DRILL_EVIDENCE_GUEST_ASSERTED=restore=ok,tables=2,per_table_digest=%s,catalog_shape=1:2:0:2:0:0:1,user_code=0,user_code_executed=0,fidelity=0:2:1:0,vm_ifaces=lo,env=%s\n' "${3:-$h}" "$(printf 'f%.0s' {1..64})"
+    # R6-B6-REOPEN-1 T8 (evidence contract 6, restore-evidence.sh DMS_DRILL_EVIDENCE_EXPECTED_RE / GUEST_RE): then the three
+    # TOC facts (values:yes form, d6_working_mib recomputed from BACKUP_BYTES=1 and data_bytes) and the fidelity facts.
+    local x6 g6
+    x6="toc_sha256=$(printf '1%.0s' {1..64}),pg_restore_version=16.15,toc_owners=equal,toc_owners_sha256=$(printf '2%.0s' {1..64}),toc_owners_missing=0,data_bytes=6"
+    x6="${x6},d6_working_mib=$(dms_evidence_d6_working_mib 1 6),d6_fits=yes,schema_owner_sha256=$(printf '3%.0s' {1..64}),default_acl=$(printf '4%.0s' {1..64}),defacl_only_owned=0,grant_only_owned=0"
+    g6="schema_owner_sha256=$(printf '3%.0s' {1..64}),default_acl=$(printf '4%.0s' {1..64}),defacl_only_owned=0,grant_only_owned=0"
+    printf 'DMS_DRILL_EVIDENCE_EXPECTED=tables=2,rows=6,per_table_digest=%s,catalog_shape=1:2:0:2:0:0:1,env_contract=%s,env=%s,%s\n' "$h" "$(printf 'e%.0s' {1..64})" "$(printf 'f%.0s' {1..64})" "$x6"
+    printf 'DMS_DRILL_EVIDENCE_GUEST_ASSERTED=restore=ok,tables=2,per_table_digest=%s,catalog_shape=1:2:0:2:0:0:1,user_code=0,user_code_executed=0,fidelity=0:2:1:0,vm_ifaces=lo,env=%s,%s\n' "${3:-$h}" "$(printf 'f%.0s' {1..64})" "$g6"
     printf 'DMS_DRILL_EVIDENCE_DECISION=%s\n' "$1"
   }
   # The runner identity (which only ever runs the installed orchestrator on a drill host) asks the signer.
