@@ -25,6 +25,7 @@ use App\Support\Devflow\DevflowScanner;
 use App\Support\Devflow\GitChangeInspector;
 use App\Support\Devflow\SharedFoundationScanner;
 use App\Support\Foundation\GovernanceEvaluation;
+use App\Support\Logging\QueueWorkerProcess;
 use App\Support\Queue\FailedJobExceptionSanitizer;
 use App\Support\Queue\SanitizingFailedJobProvider;
 use App\Support\Routing\DatabaseRouteKey;
@@ -163,6 +164,21 @@ class AppServiceProvider extends ServiceProvider
         $this->refuseForbiddenConsoleCommands();
         $this->registerDoctorSessionLeaseListener();
         $this->registerMigrationConnectionBackstop();
+        $this->markQueueWorkerProcess();
+    }
+
+    /**
+     * R2-2 LOG-A (68ma §3.1 G1) — a `queue:work` process sets the process-scoped
+     * flag that activates the worker log processor in the existing
+     * RedactDatabaseErrors tap. A worker process runs nothing else.
+     */
+    private function markQueueWorkerProcess(): void
+    {
+        Event::listen(function (CommandStarting $event): void {
+            if ($event->command === 'queue:work') {
+                QueueWorkerProcess::mark();
+            }
+        });
     }
 
     /**
