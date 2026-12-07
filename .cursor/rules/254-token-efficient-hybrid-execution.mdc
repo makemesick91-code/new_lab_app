@@ -1,0 +1,65 @@
+---
+description: Token-Efficient Hybrid Execution (TEHE), PERMANENT (owner directive DMS-DEV-TEHE-001 v1.0.0, 2026-12-07) — dependency-aware parallel/sequential execution, scoped workers (default one orchestrator + up to three subagents), compact task packets, audit-once/evidence reuse with invalidation, model routing by risk, deterministic automation for repetitive work, compact tool output, delta-only interim reporting, copy-paste MANUAL ACTION REQUIRED requests, verified handovers. Target 30–50% fewer tokens at equal or better throughput. Never overrides safety, testing, authorization or any existing rule.
+globs:
+alwaysApply: true
+---
+
+# Token-Efficient Hybrid Execution (rule 254) — PERMANENT
+
+Canonical document: `docs/governance/token-efficient-hybrid-execution-policy.md` (owner text verbatim). This rule is its
+durable mirror; where they differ, the document governs. It extends CG-23 (keep context small) in `CLAUDE.md` and
+supersedes nothing.
+
+1. **Precedence.** Every existing safety, security, testing, authorization, privacy, ledger, maker-checker, audit,
+   SATUSEHAT, production-database, deployment/rollback and owner-approval rule wins over this rule. Never skip a
+   mandatory test or gate, omit required context, or claim a result without evidence to save tokens.
+2. **Hybrid execution.** Independent work runs in parallel; dependent or shared-critical work (architecture contracts,
+   shared schema, auth/authorization, BranchContext, billing, inventory ledger, final integration, production migration,
+   deploy, rollback) runs sequentially. A blocked task never blocks unrelated eligible work.
+3. **Workers.** Default: one orchestrator and up to three concurrent scoped subagents; scale 1 (small fix) to 4–6 (large
+   independent audit) only when it measurably helps. Exclusive write ownership, isolated worktrees where needed, no
+   duplicated audits, no worker without independent workload. Independent reviewers stay independent.
+4. **Context.** Load only task-relevant context; targeted search before reading; line ranges over whole files; do not
+   reload unchanged files or historical reports without reason. Workers get a compact task packet (task id, objective,
+   scope, files, dependencies, mandatory rules, acceptance criteria, evidence refs, deliverables), never the whole
+   knowledge base. Current code, migrations, routes and tests are the implementation authority.
+5. **Audit once, reuse evidence.** Reuse an audit only while its scope, files, dependencies, environment and test
+   configuration are unchanged; bind evidence to task id, commit/tree fingerprint, environment, timestamp, result and
+   location. Stale, partial or invalidated evidence is never reused. Independent security review and acceptance gates
+   remain compulsory.
+6. **Model routing.** Opus for architecture, critical security, complex root cause and high-risk review; Sonnet for
+   standard development, debugging, tests and routine review; Haiku for simple extraction/summary; deterministic
+   scripts for arithmetic, formatting, repetitive terminal work and evidence collection. Escalate rather than retry a
+   weaker model. Verify availability first.
+7. **Deterministic automation.** Git status/diff summaries, preflight, targeted tests, lint/build, result parsing, log
+   filtering, progress arithmetic, fingerprinting, health checks and handover assembly use existing scripts, hooks and
+   CI first; build new tooling only for a real gap. Automation validates its environment, returns true exit codes,
+   keeps full evidence, fails safe, never touches production without authorization and never fabricates results.
+8. **Output.** Success is reported compactly (task, operation, total/passed/failed/skipped, duration, exit code,
+   fingerprint, evidence path, verdict); full logs are stored, not pasted. Failures keep enough detail for root cause.
+   Never expose secrets, credentials or patient data.
+9. **Reporting.** Interim updates are delta-only (task, previous/current implementation and acceptance progress,
+   delta, test summary, blocker, owner action, next action, verdict). Rule 251's full progress report still closes
+   every completed sprint, phase, workstream, milestone or acceptance gate, and is produced whenever the owner asks.
+   Implementation and acceptance progress stay separate; never inflate.
+10. **Owner requests.** Ask only for decisions, approvals, signatures, credentials (secure channel), physical tests,
+    external actions or authorized production operations, in the `MANUAL ACTION REQUIRED` format (task id, purpose,
+    action, environment, copy-paste text, expected result, risk, required response, blocking scope). Never re-request a
+    valid approval; never hand routine automation to the owner.
+11. **Handover.** Before a session ends or context resets, preserve active/completed tasks, branch, verified commit or
+    tree state, changed files, pending dependencies and approvals, evidence, decisions, blockers and the next action.
+12. **KPI and gate.** Measure against comparable accepted tasks (input/output/cache tokens, cost, duration, retries,
+    throughput, rework); report unavailable metrics as NOT MEASURABLE. GO = measured reduction ≥30% with no loss of
+    throughput, duration, quality, security or production safety; WATCH = positive but <30% or incomplete measurement;
+    NO-GO = productivity loss, skipped mandatory checks, invalid evidence, more rework or a safety violation — then
+    suspend or revert that mechanism and continue unaffected work.
+13. **Adoption.** Incremental (TEHE-0 baseline → 1 context → 2 automation → 3 orchestration → 4 evidence/reporting →
+    5 benchmark), in parallel with development, never pausing it. No application business-logic change for this
+    policy; no commit, push or deploy without existing authorization.
+14. **Addendum A — standing merge/deploy authorization (owner, 2026-12-07).** Approved scopes may be committed, pushed,
+    PR'd, merged and deployed automatically when every condition in the canonical document's Addendum A holds (green
+    mandatory CI, passing security/architecture checks, no open critical/high finding, reviews done, only authorised
+    changes, acceptance gates and evidence satisfied, no HOLD/NO-GO; for deploy also exact merged SHA, verified backup and
+    rollback readiness, production-safe additive migrations). Rule 236 remains the deploy mechanism and its owner-key
+    signature is still required (a control, not a duplicate approval). Never bypass checks; never migrate:fresh/db:wipe;
+    no destructive migration without separate approval; non-deployment production operations keep their own decisions.
