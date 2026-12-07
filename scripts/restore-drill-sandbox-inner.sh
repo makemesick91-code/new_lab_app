@@ -189,12 +189,57 @@ ENV_SQL="SELECT ${ENV_EXPR} ${ENV_FROM}"
 # archive is fixed, so the archive's own output can neither forge it nor (by leaving a COPY open that swallows it)
 # hide a changed setting: a marker that is missing reads as "missing" and the drill reports "inconsistent".
 SECTION_ENV=()
+# SU-2: su_log_check <log> <lock marker> <end marker> <superuser> <restore role> -> prints "ok" or the failure stage.
+# Bash builtins only. Fail closed: an unreadable log, a missing, repeated or misordered marker, a last line cut short, a
+# connection line in any other form, a prefixed line of an unknown kind, or a log that shows no authorised connection
+# before the lock (logging not working) or none of the restore role after it (logging stopped) cannot prove the absence
+# of a superuser connection, so it is never read as "none".
+# >>> su_log_check
+su_log_check() {
+  local log="$1" lock="$2" end="$3" su="$4" rr="$5" l phase=pre pre_su=0 post_rr=0 post_su=0 n_lock=0 n_end=0
+  local re_pfx='^DMSLOG [0-9]+ ' re_kind='^DMSLOG [0-9]+ (LOG|WARNING|ERROR|FATAL|PANIC|DETAIL|HINT|CONTEXT|STATEMENT|NOTICE|INFO|DEBUG[1-5]?):  '
+  local re_auth='^DMSLOG [0-9]+ LOG:  connection authorized: user=([a-z_][a-z0-9_]{0,62}) database=[A-Za-z0-9_]{1,63}( application_name=[A-Za-z0-9_.-]{0,64})?$'
+  [ -f "$log" ] && [ -r "$log" ] || { echo su_log_unavailable; return 0; }
+  while true; do
+    if ! IFS= read -r l; then
+      [ -z "$l" ] || { echo su_log_incomplete; return 0; } # a last line without its newline: cut short
+      break
+    fi
+    if [[ "$l" =~ $re_pfx ]]; then
+      [[ "$l" =~ $re_kind ]] || { echo su_log_unparseable; return 0; }
+      if [ "$l" = "${l%%connection authorized*}" ]; then
+        if [[ "$l" =~ ^DMSLOG\ [0-9]+\ WARNING:\ \ (DMS(LOCK|END):[0-9a-f]{32})$ ]]; then
+          case "${BASH_REMATCH[1]}" in
+            "$lock") n_lock=$((n_lock + 1)); [ "$phase" = pre ] && [ "$n_lock" = 1 ] || { echo su_log_incomplete; return 0; }; phase=post ;;
+            "$end") n_end=$((n_end + 1)); [ "$phase" = post ] && [ "$n_end" = 1 ] || { echo su_log_incomplete; return 0; }; phase=closed ;;
+            *) echo su_log_unparseable; return 0 ;;
+          esac
+        fi
+        continue
+      fi
+      [[ "$l" =~ $re_auth ]] || { echo su_log_unparseable; return 0; }
+      if [ "${BASH_REMATCH[1]}" = "$su" ]; then
+        if [ "$phase" = pre ]; then pre_su=$((pre_su + 1)); else post_su=$((post_su + 1)); fi
+      elif [ "${BASH_REMATCH[1]}" = "$rr" ] && [ "$phase" != pre ]; then
+        post_rr=$((post_rr + 1))
+      fi
+    elif [ "$l" != "${l%%connection authorized*}" ]; then
+      echo su_log_unparseable; return 0 # the phrase outside a prefixed line: never trusted, never ignored
+    fi
+  done < "$log"
+  [ "$n_lock" = 1 ] && [ "$n_end" = 1 ] || { echo su_log_incomplete; return 0; }
+  [ "$pre_su" -ge 1 ] && [ "$post_rr" -ge 1 ] || { echo su_log_unverifiable; return 0; }
+  [ "$post_su" = 0 ] || { echo su_after_lock; return 0; }
+  echo ok
+}
+# <<< su_log_check
 # --- Trusted setup (no backup byte has been read yet) -----------------------------------------------------------
 "$PGBIN/initdb" -D "$R/data" -U "$SU" --auth=trust -E UTF8 --locale="$LOCALE" > "$R/initdb.log" 2>&1 3>&- || fail initdb 10
 "$PGBIN/postgres" -D "$R/data" -k "$R/data" -c listen_addresses= -c unix_socket_permissions=0700 \
   -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off -c autovacuum=off -c track_functions=all \
   -c max_connections=8 -c shared_buffers=64MB -c max_locks_per_transaction=1024 \
-  -c logging_collector=off -c log_min_messages=warning > "$R/pg.log" 2>&1 3>&- &
+  -c logging_collector=off -c log_min_messages=warning \
+  -c log_connections=on -c lc_messages=C -c "log_line_prefix=DMSLOG %p " > "$R/pg.log" 2>&1 3>&- &
 PGPID=$!
 exec {wait_fd}<> <(:)
 up=0
@@ -231,6 +276,18 @@ fi
 # the trust socket). The server is stopped by signal, which needs no login.
 su_sql -d postgres -v r="$SU" <<< 'ALTER ROLE :"r" NOLOGIN;' > /dev/null || fail superuser_nologin 12
 emit "bootstrap_superuser=nologin"
+# SU-2 (owner decision OD-REOPEN-1-SU2, Option A): the lock boundary in the server log. log_connections=on (LOG ranks
+# above WARNING for log_min_messages, and lc_messages=C keeps the text English; both are superuser-only settings the
+# restore role cannot change) records every authorised connection; this marker, raised by the restore role with a nonce
+# drawn after the lock, divides the log. After the verification, su_log_check (below) requires the marker, a matching end
+# marker, and no authorised connection of the bootstrap superuser after the lock (exit 30); a log it cannot read or
+# verify fails closed (exit 30 as well). No result key is added: IF-23's key list, the signer and its allowlist are
+# unchanged (Q7).
+mark_log() { # <marker>: one WARNING line in the server log, raised by the restore role (the marker is ours, hex only)
+  "$PGBIN/psql" -X -q -v ON_ERROR_STOP=1 -h "$R/data" -U "$RR" -d "$DB" <<< "DO \$\$BEGIN RAISE WARNING '$1'; END\$\$;" > /dev/null 2>&1 3>&-
+}
+LOCK_MARK="DMSLOCK:$(printf '%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM")"
+mark_log "$LOCK_MARK" || fail su_log_marker 30
 emit "roles_created=${#ROLES[@]}"
 
 # --- Untrusted: the restore, section by section, as the NOSUPERUSER restore role (D4) ------------------------------
@@ -638,6 +695,12 @@ tdigest="$(vsql "SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_t
 # PR-8: no extension beyond plpgsql and the allowlist exists after the restore.
 extbad="$(vsql "SELECT pg_catalog.count(*) FROM pg_catalog.pg_extension WHERE extname OPERATOR(pg_catalog.<>) 'plpgsql' AND extname OPERATOR(pg_catalog.<>) ALL (pg_catalog.string_to_array('${EXTS}', ' '))")" || fail verify 30
 for v in "$tables" "$mig" "$base" "$rows" "$trg" "$con" "$fns" "$idx" "$ucode" "$ucalls" "$rown" "$extbad" "$donly_owned" "$gonly_owned"; do num "$v" || fail verify_format 30; done
+# SU-2: the end of the log's verified span, then the check over the whole log once the server has stopped.
+END_MARK="DMSEND:$(printf '%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM")"
+mark_log "$END_MARK" || fail su_log_marker 30
+stop_server
+su2="$(su_log_check "$R/pg.log" "$LOCK_MARK" "$END_MARK" "$SU" "$RR")"
+[ "$su2" = ok ] || fail "$su2" 30
 emit "table_count=$tables"
 emit "migrations_table=$mig"
 emit "base_table_count=$base"
