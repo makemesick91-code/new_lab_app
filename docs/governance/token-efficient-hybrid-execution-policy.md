@@ -306,3 +306,57 @@ Flow: implementation → targeted tests → commit → push → PR → CI and re
 release gate → verified backup → deployment → smoke → health → closure. Contact the owner only on a failed mandatory gate,
 a genuine decision, a destructive operation, a scope expansion, a critical incident or insufficient approval. Rule 251
 full reports still close formal milestones and gates.
+
+## Addendum C — Autonomous execution and completion-or-blocker reporting (owner, 2026-12-07, APPROVED)
+
+Owner text, verbatim. (No "Addendum B" has been delivered for registration in this repository; the owner's numbering is
+kept as given.) Precedence is unchanged: every safety, security, authorisation, signature and release rule still wins.
+
+> Classification: Mandatory Permanent Development Policy
+> Scope: All DaengtisiaMS development activities, orchestrators, workers, subagents and sessions.
+>
+> **1. Autonomous execution.** Execute all authorised tasks continuously until completion or a genuine blocker is
+> encountered. Do not stop after completing an individual step when subsequent authorised steps remain executable.
+> Automatically proceed through: analysis; planning; implementation; debugging; testing; independent review; regression
+> verification; evidence collection; commit; push; pull request; CI validation; eligible automatic merge; eligible
+> production deployment; post-deployment verification; formal acceptance. All existing security, authorisation,
+> signature and release requirements remain mandatory.
+>
+> **2. Reporting triggers.** Provide an owner-facing report ONLY when: A. ALL TASKS COMPLETED — all assigned tasks and
+> eligible subsequent steps have been completed, verified and formally dispositioned; B. GENUINE BLOCKER — progress cannot
+> continue without: owner decision; mandatory signature; manual terminal or physical-device action; external access or
+> credentials; additional authorisation; critical security intervention; an unresolved technical blocker after reasonable
+> autonomous remediation. Immediately report critical production incidents and security risks.
+>
+> **3. Prohibited interim reporting.** Do not send standalone owner-facing reports merely because: a worker has started; a
+> worker is still running; a worker has completed one intermediate step; CI is still running; tests are still running; a
+> review is still running; a PR is waiting for checks; an intermediate milestone has completed; progress percentages
+> remain unchanged; another eligible automated step is available. Record intermediate progress internally in the existing
+> evidence registry. Do not end execution merely to provide a routine progress report.
+>
+> **4. Automatic continuation.** When one task completes, automatically execute the next eligible authorised task. When CI
+> completes, inspect the actual results and automatically continue eligible operations. When a worker returns a result,
+> review and integrate it without requiring owner confirmation unless mandatory governance requires otherwise. Resolve
+> routine technical issues autonomously. Do not request approval already granted for the same scope. When a task is
+> blocked, continue all unrelated eligible workstreams. Do not claim that work will continue unattended after a session
+> ends unless an actual supported execution mechanism exists.
+>
+> **5. Consolidated owner action.** Consolidate all currently known compatible owner actions into one report. For every
+> genuine blocker, provide: task ID; exact blocker; reason owner intervention is required; recommended decision;
+> copy-paste-ready approval or terminal command; expected result; risk; blocking scope. Provide complete signature
+> templates with all available fields already filled. Minimise the number of owner interactions.
+>
+> **6. Rule 251 compatibility.** Preserve all mandatory Rule 251 milestone reports and formal acceptance evidence.
+> Generate and store required milestone reports internally as each gate closes. Consolidate them into the final
+> owner-facing report unless immediate delivery is required by existing governance. Never omit mandatory documentation or
+> evidence to reduce reporting frequency.
+>
+> **7. Final report.** When all assigned work is completed, return one consolidated report containing: completed tasks;
+> implementation progress; formal acceptance progress; tests and security verification; PR, merge and CI results;
+> deployment and production status; evidence references; token consumption when measurable; remaining risks; GO / WATCH /
+> NO-GO verdict.
+>
+> **8. Permanent directive.** Do not report activity. Report verified results. Do not stop at intermediate milestones. Do
+> not wait for instructions already covered by existing authorisation. Continue autonomously until all eligible tasks are
+> completed or genuine owner intervention is required. Maximise verified development progress per token and per owner
+> interaction.
