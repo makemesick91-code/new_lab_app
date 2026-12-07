@@ -219,6 +219,13 @@ current behaviour. A mismatch is implementation drift: report it.
   never reset or bulk-delete it without an approved procedure, and keep every privacy rule. Source:
   `.cursor/rules/221-full-development-production-testing-policy.mdc`,
   `docs/governance/full-development-production-testing-policy.md`.
+- **AIR-FND-40** `failed_jobs.exception` stores only the value-free R2-2 descriptor built by
+  `App\Support\Queue\FailedJobExceptionSanitizer` (the `queue.failer` decorator `SanitizingFailedJobProvider`;
+  payload byte-identical, one row per failure, `database-uuids` unchanged). Never store a message, a binding, driver
+  text or a path outside the six code roots; extend the closed registries only by a reviewed PR; regenerate
+  `SchemaIdentifierRegistry` with `diagnostics:schema-identifier-registry --write` when a migration is added. In a
+  `queue:work` process the LOG-A processor replaces Throwables in log records; REM-2b still runs on every record.
+  Source: `.cursor/rules/253-failed-job-exception-value-free.mdc`.
 
 ## Current posture (snapshot 2026-10-25 — verify before relying on it)
 
