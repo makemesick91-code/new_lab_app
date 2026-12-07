@@ -156,3 +156,30 @@ it('T29 the process runner logs stderr size, lines and a prefix class, never the
         ->and($line)->not->toContain('"stderr":');
     qfjAssertNoValues($written);
 });
+
+it('T29 an unrecognised stderr line is logged as UNCLASSIFIED with sizes only, no part of its text', function (): void {
+    // 68nh L1: the classified branch alone left mutant M9 (UNCLASSIFIED carrying the
+    // first stderr bytes) alive. This line matches no registry prefix and puts a
+    // synthetic NIK and a synthetic path inside its first 40 bytes.
+    $stderrLine = QFJ_NIK.' cannot open /srv/'.QFJ_STORAGE_PATH;
+    $script = sys_get_temp_dir().'/qfjl-'.bin2hex(random_bytes(4)).'.sh';
+    file_put_contents($script, "#!/bin/sh\necho \"".$stderrLine."\" 1>&2\nexit 1\n");
+    chmod($script, 0700);
+
+    try {
+        (new LegacyRmeProcessRunner)->run([$script]);
+    } finally {
+        @unlink($script);
+    }
+
+    $written = qfjlWritten();
+    $line = collect(explode("\n", $written))->first(fn ($l) => str_contains($l, 'legacy_rme.process_failed'));
+    expect($line)->not->toBeNull()
+        ->and($line)->toContain('"stderr_class":"UNCLASSIFIED"')
+        ->and($line)->toContain('"stderr_lines":1')
+        ->and($line)->toContain('"stderr_bytes":'.(strlen($stderrLine) + 1))
+        ->and($line)->not->toContain('"stderr":')
+        ->and($line)->not->toContain('cannot open')
+        ->and($line)->not->toContain('/srv/');
+    qfjAssertNoValues($written);
+});

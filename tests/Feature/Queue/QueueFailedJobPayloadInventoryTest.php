@@ -170,6 +170,34 @@ it('T27 a new constructor property or job class fails the guard (negative contro
     expect(qfjpViolations((string) $payload))->toContain('class:App\\Jobs\\UjiUnlistedJob');
 });
 
+/**
+ * The T27 static scan: the queue job class a PHP source declares, or null. Any order
+ * of final/abstract/readonly modifiers is accepted (68nh L3); an abstract class is
+ * a base, not a job, and is skipped.
+ */
+function qfjpQueueJobClassName(string $source): ?string
+{
+    if (preg_match('/^((?:(?:final|abstract|readonly)\s+)*)class\s+(\w+)\s+(?:extends\s+EnterpriseQueueJob\b|[^{]*implements[^{]*\bShouldQueue\b)/m', $source, $m) !== 1) {
+        return null;
+    }
+
+    return preg_match('/\babstract\b/', $m[1]) === 1 ? null : $m[2];
+}
+
+it('T27 the job class scan finds readonly and final readonly classes (68nh L3)', function (): void {
+    $shouldQueue = "<?php\nnamespace App\\Jobs;\n\n%sclass UjiJob implements ShouldQueue\n{\n}\n";
+    $enterprise = "<?php\nnamespace App\\Jobs;\n\n%sclass UjiJob extends EnterpriseQueueJob\n{\n}\n";
+
+    foreach (['', 'final ', 'readonly ', 'final readonly ', 'readonly final '] as $modifiers) {
+        expect(qfjpQueueJobClassName(sprintf($shouldQueue, $modifiers)))->toBe('UjiJob')
+            ->and(qfjpQueueJobClassName(sprintf($enterprise, $modifiers)))->toBe('UjiJob');
+    }
+    foreach (['abstract ', 'abstract readonly ', 'readonly abstract '] as $modifiers) {
+        expect(qfjpQueueJobClassName(sprintf($shouldQueue, $modifiers)))->toBeNull();
+    }
+    expect(qfjpQueueJobClassName("<?php\nfinal readonly class UjiValue\n{\n}\n"))->toBeNull();
+});
+
 it('T27 the set of queue job classes in app/ equals the inventory J1–J6', function (): void {
     $found = [];
     $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(app_path(), FilesystemIterator::SKIP_DOTS));
@@ -178,14 +206,12 @@ it('T27 the set of queue job classes in app/ equals the inventory J1–J6', func
             continue;
         }
         $source = (string) file_get_contents($file->getPathname());
-        if (preg_match('/^(?:final\s+|abstract\s+)?class\s+(\w+)\s+(?:extends\s+EnterpriseQueueJob\b|[^{]*implements[^{]*\bShouldQueue\b)/m', $source, $m) !== 1) {
-            continue;
-        }
-        if (str_contains($source, 'abstract class')) {
+        $class = qfjpQueueJobClassName($source);
+        if ($class === null) {
             continue;
         }
         preg_match('/^namespace\s+([^;]+);/m', $source, $ns);
-        $found[] = $ns[1].'\\'.$m[1];
+        $found[] = $ns[1].'\\'.$class;
     }
 
     expect($found)->toEqualCanonicalizing(QueueJobInventory::CLASSES);
