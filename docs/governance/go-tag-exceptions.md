@@ -120,6 +120,16 @@ Nothing else is an exception. In particular:
   the removal and the restoration apply as above. A change that removes the token again is outside them. Proposed
   only: the owner's merge of this amendment is the decision (CG-22).
 
+  The AGG-CI aggregate merge gate of OD-MG-AGG-1 (`scripts/ci/aggregate-merge-gate.sh`) is **not** one of these
+  classes either. It appends exactly one job, `NSF Merge Gate`
+  (`tests/Fixtures/ci/od-mg-agg-1-merge-gate-job.yml.txt`, SHA-256
+  `6ef350327f34f6e798e06a21b7e4555a7b34ed127d82992a1ad4020490b66f51`, byte for byte), which fails closed over the
+  gate jobs and runs no tests. It applies to the QFJ-CI file, giving
+  `b6826676c13201ebda751a26060399201de04906393df99694f2b506d507ef41`, and to its rollback target, giving
+  `d6d1a5893021dc0d77232016a7af8a22ed220ade2a0697f4105ceeedfc77ac18`. Between those two the removal and the
+  restoration apply as above. A change that removes the job again is outside them. Adding it as a required check is a
+  separate later step. Proposed only: the owner's merge of this amendment is the decision (CG-22).
+
 ## Registry
 
 ### `dms-biznet-first-production-deploy-infra-1-go`

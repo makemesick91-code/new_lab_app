@@ -1339,6 +1339,9 @@ return [
         // the surface uses the allocation API at all, under any prefix,
         // including one nobody has registered anywhere.
         'tests/Feature/Cicd/CiGateWorkdirOwnershipContractTest.php',
+        // OD-MG-AGG-1 - the aggregate merge gate's fail-closed verdict. Selected by
+        // the `Cicd` token; declared so a rename cannot unselect it silently.
+        'tests/Feature/Cicd/AggregateMergeGateTest.php',
 
         // BUGFIX-LEGACY-ODONTOGRAM-QUEUE-CONSUMER-1 — the producer ↔ consumer
         // contract for dedicated queues.
