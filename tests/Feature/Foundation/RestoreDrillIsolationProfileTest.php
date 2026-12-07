@@ -410,3 +410,87 @@ it('lets no non-member, non-superuser role set another role\'s default privilege
         ->and($p->getOutput())->toContain('defacl_other=ERROR:  42501')
         ->and($p->getOutput())->toContain('schema_to_other=ERROR:  42501');
 });
+
+it('counts ownership across every catalog with an owner column, pg_default_acl for GRANT_ONLY roles only (68mu I-4)', function () {
+    $inner = (string) file_get_contents(base_path('scripts/restore-drill-sandbox-inner.sh'));
+    $start = strpos($inner, "read -r -d '' OWNED_SQL <<'SQL'");
+    $end = strpos($inner, "\nSQL\n", (int) $start);
+    expect($start)->toBeInt()->and($end)->toBeInt();
+    $sql = substr($inner, (int) $start, (int) $end - (int) $start);
+    $pairs = ['pg_class' => 'relowner', 'pg_proc' => 'proowner', 'pg_type' => 'typowner', 'pg_namespace' => 'nspowner',
+        'pg_operator' => 'oprowner', 'pg_opclass' => 'opcowner', 'pg_opfamily' => 'opfowner', 'pg_collation' => 'collowner',
+        'pg_conversion' => 'conowner', 'pg_ts_config' => 'cfgowner', 'pg_ts_dict' => 'dictowner', 'pg_extension' => 'extowner',
+        'pg_event_trigger' => 'evtowner', 'pg_publication' => 'pubowner', 'pg_subscription' => 'subowner',
+        'pg_foreign_data_wrapper' => 'fdwowner', 'pg_foreign_server' => 'srvowner', 'pg_largeobject_metadata' => 'lomowner',
+        'pg_statistic_ext' => 'stxowner', 'pg_database' => 'datdba'];
+    foreach ($pairs as $catalog => $column) {
+        expect(preg_match('/SELECT [a-z]+\.'.$column.'( AS o)? FROM pg_catalog\.'.$catalog.' [a-z]+( |\n|$)/', $sql))->toBe(1, "{$catalog}.{$column}");
+    }
+
+    expect($sql)->toContain('SELECT da.defaclrole FROM pg_catalog.pg_default_acl da WHERE :withdefacl')
+        ->and($inner)->toContain('donly_owned="$(vsqlv "$OWNED_SQL" -v l="$DEFACL_ONLY" -v withdefacl=false)"')
+        ->and($inner)->toContain('gonly_owned="$(vsqlv "$OWNED_SQL" -v l="$GRANT_ONLY" -v withdefacl=true)"')
+        // SU-3: the bootstrap superuser still NOLOGIN and no other superuser, checked after the replay
+        ->and($inner)->toContain('[ "$sulock" = 0 ] || fail superuser_lock 30');
+});
+
+it('counts, on a real PostgreSQL 16 and as a non-superuser, an object of every ownable kind a manifest role can be given (68mu I-4)', function () {
+    $bin = '/usr/lib/postgresql/16/bin';
+    if (! is_executable("{$bin}/initdb")) {
+        $this->markTestSkipped('needs the PostgreSQL 16 server binaries');
+    }
+    $inner = (string) file_get_contents(base_path('scripts/restore-drill-sandbox-inner.sh'));
+    $start = strpos($inner, "read -r -d '' OWNED_SQL <<'SQL'") + strlen("read -r -d '' OWNED_SQL <<'SQL'\n");
+    $sql = substr($inner, $start, (int) strpos($inner, "\nSQL\n", $start) - $start);
+    $dir = trim((string) shell_exec('mktemp -d /tmp/rdi4.XXXXXX'));
+    file_put_contents("{$dir}/owned.sql", $sql."\n");
+    $p = new Process(['bash', '-c', <<<'SH'
+        set -u; B=/usr/lib/postgresql/16/bin; trap '"$B/pg_ctl" -D "$D/data" -m immediate stop > /dev/null 2>&1' EXIT
+        "$B/initdb" -D "$D/data" -U drill_super --auth=trust > /dev/null 2>&1 || exit 7
+        "$B/pg_ctl" -D "$D/data" -w -o "-k $D -c listen_addresses= -p 55438" start > /dev/null 2>&1 || exit 7
+        su() { "$B/psql" -X -Atq -h "$D" -p 55438 -U drill_super -v ON_ERROR_STOP=1 "$@" > /dev/null; }
+        cnt() { "$B/psql" -X -Atq -h "$D" -p 55438 -U rr -d d -v ON_ERROR_STOP=1 -v l=owner_a -v withdefacl="$1" -f "$D/owned.sql"; }
+        su -d postgres -c 'CREATE ROLE owner_a NOLOGIN' -c 'CREATE ROLE rr LOGIN NOSUPERUSER' -c 'CREATE DATABASE d'
+        su -d d -c 'GRANT CREATE ON DATABASE d TO owner_a'
+        prev="$(cnt false)"; echo "base=$prev"
+        step() {
+          su -d "${2:-d}" -c "$1"; now="$(cnt false)"
+          if [ "$now" -gt "$prev" ]; then echo "counted ${1%% *}"; else echo "MISSED $1"; fi; prev="$now"
+        }
+        step 'CREATE SCHEMA s1 AUTHORIZATION owner_a'
+        step 'CREATE TABLE t1 (a int, b int); ALTER TABLE t1 OWNER TO owner_a'
+        step 'CREATE FUNCTION f1(int, int) RETURNS bool LANGUAGE sql AS $$SELECT true$$; ALTER FUNCTION f1(int, int) OWNER TO owner_a'
+        step 'CREATE DOMAIN dm1 AS int; ALTER DOMAIN dm1 OWNER TO owner_a'
+        step 'CREATE OPERATOR === (leftarg = int, rightarg = int, function = f1); ALTER OPERATOR === (int, int) OWNER TO owner_a'
+        step 'CREATE OPERATOR FAMILY of1 USING btree; ALTER OPERATOR FAMILY of1 USING btree OWNER TO owner_a'
+        step 'CREATE OPERATOR CLASS oc1 FOR TYPE int USING hash AS OPERATOR 1 =; ALTER OPERATOR CLASS oc1 USING hash OWNER TO owner_a'
+        step 'CREATE COLLATION co1 FROM "C"; ALTER COLLATION co1 OWNER TO owner_a'
+        step "CREATE CONVERSION cv1 FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8; ALTER CONVERSION cv1 OWNER TO owner_a"
+        step 'CREATE TEXT SEARCH CONFIGURATION tc1 (COPY = english); ALTER TEXT SEARCH CONFIGURATION tc1 OWNER TO owner_a'
+        step 'CREATE TEXT SEARCH DICTIONARY td1 (TEMPLATE = simple); ALTER TEXT SEARCH DICTIONARY td1 OWNER TO owner_a'
+        step 'CREATE PUBLICATION pb1; ALTER PUBLICATION pb1 OWNER TO owner_a'
+        step "CREATE SUBSCRIPTION sb1 CONNECTION 'dbname=x' PUBLICATION p WITH (connect = false); ALTER SUBSCRIPTION sb1 OWNER TO owner_a"
+        step 'CREATE FOREIGN DATA WRAPPER fw1; CREATE SERVER fs1 FOREIGN DATA WRAPPER fw1; ALTER SERVER fs1 OWNER TO owner_a'
+        step 'SELECT pg_catalog.lo_create(4242); ALTER LARGE OBJECT 4242 OWNER TO owner_a'
+        step 'CREATE STATISTICS se1 ON a, b FROM t1; ALTER STATISTICS se1 OWNER TO owner_a'
+        step 'CREATE DATABASE d2 OWNER owner_a' postgres
+        if [ -r /usr/share/postgresql/16/extension/pgcrypto.control ]; then step 'SET ROLE owner_a; CREATE EXTENSION pgcrypto'; fi
+        su -d d -c 'ALTER DEFAULT PRIVILEGES FOR ROLE owner_a GRANT SELECT ON TABLES TO rr'
+        echo "defacl_false=$(cnt false) defacl_true=$(cnt true)"
+        echo "nobody=$("$B/psql" -X -Atq -h "$D" -p 55438 -U rr -d d -v l=rr -v withdefacl=true -f "$D/owned.sql")"
+        SH], null, ['D' => $dir, 'PATH' => getenv('PATH')]);
+    $p->setTimeout(180);
+    $p->run();
+    (new Process(['rm', '-rf', '--', $dir]))->run();
+    $out = $p->getOutput();
+    preg_match('/defacl_false=(\d+) defacl_true=(\d+)/', $out, $m);
+
+    expect($p->getExitCode())->toBe(0, $out.$p->getErrorOutput())
+        ->and($out)->toContain('base=0')
+        ->and($out)->not->toContain('MISSED')
+        ->and(substr_count($out, 'counted '))->toBeGreaterThanOrEqual(17)
+        // pg_default_acl counts only when asked (GRANT_ONLY), never for a DEFAULT_ACL_ONLY role
+        ->and((int) ($m[2] ?? 0) - (int) ($m[1] ?? 0))->toBe(1)
+        // the non-superuser running the query owns only its database here
+        ->and($out)->toContain('nobody=0');
+})->skip(fn (): bool => ! is_writable('/tmp'), 'needs a short socket directory under /tmp');
