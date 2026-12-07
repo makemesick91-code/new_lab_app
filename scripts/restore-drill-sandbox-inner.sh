@@ -23,6 +23,11 @@
 #   DRILL_EXTENSIONS            the extension allowlist (PR-8), "none" when empty
 #   DRILL_ENV_PINS              F3: production's restore-session settings from the signed Restore Environment
 #                               Compatibility Contract ("name=value;…", all 15, or "none"), applied to every restore session
+#   DRILL_SCHEMA_OWNER          R6-B6-REOPEN-1: the public schema's owner the host parsed (pg_database_owner when the
+#                               archive has no SCHEMA entry)
+#   DRILL_DEFAULT_ACLS          the parsed default-privilege tuples owner:schema:type:grantee:privs, or "none"
+#   DRILL_DEFACL_ONLY_ROLES     manifest contract 3 lists ("none" or role names), each also in DRILL_ROLES
+#   DRILL_GRANT_ONLY_ROLES
 set -uo pipefail
 umask 077
 exec 3>&1 1>> /srv/inner.log 2>&1
@@ -96,6 +101,40 @@ GUARD=/opt/dmsdrill/guard.sql
 [ -f "$ARCHIVE" ] && [ -r "$ARCHIVE" ] && [ -f "$GUARD" ] && [ -r "$GUARD" ] || fail inputs_missing 12
 [ -z "$RUNTIME" ] || [[ "$RUNTIME" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || fail runtime_role_invalid 12
 [[ "$LOCALE" =~ ^[A-Za-z0-9_.@-]{1,32}$ ]] || fail locale_invalid 12
+# R6-B6-REOPEN-1 (Pack 67b §3.2, G-6): the four re-creation inputs, re-validated here (exit 12): every role they name
+# is a manifest role; at most 32 tuples, each owner:schema:type:grantee:privs with schema - or public, type r (an
+# ordered subset of arwd) or S (of rwU). Here they only decide which archive entries the partition below may exclude.
+declare -A IS_ROLE=()
+for r in "${ROLES[@]}"; do IS_ROLE[$r]=1; done
+SCHEMA_OWNER="${DRILL_SCHEMA_OWNER:-pg_database_owner}"
+[ "$SCHEMA_OWNER" = pg_database_owner ] || { [[ "$SCHEMA_OWNER" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] && [ -n "${IS_ROLE[$SCHEMA_OWNER]:-}" ]; } || fail schema_owner_invalid 12
+DEFACL_ONLY="${DRILL_DEFACL_ONLY_ROLES:-none}"
+GRANT_ONLY="${DRILL_GRANT_ONLY_ROLES:-none}"
+for v in "$DEFACL_ONLY" "$GRANT_ONLY"; do
+  [ "$v" = none ] && continue
+  [[ "$v" =~ ^[a-z_][a-z0-9_]{0,62}(\ [a-z_][a-z0-9_]{0,62}){0,63}$ ]] || fail role_lists_invalid 12
+  for r in $v; do [ -n "${IS_ROLE[$r]:-}" ] || fail role_lists_invalid 12; done
+done
+DEFAULT_ACLS="${DRILL_DEFAULT_ACLS:-none}"
+TUPLES=()
+declare -A WANT_DEFACL=()
+if [ "$DEFAULT_ACLS" != none ]; then
+  # Length first, then the alphabet with an unbounded "+" (review 68nc HIGH-1: a {1,8192} bound is expanded by the
+  # regex compiler into ~1 GB and the unit's memory cap kills bash).
+  [ "${#DEFAULT_ACLS}" -le 8192 ] && [[ "$DEFAULT_ACLS" =~ ^[a-zA-Z0-9_:\ -]+$ ]] && [[ "$DEFAULT_ACLS" != *"  "* ]] || fail default_acls_invalid 12
+  for t in $DEFAULT_ACLS; do
+    [ "${#TUPLES[@]}" -lt 32 ] || fail default_acls_invalid 12
+    if [[ "$t" =~ ^([a-z_][a-z0-9_]{0,62}):(-|public):(r):([a-z_][a-z0-9_]{0,62}):(a?r?w?d?)$ ]] \
+      || [[ "$t" =~ ^([a-z_][a-z0-9_]{0,62}):(-|public):(S):([a-z_][a-z0-9_]{0,62}):(r?w?U?)$ ]]; then
+      [ -n "${BASH_REMATCH[5]}" ] && [ -n "${IS_ROLE[${BASH_REMATCH[1]}]:-}" ] && [ -n "${IS_ROLE[${BASH_REMATCH[4]}]:-}" ] \
+        && [ "${BASH_REMATCH[1]}" != "${BASH_REMATCH[4]}" ] || fail default_acls_invalid 12
+      WANT_DEFACL["${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}"]=1
+      TUPLES+=("$t")
+    else
+      fail default_acls_invalid 12
+    fi
+  done
+fi
 # F3: the pinned restore-session settings: each of the sixteen names exactly once, values of a safe alphabet. They
 # become libpq options of every restore session (spaces escaped), exactly as production's restore session has them.
 PIN_NAMES="TimeZone DateStyle IntervalStyle array_nulls lc_monetary lc_numeric lc_time extra_float_digits bytea_output xmlbinary xmloption standard_conforming_strings quote_all_identifiers default_text_search_config timezone_abbreviations transform_null_equals"
@@ -196,26 +235,66 @@ emit "roles_created=${#ROLES[@]}"
 # function or a trigger, or granting, evaluates nothing (pg_dump sets check_function_bodies = off).
 # The EXTENSION entries and comments on extensions are dropped entirely (P4P-1(b), above).
 "$PGBIN/pg_restore" -l "$ARCHIVE" > "$R/toc.full" 2> /dev/null 3>&- || fail toc_list 20
+# R6-B6-REOPEN-1 (Pack 67b §3.2 step 2; review 68mm I-1, M-2; 68mu N-2): the archive's own SCHEMA public and DEFAULT ACL
+# entries are EXCLUDED from every restore list (their text never runs, by any role); their effect is re-created by
+# statements this script composes from the host's parsed fields. Any other SCHEMA or DEFAULT ACL form, a second SCHEMA
+# public line or a repeated dump id (pg_restore -L selects by id) is a hard refusal, exit 23. The excluded set must equal
+# the host's header (owner, schema, type), and no restore list may hold such a line afterwards: also exit 23.
+re_schema_public='^[0-9]+; 2615 [0-9]+ SCHEMA - public ([a-z_][a-z0-9_]{0,62})$'
+re_defacl='^[0-9]+; 826 [0-9]+ DEFAULT ACL (-|public) DEFAULT PRIVILEGES FOR (TABLES|SEQUENCES) ([a-z_][a-z0-9_]{0,62})$'
+re_schema_or_defacl='^[0-9]+; [0-9]+ [0-9]+ (SCHEMA |DEFAULT ACL)'
+partition_toc() { # <toc> <dir>: list.schema, list.functions, list.triggers, list.acls; checks the exclusions
+  local toc="$1" d="$2" l e id k f n_schema=0 excl_owner=pg_database_owner
+  local -A ids=() got=()
+  : > "$d/list.schema"; : > "$d/list.functions"; : > "$d/list.triggers"; : > "$d/list.acls"
+  while IFS= read -r l; do
+    if [[ "$l" =~ ^([0-9]+)\; ]]; then
+      id="${BASH_REMATCH[1]}"
+      [ -z "${ids[$id]:-}" ] || fail toc_duplicate_dump_id 23
+      ids[$id]=1
+    fi
+    if [[ "$l" =~ $re_schema_public ]]; then
+      n_schema=$((n_schema + 1))
+      [ "$n_schema" = 1 ] || fail schema_entry_twice 23
+      excl_owner="${BASH_REMATCH[1]}"
+      continue
+    elif [[ "$l" =~ $re_defacl ]]; then
+      if [ "${BASH_REMATCH[2]}" = TABLES ]; then k="${BASH_REMATCH[3]}:${BASH_REMATCH[1]}:r"; else k="${BASH_REMATCH[3]}:${BASH_REMATCH[1]}:S"; fi
+      [ -z "${got[$k]:-}" ] || fail default_acl_entry_twice 23
+      got[$k]=1
+      continue
+    elif [[ "$l" =~ $re_schema_or_defacl ]]; then
+      fail schema_or_default_acl_entry 23
+    fi
+    if [[ "$l" =~ $re_ext ]]; then
+      # PR-8 again, inside the unit: an extension outside the allowlist is never left for the restore to skip silently.
+      e="${l#*EXTENSION - }"; e="${e%% *}"
+      [[ " ${EXTS} " == *" ${e} "* ]] || fail extension_not_allowlisted 20
+      continue
+    fi
+    if [[ "$l" =~ $re_extc ]]; then continue
+    elif [[ "$l" =~ $re_fn ]]; then printf '%s\n' "$l" >> "$d/list.functions"
+    elif [[ "$l" =~ $re_trg ]]; then printf '%s\n' "$l" >> "$d/list.triggers"
+    elif [[ "$l" =~ $re_acl ]]; then printf '%s\n' "$l" >> "$d/list.acls"
+    else printf '%s\n' "$l" >> "$d/list.schema"
+    fi
+  done < "$toc"
+  # The excluded entries are exactly the ones the host parsed (G-3).
+  [ "$excl_owner" = "$SCHEMA_OWNER" ] || fail exclusion_mismatch 23
+  for k in "${!got[@]}"; do [ -n "${WANT_DEFACL[$k]:-}" ] || fail exclusion_mismatch 23; done
+  for k in "${!WANT_DEFACL[@]}"; do [ -n "${got[$k]:-}" ] || fail exclusion_mismatch 23; done
+  # Defence in depth: no restore list holds a SCHEMA or DEFAULT ACL line.
+  for f in list.schema list.functions list.triggers list.acls; do
+    while IFS= read -r l; do [[ "$l" =~ $re_schema_or_defacl ]] && fail restore_list_holds_excluded_entry 23; done < "$d/$f"
+  done
+  return 0
+}
 re_ext='^[0-9]+; [0-9]+ [0-9]+ EXTENSION - '
 re_extc='^[0-9]+; [0-9]+ [0-9]+ COMMENT - EXTENSION '
 re_fn='^[0-9]+; [0-9]+ [0-9]+ (FUNCTION [^ ]+ |(COMMENT|ACL) [^ ]+ FUNCTION )'
 re_trg='^[0-9]+; [0-9]+ [0-9]+ (TRIGGER [^ ]+ |COMMENT [^ ]+ TRIGGER )'
 re_acl='^[0-9]+; [0-9]+ [0-9]+ ACL '
-: > "$R/list.schema"; : > "$R/list.functions"; : > "$R/list.triggers"; : > "$R/list.acls"
-while IFS= read -r l; do
-  if [[ "$l" =~ $re_ext ]]; then
-    # PR-8 again, inside the unit: an extension outside the allowlist is never left for the restore to skip silently.
-    e="${l#*EXTENSION - }"; e="${e%% *}"
-    [[ " ${EXTS} " == *" ${e} "* ]] || fail extension_not_allowlisted 20
-    continue
-  fi
-  if [[ "$l" =~ $re_extc ]]; then continue
-  elif [[ "$l" =~ $re_fn ]]; then printf '%s\n' "$l" >> "$R/list.functions"
-  elif [[ "$l" =~ $re_trg ]]; then printf '%s\n' "$l" >> "$R/list.triggers"
-  elif [[ "$l" =~ $re_acl ]]; then printf '%s\n' "$l" >> "$R/list.acls"
-  else printf '%s\n' "$l" >> "$R/list.schema"
-  fi
-done < "$R/toc.full"
+partition_toc "$R/toc.full" "$R"
 restore_part() { # <label> <list file> [section] -> 0, or emits the failure and exits
   local label="$1" list="$2" section="${3:-}" key st prc
   local -a sect=()

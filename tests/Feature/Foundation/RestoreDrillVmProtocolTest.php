@@ -771,16 +771,101 @@ it('collects the three TOC facts once, at the start of archive_size, from inputs
         ->and($o)->toContain('DECISION="FAIL:grant_only_owned_objects"');
 });
 
-it('refuses every SCHEMA or DEFAULT ACL entry before the VM while the guest cannot exclude and re-create them (review 68mm I-1)', function () {
+it('keeps refusing every SCHEMA or DEFAULT ACL entry on the host, before the VM, until the guest re-creates their effect (review 68mm I-1; 68mu N-2 (3))', function () {
     $o = (string) file_get_contents(base_path('scripts/restore-drill-vm.sh'));
-    $inner = (string) file_get_contents(base_path('scripts/restore-drill-sandbox-inner.sh'));
-    $guestExcludes = str_contains($inner, 'DEFAULT ACL') && str_contains($inner, '2615');
     $guard = 'if [ "${#DMS_ARCHIVE_DEFACL_ENTRIES[@]}" != 0 ] || [ "$DMS_ARCHIVE_SCHEMA_OWNER" != pg_database_owner ]; then';
 
-    // when T7 lands, the guest itself excludes the entries and this guard may go; until then it must hold
-    expect($guestExcludes || str_contains($o, $guard))->toBeTrue('a SCHEMA/DEFAULT ACL entry could reach the unchanged guest')
-        ->and($guestExcludes || strpos($o, $guard) < strpos($o, 'STAGE=archive_size'))->toBeTrue();
+    // No substring of the guest can satisfy this any more: the guard itself must be present, inside archive_toc.
+    expect($o)->toContain($guard)
+        ->and(strpos($o, $guard))->toBeGreaterThan(strpos($o, 'STAGE=archive_toc'))
+        ->and(strpos($o, $guard))->toBeLessThan(strpos($o, 'STAGE=archive_extensions'));
 });
+
+/**
+ * Runs the guest's own partition_toc (extracted from restore-drill-sandbox-inner.sh, the code the unit runs) over a TOC
+ * listing with the given header values; prints the four lists, or the refusal stage and exit code. $firstLayer=false
+ * neutralises the hard refusal of other SCHEMA/DEFAULT ACL forms, so the defence-in-depth check is tested on its own.
+ */
+function rdvmPartition(string $listing, string $schemaOwner, string $defaultAcls, string $exts = 'none', bool $firstLayer = true): array
+{
+    $inner = (string) file_get_contents(base_path('scripts/restore-drill-sandbox-inner.sh'));
+    $start = strpos($inner, "re_schema_public='");
+    $end = strpos($inner, 'partition_toc "$R/toc.full" "$R"');
+    // 68nc LOW-4: a missing marker must stop the test, never run another slice of the script.
+    expect($start)->toBeInt()->and($end)->toBeInt()->and($end)->toBeGreaterThan($start);
+    $code = substr($inner, $start, $end - $start);
+    if (! $firstLayer) {
+        expect(substr_count($code, 'fail schema_or_default_acl_entry 23'))->toBe(1);
+        $code = str_replace('fail schema_or_default_acl_entry 23', ':', $code);
+    }
+    $dir = sys_get_temp_dir().'/rdvp-'.bin2hex(random_bytes(6));
+    mkdir($dir, 0700);
+    file_put_contents("{$dir}/toc", $listing);
+    $script = 'fail() { echo "refused stage=$1 exit=$2"; exit "$2"; }; EXTS="$X"; SCHEMA_OWNER="$SO"; declare -A WANT_DEFACL=(); '
+        .'for t in $DA; do [ "$t" = none ] && continue; IFS=: read -r o sc ty _ _ <<< "$t"; WANT_DEFACL["$o:$sc:$ty"]=1; done; '
+        .$code."\n".'partition_toc "$D/toc" "$D" && for f in schema functions triggers acls; do sed "s/^/$f|/" "$D/list.$f"; done';
+    $r = new Process(['bash', '-c', $script], null, ['D' => $dir, 'X' => $exts, 'SO' => $schemaOwner, 'DA' => $defaultAcls, 'PATH' => getenv('PATH')]);
+    $r->run();
+    (new Process(['rm', '-rf', '--', $dir]))->run();
+
+    return ['exit' => (int) $r->getExitCode(), 'out' => trim($r->getOutput())];
+}
+
+it('excludes the archive\'s SCHEMA public and DEFAULT ACL entries from every restore list in the guest, the canary\'s included (68mu N-2 (1); SU-4 (b) at list level)', function (string $fixture, string $owner, string $acls) {
+    $listing = (string) file_get_contents(base_path("tests/Fixtures/restore-drill/{$fixture}.".(is_file(base_path("tests/Fixtures/restore-drill/{$fixture}.listing")) ? 'listing' : 'toc')));
+    $run = rdvmPartition($listing, $owner, $acls);
+    $entries = count(array_filter(explode("\n", $listing), fn (string $l): bool => (bool) preg_match('/^\d+; /', $l)));
+    $listed = count(array_filter(explode("\n", $run['out']), fn (string $l): bool => (bool) preg_match('/^[a-z]+\|\d+; /', $l)));
+
+    expect($run['exit'])->toBe(0, $run['out'])
+        ->and($run['out'])->not->toMatch('/\|\d+; \d+ \d+ (SCHEMA |DEFAULT ACL)/')
+        ->and($run['out'])->toContain('schema|')
+        // every other entry still reaches exactly one list
+        ->and($listed)->toBe($entries - (int) preg_match_all('/^\d+; \d+ \d+ (SCHEMA |DEFAULT ACL)/m', $listing));
+})->with([
+    'preshape' => ['preshape', 'app_runtime', 'fixture_su:-:S:app_runtime:rwU fixture_su:-:r:app_runtime:arwd'],
+    'preshape-in' => ['preshape-in', 'app_runtime', 'fixture_su:public:S:app_runtime:rwU fixture_su:public:r:app_runtime:arwd'],
+    'postshape' => ['postshape', 'dms_owner', 'dms_owner:public:S:app_runtime:rwU dms_owner:public:r:app_runtime:arwd'],
+    'the same-length canary (its text is in the excluded entry)' => ['defacl-canary', 'app_runtime', 'fixture_su:-:S:app_runtime:rwU fixture_su:-:r:app_runtime:arwd'],
+    'clean (nothing to exclude)' => ['clean', 'pg_database_owner', 'none'],
+]);
+
+it('hard-refuses in the guest, with its own exit code 23, any SCHEMA or DEFAULT ACL line it would otherwise replay, a repeated dump id, and an excluded set that is not the host\'s (68mu N-2 (2); G-3)', function (callable $mutate, string $owner, string $acls, string $stage) {
+    $listing = $mutate((string) file_get_contents(base_path('tests/Fixtures/restore-drill/preshape.listing')));
+    $run = rdvmPartition($listing, $owner, $acls);
+
+    expect($run['exit'])->toBe(23, $run['out'])
+        ->and($run['out'])->toBe("refused stage={$stage} exit=23");
+})->with(function () {
+    $acls = 'fixture_su:-:S:app_runtime:rwU fixture_su:-:r:app_runtime:arwd';
+    $add = fn (string $line) => fn (string $t): string => $t.$line."\n";
+    $id = fn (string $t): string => $t;
+
+    return [
+        'a second SCHEMA public line' => [$add('6; 2615 2201 SCHEMA - public app_runtime'), 'app_runtime', $acls, 'schema_entry_twice'],
+        'a SCHEMA line for another schema' => [$add('6; 2615 2201 SCHEMA - other app_runtime'), 'app_runtime', $acls, 'schema_or_default_acl_entry'],
+        'a spoofed SCHEMA tag' => [$add('6; 2615 2201 SCHEMA - public x app_runtime'), 'app_runtime', $acls, 'schema_or_default_acl_entry'],
+        'a DEFAULT ACL for FUNCTIONS' => [$add('2045; 826 16390 DEFAULT ACL - DEFAULT PRIVILEGES FOR FUNCTIONS fixture_su'), 'app_runtime', $acls, 'schema_or_default_acl_entry'],
+        'a DEFAULT ACL with another catalog id' => [$add('2045; 0 0 DEFAULT ACL - DEFAULT PRIVILEGES FOR TABLES app_runtime'), 'app_runtime', $acls, 'schema_or_default_acl_entry'],
+        'a second DEFAULT ACL for the same owner, schema and type' => [$add('2045; 826 16390 DEFAULT ACL - DEFAULT PRIVILEGES FOR TABLES fixture_su'), 'app_runtime', $acls, 'default_acl_entry_twice'],
+        'a COMMENT re-using a DEFAULT ACL entry\'s dump id' => [$add('2043; 0 0 COMMENT public TABLE items app_runtime'), 'app_runtime', $acls, 'toc_duplicate_dump_id'],
+        'the header names no schema owner' => [$id, 'pg_database_owner', $acls, 'exclusion_mismatch'],
+        'the header names another schema owner' => [$id, 'dms_owner', $acls, 'exclusion_mismatch'],
+        'the header lacks a default-privilege entry' => [$id, 'app_runtime', 'fixture_su:-:r:app_runtime:arwd', 'exclusion_mismatch'],
+        'the header has one the archive lacks' => [$id, 'app_runtime', $acls.' fixture_su:public:r:app_runtime:r', 'exclusion_mismatch'],
+    ];
+});
+
+it('refuses, as its own defence-in-depth layer, any SCHEMA or DEFAULT ACL line found in a restore list even when the first refusal is bypassed (68nc LOW-3)', function (string $line) {
+    $listing = (string) file_get_contents(base_path('tests/Fixtures/restore-drill/preshape.listing')).$line."\n";
+    $run = rdvmPartition($listing, 'app_runtime', 'fixture_su:-:S:app_runtime:rwU fixture_su:-:r:app_runtime:arwd', 'none', false);
+
+    expect($run['exit'])->toBe(23, $run['out'])
+        ->and($run['out'])->toBe('refused stage=restore_list_holds_excluded_entry exit=23');
+})->with([
+    'a SCHEMA line for another schema' => ['6; 2615 2201 SCHEMA - other app_runtime'],
+    'a DEFAULT ACL for FUNCTIONS' => ['2045; 826 16390 DEFAULT ACL - DEFAULT PRIVILEGES FOR FUNCTIONS fixture_su'],
+]);
 
 /** Runs the orchestrator's own evidence_request (extracted from the script) with the given globals, then the signer's policy. */
 function rdvmEvidence(string $decision, string $globals): array
