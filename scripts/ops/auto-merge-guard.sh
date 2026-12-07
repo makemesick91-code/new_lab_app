@@ -68,11 +68,14 @@ fi
 # runner variants sharing the name: at least one must pass.
 REQUIRED="CICD-CTRL Gate Classifier;NSF-R012 Quality Gate;NSF-R011 Critical Test Gate;Phase 3 Android Clinic App Gate;NSF-9 Release Safety & Automated Smoke Gate;NSF-10 Release Evidence Gate"
 
+# GD-1: gh JSON can exceed the kernel's per-string/argv limits (a 36-file merge
+# commit did), so JSON is NEVER passed through an environment variable or argv: it
+# is piped on stdin (printf is a builtin, no exec limit). py <program> reads stdin.
 py() { python3 -I -c "$1"; }
 base_sha() { # current tip of the base branch
   local raw
   raw="$("$GH_BIN" api "repos/{owner}/{repo}/git/ref/heads/$1")" || return 1
-  RAW="$raw" py 'import json,os,re;s=json.loads(os.environ["RAW"])["object"]["sha"];assert re.fullmatch(r"[0-9a-f]{40}",s);print(s)'
+  printf '%s' "$raw" | py 'import json,sys,re;s=json.load(sys.stdin)["object"]["sha"];assert re.fullmatch(r"[0-9a-f]{40}",s);print(s)'
 }
 
 # Required checks must come from this workflow (L3): a same-named job from a
@@ -83,10 +86,18 @@ evaluate() { # reads view+checks, sets $verdict or refuses
   local view checks
   view="$("$GH_BIN" pr view "$pr" --json headRefOid,mergeStateStatus,baseRefName)" || refuse "gh pr view failed"
   checks="$("$GH_BIN" pr checks "$pr" --json name,bucket,state,workflow)" || refuse "gh pr checks failed or checks pending"
-  verdict="$(VIEW="$view" CHECKS="$checks" SHA="$sha" BASE="$EXPECTED_BASE" REQ="$REQUIRED" WF="$WORKFLOW" python3 -I - <<'PY'
-import json, os
+  verdict="$(printf '%s\0%s' "$view" "$checks" | SHA="$sha" BASE="$EXPECTED_BASE" REQ="$REQUIRED" WF="$WORKFLOW" python3 -I -c "$EVAL_PY")"
+  [ "$verdict" = "OK" ] || refuse "$verdict"
+}
+EVAL_PY=$(cat <<'PY'
+import json, os, sys
 try:
-    v = json.loads(os.environ["VIEW"]); c = json.loads(os.environ["CHECKS"])
+    # L2 (68of): exactly two NUL-separated documents, each parsed whole and type-checked,
+    # so a view carrying extra documents can never stand in for the checks list.
+    _parts = sys.stdin.read().split("\0")
+    if len(_parts) != 2: raise ValueError("expected exactly two documents")
+    v = json.loads(_parts[0]); c = json.loads(_parts[1])
+    if not isinstance(v, dict) or not isinstance(c, list): raise ValueError("unexpected document types")
 except Exception:
     print("unparseable gh output"); raise SystemExit
 sha = os.environ["SHA"]
@@ -117,9 +128,7 @@ for x in c:
     print("check %s: %s" % (b or x.get("state"), n)); raise SystemExit
 print("OK")
 PY
-)"
-  [ "$verdict" = "OK" ] || refuse "$verdict"
-}
+)
 evaluate
 
 if ! out="$(bash "$HERE/release-reservation.sh" check-merge --pr "$pr" 2>&1)"; then refuse "release reservation: ${out//$'\n'/ }"; fi
@@ -134,7 +143,7 @@ fi
 
 # Immediately before merging (still under the lock): head and base must not have moved.
 now_head="$("$GH_BIN" pr view "$pr" --json headRefOid)" || refuse "gh pr view failed before merge"
-now_head="$(RAW="$now_head" py 'import json,os;print(json.loads(os.environ["RAW"]).get("headRefOid",""))')"
+now_head="$(printf '%s' "$now_head" | py 'import json,sys;print(json.load(sys.stdin).get("headRefOid",""))')"
 [ "$now_head" = "$sha" ] || refuse "head moved before merge: $now_head != $sha"
 now_base="$(base_sha "$EXPECTED_BASE")" || refuse "could not re-read the base before merge"
 [ "$now_base" = "$validated_base" ] || refuse "base moved before merge: $now_base != $validated_base (re-run the guard)"
@@ -143,7 +152,7 @@ evaluate
 
 if ! "$GH_BIN" pr merge "$pr" --squash --match-head-commit "$sha"; then
   st="$("$GH_BIN" pr view "$pr" --json state 2>/dev/null)" || st=""
-  stv="$(RAW="$st" py 'import json,os;print(json.loads(os.environ["RAW"]).get("state",""))' 2>/dev/null)" || stv=""
+  stv="$(printf '%s' "$st" | py 'import json,sys;print(json.load(sys.stdin).get("state",""))' 2>/dev/null)" || stv=""
   if [ "$stv" = "MERGED" ]; then
     say "POST-MERGE ALERT: gh pr merge failed but PR $pr is MERGED; verify the merge commit parent against base $validated_base manually"; exit 3
   fi
@@ -151,9 +160,10 @@ if ! "$GH_BIN" pr merge "$pr" --squash --match-head-commit "$sha"; then
 fi
 
 merged="$("$GH_BIN" pr view "$pr" --json mergeCommit)" || { say "POST-MERGE ALERT: merged but could not read the merge commit; verify its parent manually"; exit 3; }
-moid="$(RAW="$merged" py 'import json,os;m=json.loads(os.environ["RAW"]).get("mergeCommit") or {};print(m.get("oid",""))')"
+moid="$(printf '%s' "$merged" | py 'import json,sys;m=json.load(sys.stdin).get("mergeCommit") or {};print(m.get("oid",""))')" \
+  || { say "POST-MERGE ALERT: merged but the merge commit JSON was unreadable; verify its parent manually"; exit 3; }
 [[ "$moid" =~ ^[0-9a-f]{40}$ ]] || { say "POST-MERGE ALERT: no merge commit oid reported; verify manually"; exit 3; }
-parent="$(RAW="$("$GH_BIN" api "repos/{owner}/{repo}/commits/$moid")" py 'import json,os;print(json.loads(os.environ["RAW"])["parents"][0]["sha"])')" \
+parent="$("$GH_BIN" api "repos/{owner}/{repo}/commits/$moid" | py 'import json,sys;print(json.load(sys.stdin)["parents"][0]["sha"])')" \
   || { say "POST-MERGE ALERT: could not read the parent of $moid; verify manually"; exit 3; }
 if [ "$parent" != "$validated_base" ]; then
   say "POST-MERGE ALERT: merge commit $moid has first parent $parent, not the validated base $validated_base — the base moved during the merge; re-verify the release guard state now"

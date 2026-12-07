@@ -58,6 +58,24 @@ merges during a reservation are safe for rule 236: the required CI run is matche
 approved commit (`scripts/lib/release-approval.sh`, mode `runs`), and a later merge commit has a
 different SHA, so it cannot become the "newest" run of the approved SHA.
 
+## Known residuals
+
+- **L3 (workflow pin is not an impersonation barrier from inside the workflow).** The guard accepts a
+  required check only when it comes from the pinned workflow name. A PR can edit that workflow file
+  itself, so a PR-modified workflow can emit green checks under the pinned name. The pin stops a
+  *different* workflow impersonating a check; it does not stop the pinned workflow being rewritten.
+  The barriers for that are branch protection and review of changes to `.github/workflows/`.
+- **L4 (accepted skips depend on classifier output the guard cannot read).** The guard accepts a
+  skipped `CICD-CTRL Selective Module Gate` and `NSF-R011 Full Suite Gate` as by design, and a skipped
+  `NSF-R011 Critical Test Gate` variant when the other passed. Whether a skip is legitimate depends on
+  the classifier's output (`scripts/ci/resolve-gates.sh`), which the guard does not see. A wrongly
+  classified PR would have a skip accepted that should have been a run.
+
+## GD-1 (fixed): large gh JSON
+
+`gh` JSON is passed to python on stdin only, never through an environment variable or argv, so a PR
+with many files or a large merge commit cannot trigger `Argument list too long`.
+
 ## Proposal (NOT applied — owner decision): native enforcement
 
 The repository is public, so branch protection and rulesets are available on the free plan. Base:
