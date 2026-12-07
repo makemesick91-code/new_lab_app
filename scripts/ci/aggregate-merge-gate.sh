@@ -13,9 +13,8 @@
 #   critical       : exactly ONE variant success, the other skipped
 #   selective      : success, or skipped ONLY when the classifier says no module
 #                    suite was needed (outputs absent -> FAIL)
-#   full suite     : success or skipped. Residual: a skip is accepted because
-#                    the event/policy conditions that justify it are not
-#                    visible here; a failure always blocks.
+#   full suite     : success or skipped; skipped is a FAIL when the classifier
+#                    output full_suite_authorized is 'true'; failure always blocks.
 set -uo pipefail
 
 PAYLOAD="${NEEDS_JSON:-}"
@@ -67,19 +66,24 @@ if sel is not None and sel not in ("success", "skipped"):
     errors.append(f"selective_module_gate: {sel}")
 if sel == "skipped":
     outs = (needs.get("classify") or {}).get("outputs")
+    KEYS = ("run_critical_tests", "run_inventory_tests", "run_lab_tests",
+            "run_ui_tests", "run_permission_tests")
     if not isinstance(outs, dict):
         errors.append("selective_module_gate skipped but classifier outputs absent")
+    elif any(outs.get(k) not in ("true", "false") for k in KEYS):
+        errors.append("selective_module_gate skipped but classifier outputs blank or non-canonical")
     else:
-        wanted = outs.get("run_critical_tests") != "false" and any(
-            outs.get(k) == "true" for k in (
-                "run_inventory_tests", "run_lab_tests",
-                "run_ui_tests", "run_permission_tests"))
+        wanted = outs["run_critical_tests"] != "false" and any(
+            outs[k] == "true" for k in KEYS[1:])
         if wanted:
             errors.append("selective_module_gate skipped but classifier required it")
 
 full = result("full_suite_gate")
 if full is not None and full not in ("success", "skipped"):
     errors.append(f"full_suite_gate: {full}")
+_outs = (needs.get("classify") or {}).get("outputs")
+if full == "skipped" and isinstance(_outs, dict) and _outs.get("full_suite_authorized") == "true":
+    errors.append("full_suite_gate skipped but the classifier authorised it")
 
 if errors:
     print("MERGE GATE: FAIL")

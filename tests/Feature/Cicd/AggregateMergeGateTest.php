@@ -101,3 +101,44 @@ it('wires the workflow job exactly', function () {
     expect(json_encode($job['steps']))->toContain('aggregate-merge-gate.sh')->not->toContain('artisan')->not->toContain('composer');
     expect($job['timeout-minutes'])->toBeLessThanOrEqual(5);
 });
+
+it('fails a selective skip when classifier outputs are blank or non-canonical', function (array $outs) {
+    $n = amgNeeds();
+    $n['classify']['outputs'] = $outs;
+    expect(amgRun(json_encode($n))[0])->toBe(1);
+})->with([
+    'empty dict' => [[]],
+    'uppercase' => [['run_critical_tests' => 'TRUE', 'run_inventory_tests' => 'false', 'run_lab_tests' => 'false', 'run_ui_tests' => 'false', 'run_permission_tests' => 'false']],
+    'blank value' => [['run_critical_tests' => 'true', 'run_inventory_tests' => '', 'run_lab_tests' => 'false', 'run_ui_tests' => 'false', 'run_permission_tests' => 'false']],
+    'missing key' => [['run_critical_tests' => 'true', 'run_inventory_tests' => 'false', 'run_lab_tests' => 'false', 'run_ui_tests' => 'false']],
+]);
+
+it('fails a skipped full suite when the classifier authorised it', function () {
+    expect(amgRun(json_encode(amgNeeds([], ['full_suite_authorized' => 'true'])))[0])->toBe(1);
+    expect(amgRun(json_encode(amgNeeds(['full_suite_gate' => 'success'], ['full_suite_authorized' => 'true'])))[0])->toBe(0);
+    expect(amgRun(json_encode(amgNeeds([], ['full_suite_authorized' => 'false'])))[0])->toBe(0);
+});
+
+it('checks out without persisting credentials', function () {
+    $wf = Yaml::parse(file_get_contents(base_path('.github/workflows/foundation-evidence-gates.yml')));
+    $co = collect($wf['jobs']['nsf_merge_gate']['steps'])->first(fn ($s) => str_starts_with($s['uses'] ?? '', 'actions/checkout'));
+    expect($co['with']['persist-credentials'])->toBeFalse();
+});
+
+it('is the only job or workflow declaring the name NSF Merge Gate', function () {
+    $hits = [];
+    foreach (glob(base_path('.github/workflows/*.y*ml')) as $f) {
+        $y = Yaml::parse(file_get_contents($f));
+        foreach (($y['jobs'] ?? []) as $id => $job) {
+            if (($job['name'] ?? null) === 'NSF Merge Gate') {
+                $hits[] = basename($f).':'.$id;
+            }
+        }
+    }
+    expect($hits)->toBe(['foundation-evidence-gates.yml:nsf_merge_gate']);
+});
+
+it('pins the judge script content', function () {
+    expect(hash_file('sha256', base_path('scripts/ci/aggregate-merge-gate.sh')))
+        ->toBe('2f5769cd8ce3e708db50064d8e651efa9b47d1d5e99f9d5f4d9f7968ba189dad');
+});

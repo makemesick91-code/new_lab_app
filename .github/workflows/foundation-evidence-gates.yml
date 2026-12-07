@@ -1874,6 +1874,7 @@ jobs:
         with:
           sparse-checkout: scripts/ci
           sparse-checkout-cone-mode: true
+          persist-credentials: false
       - name: Aggregate verdict
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}

@@ -121,10 +121,13 @@ const CTRG_QFJ_ANCHOR = '|PatientRegisterBranchIsolation|';
 // ONE aggregate job, `NSF Merge Gate`, appended after the last job. Like QFJ-CI it is NOT a CG-16 CI trigger class: it
 // adds one pinned block (CTRG_AGG_BLOCK, byte for byte) and is released with its sprint. It applies onto the QFJ-CI file
 // and onto its B5 rollback target. Also pinned in the register. Removing the job again would weaken the gate (CG-17).
-const CTRG_AGG_SHA256 = 'b6826676c13201ebda751a26060399201de04906393df99694f2b506d507ef41';
-const CTRG_AGG_PRE_REMOVAL_SHA256 = 'd6d1a5893021dc0d77232016a7af8a22ed220ade2a0697f4105ceeedfc77ac18';
+const CTRG_AGG_SHA256 = 'c7be646234243410a425a0e4ebd77ce8e160b606821a056ee86e37471c964fa2';
+const CTRG_AGG_PRE_REMOVAL_SHA256 = 'c81e0c24082cf9d20bd4d1a6d6c5131c53cdb19cac6ade060f8fa4e658db7635';
 const CTRG_AGG_BLOCK = 'tests/Fixtures/ci/od-mg-agg-1-merge-gate-job.yml.txt';
-const CTRG_AGG_BLOCK_SHA256 = '6ef350327f34f6e798e06a21b7e4555a7b34ed127d82992a1ad4020490b66f51';
+// The judge is pinned with the workflow (an edit is a re-pin). Residual: a PR can edit script AND pin; branch protection + review are the barrier.
+const CTRG_AGG_SCRIPT = 'scripts/ci/aggregate-merge-gate.sh';
+const CTRG_AGG_SCRIPT_SHA256 = '2f5769cd8ce3e708db50064d8e651efa9b47d1d5e99f9d5f4d9f7968ba189dad';
+const CTRG_AGG_BLOCK_SHA256 = 'ed10ccefc4d548d1d110d289c59e35617e2da38ebda9161b84bc4349ef7068ee';
 
 const CTRG_PUSH_LINES = [
     '  push:',
@@ -1126,7 +1129,8 @@ it('selects the R2-2 QueueFailedJob suites in both critical variants once QFJ-CI
 });
 
 it('pins both AGG-CI states and the job block in the register (aggregate merge gate)', function () {
-    expect(ctrgRegister())->toContain(CTRG_AGG_SHA256)->toContain(CTRG_AGG_PRE_REMOVAL_SHA256)->toContain(CTRG_AGG_BLOCK_SHA256);
+    expect(hash_file('sha256', base_path(CTRG_AGG_SCRIPT)))->toBe(CTRG_AGG_SCRIPT_SHA256, 'the AGG-CI judge changed without a re-pin');
+    expect(ctrgRegister())->toContain(CTRG_AGG_SCRIPT_SHA256)->and(ctrgRegister())->toContain(CTRG_AGG_SHA256)->toContain(CTRG_AGG_PRE_REMOVAL_SHA256)->toContain(CTRG_AGG_BLOCK_SHA256);
 });
 
 it('pins the PB-7 script, which keeps every fail-closed part (independent review of PB-7, finding 1)', function () {
