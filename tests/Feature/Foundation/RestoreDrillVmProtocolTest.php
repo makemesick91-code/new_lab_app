@@ -811,14 +811,23 @@ it('collects the three TOC facts once, at the start of archive_size, from inputs
         ->and($o)->toContain('DECISION="FAIL:grant_only_owned_objects"');
 });
 
-it('keeps refusing every SCHEMA or DEFAULT ACL entry on the host, before the VM, until the guest re-creates their effect (review 68mm I-1; 68mu N-2 (3))', function () {
+it('sends the guest the schema owner, the parsed tuples and both role lists, and no longer refuses these entries on the host, because the guest excludes them and re-creates their effect (T7; 67b §3.2; 68mu N-2)', function () {
     $o = (string) file_get_contents(base_path('scripts/restore-drill-vm.sh'));
-    $guard = 'if [ "${#DMS_ARCHIVE_DEFACL_ENTRIES[@]}" != 0 ] || [ "$DMS_ARCHIVE_SCHEMA_OWNER" != pg_database_owner ]; then';
+    $inner = (string) file_get_contents(base_path('scripts/restore-drill-sandbox-inner.sh'));
 
-    // No substring of the guest can satisfy this any more: the guard itself must be present, inside archive_toc.
-    expect($o)->toContain($guard)
-        ->and(strpos($o, $guard))->toBeGreaterThan(strpos($o, 'STAGE=archive_toc'))
-        ->and(strpos($o, $guard))->toBeLessThan(strpos($o, 'STAGE=archive_extensions'));
+    expect($o)->not->toContain('which this drill\'s guest cannot yet exclude and re-create')
+        ->and($o)->not->toContain('if [ "${#DMS_ARCHIVE_DEFACL_ENTRIES[@]}" != 0 ] || [ "$DMS_ARCHIVE_SCHEMA_OWNER" != pg_database_owner ]; then')
+        ->and($o)->toContain('[schema_owner]="$DMS_ARCHIVE_SCHEMA_OWNER" [default_acls]="${DMS_ARCHIVE_DEFACL_TUPLES[*]:-none}"')
+        ->and($o)->toContain('[defacl_only_roles]="${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES]}" [grant_only_roles]="${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES]}"')
+        // the guard's replacement: the partition is the only path from the TOC to any restore list, before any restore
+        ->and(substr_count($inner, 'partition_toc "$R/toc.full" "$R"'))->toBe(1)
+        ->and(strpos($inner, 'partition_toc "$R/toc.full" "$R"'))->toBeLessThan(strpos($inner, 'restore_part pre_data "$R/list.schema" pre-data'))
+        ->and(substr_count($inner, '> "$R/list.'))->toBe(0)
+        // and GO needs the four fidelity facts
+        ->and($o)->toContain('DECISION="FAIL:schema_owner_mismatch"')
+        ->and($o)->toContain('DECISION="FAIL:default_acl_mismatch"')
+        ->and($inner)->toContain('emit "schema_owner_sha256=$sowner"')
+        ->and($inner)->toContain('emit "default_acl=$dacl"');
 });
 
 /**

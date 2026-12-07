@@ -403,12 +403,10 @@ dms_archive_defacl_parse "$WORK/inspect" "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_
   || refuse "$(head -c 300 "$WORK/inspect/defacl.why")"
 # The catalog shape is checked at the stage that produces it (moved from archive_size, v19 §8.9 part 3).
 [[ "$DMS_ARCHIVE_SHAPE" =~ ^[0-9]{1,9}(:[0-9]{1,9}){6}$ ]] || refuse "the archive's catalog shape could not be computed"
-# R6-B6-REOPEN-1 (review 68mm I-1): the guest does not yet exclude the archive's SCHEMA and DEFAULT ACL entries from its
-# restore lists, nor re-create their effect as the restore role (T7). Until it does, an archive that carries either is
-# refused here, so no such entry's text can ever reach a restore.
-if [ "${#DMS_ARCHIVE_DEFACL_ENTRIES[@]}" != 0 ] || [ "$DMS_ARCHIVE_SCHEMA_OWNER" != pg_database_owner ]; then
-  refuse "the archive carries a SCHEMA public or DEFAULT ACL entry, which this drill's guest cannot yet exclude and re-create (R6-B6-REOPEN-1 T7)"
-fi
+# R6-B6-REOPEN-1 (review 68mm I-1, 68mu N-2): the archive's SCHEMA public and DEFAULT ACL entries are excluded from every
+# restore list and hard-refused by the guest itself (restore-drill-sandbox-inner.sh, partition_toc, exit 23); their
+# effect is re-created there as the restore role from the parsed fields sent in the input header below, and the four
+# fidelity facts decide GO (decision, below).
 STAGE=archive_extensions
 # R6-B8 review MEDIUM-1: every extension the archive creates is named in the signed environment contract, whose versions
 # were matched to the image above (env_compatibility); an extension the contract does not name would restore unverified.
