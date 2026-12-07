@@ -959,3 +959,12 @@ it('never invents a fact: a record whose values were not collected is refused by
         ->and($goWithoutFidelity['out'])->toContain('schema_owner_sha256=none')->not->toContain('ALLOWED')
         ->and($goWithoutFidelity['out'])->toContain('a GO whose guest schema_owner_sha256 differs');
 });
+
+it('keeps the D6 tmpfs limit the orchestrator applies equal to the one the evidence signer checks (68mu N-3)', function () {
+    $o = (string) file_get_contents(base_path('scripts/restore-drill-vm.sh'));
+    $e = (string) file_get_contents(base_path('scripts/lib/restore-evidence.sh'));
+
+    expect(preg_match_all('/(?:^|[; ])TMPFS_MAX_MIB=(\d+)/m', $o, $om))->toBe(1)
+        ->and(preg_match_all('/^DMS_DRILL_EVIDENCE_D6_TMPFS_MAX_MIB=(\d+)$/m', $e, $em))->toBe(1)
+        ->and($om[1][0])->toBe($em[1][0]);
+});

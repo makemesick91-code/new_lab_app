@@ -258,3 +258,158 @@ it('restores production\'s extension only when allowlisted, and an allowlisted e
         ->and($refused['decision'] ?? null)->toBe('FAIL:unit_exit_20')
         ->and($without['decision'] ?? null)->toBe('GO', json_encode($without));
 });
+
+/**
+ * R6-B6-REOPEN-1 T7: restores an archive WITH SCHEMA public / DEFAULT ACL entries through the guest agent (user mode).
+ * The header comes from the host's own functions run on $header (default: the payload itself): the eight-argument TOC
+ * validation, each DEFAULT ACL entry's text printed alone (as the inspection unit prints it) and parsed, the schema
+ * owner and the tuples. The expected counts and catalog shape come from the payload archive. $over replaces header
+ * values (schema_owner, default_acls, defacl_only_roles, grant_only_roles, memory_mib). The decision printed is the
+ * orchestrator's: dms_vm_decide with the environment unchecked, then the four fidelity conditions of
+ * restore-drill-vm.sh in the same order (68nc MEDIUM-3).
+ *
+ * @param  array{0: string, 1: string, 2: string, 3: string, 4: string}  $m  roles, runtime, r6 owner, defacl-only, grant-only
+ */
+function rdsrDrillDefacl(string $fixture, array $m, array $over = [], ?string $header = null): array
+{
+    $dir = sys_get_temp_dir().'/rdsr-'.bin2hex(random_bytes(6));
+    mkdir($dir, 0700, true);
+    $script = <<<'SH'
+        . "$LIB/restore-integrity.sh"; . "$LIB/restore-sandbox.sh"; . "$LIB/restore-vm.sh"; . "$LIB/restore-archive.sh"
+        B=/usr/lib/postgresql/16/bin
+        TZ=UTC LC_ALL=C "$B/pg_restore" -l "$HDR" > "$T/htoc"
+        dms_archive_toc_validate "$T/htoc" "$R" "" "$RT" "$OW" "$DO" "$GO" 3 > "$T/why" || { cat "$T/why"; exit 6; }
+        for e in "${DMS_ARCHIVE_DEFACL_ENTRIES[@]}"; do
+          id="${e%% *}"; grep -E "^${id}; " "$T/htoc" > "$T/one"
+          "$B/pg_restore" -L "$T/one" --restrict-key=dmsinspect0 -f - "$HDR" > "$T/defacl.${id}"
+        done
+        dms_archive_defacl_parse "$T" "$R" "$DO" > "$T/why" || { cat "$T/why"; exit 5; }
+        SO="$DMS_ARCHIVE_SCHEMA_OWNER"; DA="${DMS_ARCHIVE_DEFACL_TUPLES[*]:-none}"
+        ESO="$(dms_archive_schema_owner_sha256)"; EDA="$(dms_archive_defacl_digest)"
+        dms_archive_count_program > "$T/count.awk"
+        "$B/pg_restore" --section=data --restrict-key=hostk -f - "$ARCHIVE" | awk -f "$T/count.awk" > "$T/counts" || exit 7
+        ET=$(wc -l < "$T/counts"); ED=$(dms_archive_digest "$T/counts")
+        TZ=UTC LC_ALL=C "$B/pg_restore" -l "$ARCHIVE" > "$T/toc"
+        dms_archive_toc_validate "$T/toc" "$R" "" "$RT" "$OW" "$DO" "$GO" 3 > "$T/why" || { cat "$T/why"; exit 4; }
+        ES="$DMS_ARCHIVE_SHAPE"
+        [ -z "$OVER_SO" ] || SO="$OVER_SO"; [ -z "$OVER_DA" ] || DA="$OVER_DA"
+        HDO="${OVER_DO:-$DO}"; HGO="${OVER_GO:-$GO}"
+        RUN=$(dms_sandbox_unit_name)
+        cp -- "$ARCHIVE" "$T/payload"
+        PB=$(stat -c %s "$T/payload"); PS=$(sha256sum "$T/payload" | cut -d' ' -f1)
+        read -r PK PIV < <(dms_vm_input_key_iv)
+        declare -A IN=([run_id]=$RUN [payload_bytes]=$PB [payload_sha256]=$PS [payload_key]=$PK [payload_iv]=$PIV
+          [roles]="$R" [runtime_role]="$RT" [extension_allowlist]=none [locale]=C.UTF-8 [env_pins]=none
+          [tmpfs_mib]=256 [memory_mib]="${MEM:-768}" [tasks]=64 [timeout_seconds]=300
+          [schema_owner]="$SO" [default_acls]="$DA" [defacl_only_roles]="$HDO" [grant_only_roles]="$HGO")
+        dms_vm_input_build "$T/input.raw" "$T/payload" IN || exit 9
+        head -c 65536 /dev/zero > "$T/output.raw"
+        bash "$GUEST" "$T/input.raw" "$T/output.raw" user
+        dms_vm_output_parse "$T/output.raw" || exit 8
+        for k in "${!DMS_VM_OUTPUT[@]}"; do echo "$k=${DMS_VM_OUTPUT[$k]}"; done
+        echo "expected_digest=$ED"
+        echo "expected_shape=$ES"
+        echo "expected_schema_owner_sha256=$ESO"
+        echo "expected_default_acl=$EDA"
+        D="$(dms_vm_decide 0 "$RUN" "$PS" "$ED" "$ET" "$ES" "")"
+        if [ "$D" = GO ] && [ "${DMS_VM_OUTPUT[sandbox_schema_owner_sha256]:-x}" != "$ESO" ]; then D="FAIL:schema_owner_mismatch"; fi
+        if [ "$D" = GO ] && [ "${DMS_VM_OUTPUT[sandbox_default_acl]:-x}" != "$EDA" ]; then D="FAIL:default_acl_mismatch"; fi
+        if [ "$D" = GO ] && [ "${DMS_VM_OUTPUT[sandbox_defacl_only_owned]:-x}" != 0 ]; then D="FAIL:defacl_only_owned_objects"; fi
+        if [ "$D" = GO ] && [ "${DMS_VM_OUTPUT[sandbox_grant_only_owned]:-x}" != 0 ]; then D="FAIL:grant_only_owned_objects"; fi
+        echo "decision=$(dms_vm_decision_safe "$D")"
+        echo "units_left=$(systemctl --user list-units --all --plain --no-legend "$RUN.service" | wc -l)"
+
+        SH;
+    $process = new Process(['bash', '-c', $script], null, [
+        'LIB' => base_path('scripts/lib'), 'GUEST' => base_path('scripts/restore-drill-vm-guest.sh'), 'T' => $dir,
+        'ARCHIVE' => base_path("tests/Fixtures/restore-drill/{$fixture}.dump"), 'HDR' => base_path('tests/Fixtures/restore-drill/'.($header ?? $fixture).'.dump'), 'PATH' => getenv('PATH'),
+        'R' => $m[0], 'RT' => $m[1], 'OW' => $m[2], 'DO' => $m[3], 'GO' => $m[4], 'OVER_SO' => $over['schema_owner'] ?? '', 'OVER_DA' => $over['default_acls'] ?? '',
+        'OVER_DO' => $over['defacl_only_roles'] ?? '', 'OVER_GO' => $over['grant_only_roles'] ?? '', 'MEM' => $over['memory_mib'] ?? '',
+        'XDG_RUNTIME_DIR' => (string) getenv('XDG_RUNTIME_DIR'), 'DBUS_SESSION_BUS_ADDRESS' => (string) getenv('DBUS_SESSION_BUS_ADDRESS'),
+    ]);
+    $process->setTimeout(240);
+    $process->run();
+    (new Process(['rm', '-rf', '--', $dir]))->run();
+    $facts = [];
+    foreach (explode("\n", trim($process->getOutput())) as $line) {
+        if (str_contains($line, '=')) {
+            [$k, $v] = explode('=', $line, 2);
+            $facts[$k] = $v;
+        }
+    }
+
+    return $facts + ['_exit' => (string) $process->getExitCode(), '_err' => $process->getErrorOutput()];
+}
+
+const RDSR_PRE = ['app_runtime fixture_su', 'app_runtime', 'none', 'fixture_su', 'none'];
+const RDSR_POST = ['app_runtime dms_owner', 'app_runtime', 'dms_owner', 'none', 'app_runtime'];
+
+it('restores production\'s pre- and post-split shapes in the guest, re-creates the schema owner and default privileges as the restore role, and decides GO with every fidelity fact equal to the host\'s (T7; G-1, G-4)', function (string $fixture, array $m) {
+    $facts = rdsrDrillDefacl($fixture, $m);
+
+    expect($facts['decision'] ?? null)->toBe('GO', json_encode($facts))
+        ->and($facts['sandbox_result'] ?? null)->toBe('GO')
+        ->and($facts['sandbox_replay'] ?? null)->toBe('ok')
+        ->and($facts['sandbox_schema_owner_sha256'] ?? null)->toBe($facts['expected_schema_owner_sha256'] ?? 'x')
+        ->and($facts['sandbox_default_acl'] ?? null)->toBe($facts['expected_default_acl'] ?? 'x')
+        ->and($facts['sandbox_defacl_only_owned'] ?? null)->toBe('0')
+        ->and($facts['sandbox_grant_only_owned'] ?? null)->toBe('0')
+        // every session, the two re-creation steps included, ended in the fresh session's environment (D-4: 8 sessions)
+        ->and($facts['sandbox_env_digest'] ?? null)->toMatch('/^[0-9a-f]{64}$/')
+        // the schema owner is not pg_database_owner here, so the fidelity fact is not a trivially equal default
+        ->and($facts['expected_schema_owner_sha256'] ?? null)->not->toBe(hash('sha256', "pg_database_owner\n"))
+        ->and($facts['units_left'] ?? null)->toBe('0');
+})->with([
+    'preshape (global entries)' => ['preshape', RDSR_PRE],
+    'preshape-in (per-schema entries)' => ['preshape-in', RDSR_PRE],
+    'postshape (R6 split)' => ['postshape', RDSR_POST],
+]);
+
+it('restores the pre-split shape under a 320 MiB unit memory cap (the tests\' default is 768 MiB, the tmpfs 256 MiB): the guest\'s input validation stays far from the limit (68nc HIGH-1)', function () {
+    $facts = rdsrDrillDefacl('preshape', RDSR_PRE, ['memory_mib' => '320']);
+
+    expect($facts['decision'] ?? null)->toBe('GO', json_encode($facts));
+});
+
+it('never runs the same-length canary: driven directly with the valid pre-split header, its DEFAULT ACL entry is excluded and no canary table exists (SU-4 (b); 68nc MEDIUM-1)', function () {
+    // The host refuses the canary's entry text (S-10), so the header comes from preshape, whose tuples are identical.
+    $facts = rdsrDrillDefacl('defacl-canary', RDSR_PRE, [], 'preshape');
+
+    // CREATE TABLE public.zz_canary(); had it run, the table count and the catalog shape would differ.
+    expect($facts['decision'] ?? null)->toBe('GO', json_encode($facts))
+        ->and($facts['sandbox_base_table_count'] ?? null)->toBe('2')
+        ->and($facts['sandbox_catalog_shape'] ?? null)->toBe($facts['expected_shape'] ?? 'x')
+        ->and($facts['expected_shape'] ?? null)->toBe('1:2:0:2:0:0:1')
+        ->and($facts['sandbox_default_acl'] ?? null)->toBe($facts['expected_default_acl'] ?? 'x');
+});
+
+it('FAILs with the guest\'s own exit code when the header\'s schema owner or tuples do not match the excluded entries (G-3)', function (array $over) {
+    $facts = rdsrDrillDefacl('preshape', RDSR_PRE, $over);
+
+    expect($facts['sandbox_stage'] ?? null)->toBe('exclusion_mismatch', json_encode($facts))
+        ->and($facts['decision'] ?? null)->toBe('FAIL:unit_exit_23');
+})->with([
+    'another schema owner' => [['schema_owner' => 'fixture_su']],
+    'a tuple missing' => [['default_acls' => 'fixture_su:-:r:app_runtime:arwd']],
+]);
+
+it('FAILs on fidelity when the re-created default privileges differ from the host\'s model (G-4: default_acl_mismatch)', function () {
+    // The same entries (so the partition agrees) with fewer privileges than the archive's statements grant.
+    $facts = rdsrDrillDefacl('preshape', RDSR_PRE, ['default_acls' => 'fixture_su:-:S:app_runtime:r fixture_su:-:r:app_runtime:r']);
+
+    expect($facts['sandbox_result'] ?? null)->toBe('GO', json_encode($facts))
+        ->and($facts['sandbox_default_acl'] ?? null)->not->toBe($facts['expected_default_acl'] ?? 'x')
+        ->and($facts['decision'] ?? null)->toBe('FAIL:default_acl_mismatch');
+});
+
+it('counts objects owned by a DEFAULT_ACL_ONLY or GRANT_ONLY role in the restored catalog and FAILs on any (68mu I-4; G-4)', function (string $list, string $fact, string $decision) {
+    // clean's objects are owned by app_runtime; naming it in a list makes those objects the forbidden kind.
+    $facts = rdsrDrillDefacl('clean', ['app_runtime dms_owner', 'app_runtime', 'none', 'none', 'none'], [$list => 'app_runtime']);
+
+    expect($facts['sandbox_result'] ?? null)->toBe('GO', json_encode($facts))
+        ->and((int) ($facts[$fact] ?? 0))->toBeGreaterThan(3)
+        ->and($facts['decision'] ?? null)->toBe($decision);
+})->with([
+    'DEFAULT_ACL_ONLY' => ['defacl_only_roles', 'sandbox_defacl_only_owned', 'FAIL:defacl_only_owned_objects'],
+    'GRANT_ONLY' => ['grant_only_roles', 'sandbox_grant_only_owned', 'FAIL:grant_only_owned_objects'],
+]);

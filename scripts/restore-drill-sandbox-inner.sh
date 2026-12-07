@@ -587,6 +587,49 @@ rown=0
 if [ -n "$RUNTIME" ]; then
   rown="$(vsql "SELECT (SELECT pg_catalog.count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace WHERE pg_catalog.pg_get_userbyid(c.relowner) OPERATOR(pg_catalog.=) '${RUNTIME}' AND n.nspname OPERATOR(pg_catalog.<>) ALL (ARRAY['pg_catalog','information_schema'])) OPERATOR(pg_catalog.+) (SELECT pg_catalog.count(*) FROM pg_catalog.pg_proc p WHERE pg_catalog.pg_get_userbyid(p.proowner) OPERATOR(pg_catalog.=) '${RUNTIME}') OPERATOR(pg_catalog.+) (SELECT pg_catalog.count(*) FROM pg_catalog.pg_type t WHERE pg_catalog.pg_get_userbyid(t.typowner) OPERATOR(pg_catalog.=) '${RUNTIME}') OPERATOR(pg_catalog.+) (SELECT pg_catalog.count(*) FROM pg_catalog.pg_namespace s WHERE pg_catalog.pg_get_userbyid(s.nspowner) OPERATOR(pg_catalog.=) '${RUNTIME}')")" || fail verify 30
 fi
+# R6-B6-REOPEN-1 (Pack 67b §3.4; IF-06; 68mu I-4): the re-creation's fidelity, as the restore role, read-only.
+# Role names enter only as psql variables (:'var' literal quoting), never as SQL text.
+vsqlv() { # <statement> [psql -v name=value …]: vsql with variables (stdin interpolates; -c does not)
+  local q="$1"
+  shift
+  PGOPTIONS="-c search_path=pg_catalog -c row_security=off -c default_transaction_read_only=on -c local_preload_libraries= -c statement_timeout=0 -c lock_timeout=0" \
+    "$PGBIN/psql" -X -Atq -v ON_ERROR_STOP=1 "$@" -h "$R/data" -U "$RR" -d "$DB" -f - <<< "$q" 3>&-
+}
+# SU-3: after the replay the bootstrap superuser still cannot log in, and no other role is a superuser (the restore
+# role and every manifest role were created NOSUPERUSER; the archive cannot change that, but a drill that saw it would
+# not be evidence).
+sulock="$(vsqlv "SELECT (SELECT pg_catalog.count(*) FROM pg_catalog.pg_roles r WHERE r.rolname OPERATOR(pg_catalog.=) :'su' AND r.rolcanlogin) OPERATOR(pg_catalog.+) (SELECT pg_catalog.count(*) FROM pg_catalog.pg_roles r WHERE r.rolsuper AND r.rolname OPERATOR(pg_catalog.<>) :'su');" -v su="$SU")" || fail verify 30
+[ "$sulock" = 0 ] || fail superuser_lock 30
+# The owner of schema public, as one line: the sha256 of the name followed by a newline (the host's
+# dms_archive_schema_owner_sha256).
+sowner="$(vsql "SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.concat(pg_catalog.pg_get_userbyid(n.nspowner), E'\\n'), 'UTF8')), 'hex') FROM pg_catalog.pg_namespace n WHERE n.nspname OPERATOR(pg_catalog.=) 'public'")" || fail verify 30
+# Every default privilege: one line per pg_default_acl x aclexplode row, owner|schema|type|grantee|grantor|privilege|
+# grantable (schema - for a global entry), C-sorted, each ending in a newline, hashed (the same lines as the host's
+# DMS_ARCHIVE_DEFACL_DIGEST_SQL and dms_archive_defacl_model; the sha256 of nothing when there is none).
+dacl="$(vsql "SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(COALESCE(pg_catalog.string_agg(x.l OPERATOR(pg_catalog.||) E'\\n', '' ORDER BY x.l COLLATE \"C\"), ''), 'UTF8')), 'hex') FROM (SELECT pg_catalog.concat_ws('|', pg_catalog.pg_get_userbyid(d.defaclrole), COALESCE(n.nspname::pg_catalog.text, '-'), d.defaclobjtype::pg_catalog.text, pg_catalog.pg_get_userbyid(a.grantee), pg_catalog.pg_get_userbyid(a.grantor), a.privilege_type, CASE WHEN a.is_grantable THEN 'yes' ELSE 'no' END) AS l FROM pg_catalog.pg_default_acl d LEFT JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) d.defaclnamespace CROSS JOIN LATERAL pg_catalog.aclexplode(d.defaclacl) a) x")" || fail verify 30
+# 68mu I-4: the restore role may SET ROLE to any manifest role, so archive SQL can create objects owned by a
+# DEFAULT_ACL_ONLY or GRANT_ONLY role that no TOC line names. Ownership is counted across EVERY catalog with an owner
+# column; pg_default_acl counts for GRANT_ONLY roles only (a DEFAULT_ACL_ONLY role's own default privileges are its
+# purpose).
+read -r -d '' OWNED_SQL <<'SQL'
+SELECT pg_catalog.count(*) FROM (
+  SELECT c.relowner AS o FROM pg_catalog.pg_class c UNION ALL SELECT p.proowner FROM pg_catalog.pg_proc p
+  UNION ALL SELECT t.typowner FROM pg_catalog.pg_type t UNION ALL SELECT n.nspowner FROM pg_catalog.pg_namespace n
+  UNION ALL SELECT op.oprowner FROM pg_catalog.pg_operator op UNION ALL SELECT oc.opcowner FROM pg_catalog.pg_opclass oc
+  UNION ALL SELECT ofm.opfowner FROM pg_catalog.pg_opfamily ofm UNION ALL SELECT co.collowner FROM pg_catalog.pg_collation co
+  UNION ALL SELECT cv.conowner FROM pg_catalog.pg_conversion cv UNION ALL SELECT tc.cfgowner FROM pg_catalog.pg_ts_config tc
+  UNION ALL SELECT td.dictowner FROM pg_catalog.pg_ts_dict td UNION ALL SELECT e.extowner FROM pg_catalog.pg_extension e
+  UNION ALL SELECT et.evtowner FROM pg_catalog.pg_event_trigger et UNION ALL SELECT pb.pubowner FROM pg_catalog.pg_publication pb
+  UNION ALL SELECT sb.subowner FROM pg_catalog.pg_subscription sb UNION ALL SELECT fw.fdwowner FROM pg_catalog.pg_foreign_data_wrapper fw
+  UNION ALL SELECT fs.srvowner FROM pg_catalog.pg_foreign_server fs UNION ALL SELECT lo.lomowner FROM pg_catalog.pg_largeobject_metadata lo
+  UNION ALL SELECT se.stxowner FROM pg_catalog.pg_statistic_ext se UNION ALL SELECT db.datdba FROM pg_catalog.pg_database db
+  UNION ALL SELECT da.defaclrole FROM pg_catalog.pg_default_acl da WHERE :withdefacl
+) x WHERE x.o OPERATOR(pg_catalog.=) ANY (ARRAY(SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname OPERATOR(pg_catalog.=) ANY (pg_catalog.string_to_array(:'l', ' ')::pg_catalog.name[])));
+SQL
+donly_owned=0; gonly_owned=0
+if [ "$DEFACL_ONLY" != none ]; then donly_owned="$(vsqlv "$OWNED_SQL" -v l="$DEFACL_ONLY" -v withdefacl=false)" || fail verify 30; fi
+if [ "$GRANT_ONLY" != none ]; then gonly_owned="$(vsqlv "$OWNED_SQL" -v l="$GRANT_ONLY" -v withdefacl=true)" || fail verify 30; fi
+[[ "$sowner" =~ ^[0-9a-f]{64}$ ]] && [[ "$dacl" =~ ^[0-9a-f]{64}$ ]] || fail verify_format 30
 # PR-5: one canonical digest over EVERY table's row count ("schema<TAB>table<TAB>rows\n", C order); the host compares
 # it with the digest of the counts it took from the archive's data section before the VM booted.
 userrel="n.oid OPERATOR(pg_catalog.=) c.relnamespace WHERE c.relkind OPERATOR(pg_catalog.=) 'r' AND n.nspname OPERATOR(pg_catalog.<>) ALL (ARRAY['pg_catalog','information_schema']) AND n.nspname OPERATOR(pg_catalog.!~) '^pg_(toast|temp)'"
@@ -594,7 +637,7 @@ tdigest="$(vsql "SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_t
 [[ "$tdigest" =~ ^[0-9a-f]{64}$ ]] || fail verify_format 30
 # PR-8: no extension beyond plpgsql and the allowlist exists after the restore.
 extbad="$(vsql "SELECT pg_catalog.count(*) FROM pg_catalog.pg_extension WHERE extname OPERATOR(pg_catalog.<>) 'plpgsql' AND extname OPERATOR(pg_catalog.<>) ALL (pg_catalog.string_to_array('${EXTS}', ' '))")" || fail verify 30
-for v in "$tables" "$mig" "$base" "$rows" "$trg" "$con" "$fns" "$idx" "$ucode" "$ucalls" "$rown" "$extbad"; do num "$v" || fail verify_format 30; done
+for v in "$tables" "$mig" "$base" "$rows" "$trg" "$con" "$fns" "$idx" "$ucode" "$ucalls" "$rown" "$extbad" "$donly_owned" "$gonly_owned"; do num "$v" || fail verify_format 30; done
 emit "table_count=$tables"
 emit "migrations_table=$mig"
 emit "base_table_count=$base"
@@ -606,6 +649,10 @@ emit "catalog_shape=$shape"
 emit "table_digest=$tdigest"
 emit "extensions_outside_allowlist=$extbad"
 emit "runtime_owned_objects=$rown"
+emit "schema_owner_sha256=$sowner"
+emit "default_acl=$dacl"
+emit "defacl_only_owned=$donly_owned"
+emit "grant_only_owned=$gonly_owned"
 stop_server
 emit "result=GO"
 exit 0
