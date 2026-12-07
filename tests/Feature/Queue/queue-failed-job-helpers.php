@@ -27,6 +27,8 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
+require_once __DIR__.'/../LegacyOdontogram/helpers.php';
+
 const QFJ_NIK = '9971010101900021';
 
 const QFJ_NIK_HEAD = '99710101019';
@@ -127,7 +129,6 @@ function qfjLegacyRmeQueuedImport(): LegacyRmeImport
 /** A synthetic legacy odontogram import at QUEUED whose job is on the database queue. */
 function qfjLegacyOdontogramQueuedImport(): LegacyOdontogramImport
 {
-    require_once base_path('tests/Feature/LegacyOdontogram/helpers.php');
     seedAccessControl();
     lodoFlag(true);
     Storage::fake('legacy_odontogram_private');
