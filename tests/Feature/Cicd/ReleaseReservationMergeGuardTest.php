@@ -445,3 +445,71 @@ it('refuses an unsafe state dir or lock file (L8)', function () {
     expect(rrgRun('scripts/ops/release-reservation.sh', ['check-merge', '--paths-file', '/dev/null'], $d2)->exitCode())->toBe(2);
     expect(rrgGuard($d2, ['--execute'])->exitCode())->toBe(1);
 });
+
+function rrgBig(): string
+{
+    return str_repeat('x', 3 * 1024 * 1024);
+}
+
+it('handles gh JSON larger than the kernel env/argv limits on stdin (GD-1)', function () {
+    $d = rrgDir();
+    rrgFixture($d);
+    $big = rrgBig();
+    $checks = rrgChecks();
+    $checks[0]['description'] = $big;
+    file_put_contents($d.'/checks.json', json_encode($checks));
+    file_put_contents($d.'/view.json', json_encode(['headRefOid' => RRG_SHA, 'mergeStateStatus' => 'CLEAN', 'baseRefName' => RRG_BRANCH, 'pad' => $big]));
+    file_put_contents($d.'/ref.json', json_encode(['object' => ['sha' => RRG_BASE], 'pad' => $big]));
+    file_put_contents($d.'/merged.json', json_encode(['mergeCommit' => ['oid' => RRG_MERGE], 'pad' => $big]));
+    file_put_contents($d.'/commit.json', json_encode(['parents' => [['sha' => RRG_BASE]], 'files' => [['patch' => $big]]]));
+    $r = rrgGuard($d, ['--execute']);
+    expect($r->output())->not->toContain('Argument list too long')->and($r->output())->not->toContain('POST-MERGE ALERT');
+    expect($r->exitCode())->toBe(0)->and($r->output())->toContain('merged PR 1 as '.RRG_MERGE);
+    // the verdict is still correct for big input: a wrong parent still alerts
+    $d2 = rrgDir();
+    rrgFixture($d2, ['parent' => 'dead000000000000000000000000000000000003']);
+    file_put_contents($d2.'/commit.json', json_encode(['parents' => [['sha' => 'dead000000000000000000000000000000000003']], 'pad' => $big]));
+    $r2 = rrgGuard($d2, ['--execute']);
+    expect($r2->exitCode())->toBe(3)->and($r2->output())->toContain('POST-MERGE ALERT')->and($r2->output())->toContain('first parent');
+});
+
+it('reads a very large PR file list on stdin and still judges it (GD-1)', function () {
+    $d = rrgDir();
+    $paths = [];
+    for ($i = 0; $i < 3000; $i++) {
+        $paths[] = 'docs/'.str_repeat('a', 1000).$i.'.md';
+    }
+    rrgFixture($d, ['files' => $paths]);
+    rrgReserve($d);
+    $r = rrgRun('scripts/ops/release-reservation.sh', ['check-merge', '--pr', '1'], $d);
+    expect($r->errorOutput())->not->toContain('Argument list too long')->and($r->exitCode())->toBe(0)->and($r->output())->toContain('only approval records');
+    // a non-docs path in a huge list is still refused
+    $paths[] = 'app/Evil.php';
+    rrgFixture($d, ['files' => $paths]);
+    $r = rrgRun('scripts/ops/release-reservation.sh', ['check-merge', '--pr', '1'], $d);
+    expect($r->exitCode())->toBe(1)->and($r->errorOutput())->toContain('app/Evil.php');
+});
+
+it('prints exactly one REFUSE line when the EXIT trap catches an unexpected failure (N1)', function () {
+    $d = rrgDir();
+    rrgFixture($d);
+    file_put_contents($d.'/view.2.json', 'not json');   // the pre-merge head re-read
+    $r = rrgGuard($d, ['--execute']);
+    expect($r->exitCode())->not->toBe(0);
+    expect(substr_count($r->output(), 'REFUSE'))->toBe(1)->and($r->output())->toContain('REFUSE: unexpected failure');
+
+    $r = rrgRun('scripts/ops/release-reservation.sh', ['check-merge', '--paths-file', $d], $d);   // cat of a directory
+    expect($r->exitCode())->not->toBe(0);
+    expect(substr_count($r->errorOutput(), 'REFUSE'))->toBe(1)->and($r->errorOutput())->toContain('unexpected failure');
+});
+
+it('prints exactly one REFUSE line for a missing option value (N2)', function () {
+    $d = rrgDir();
+    $r = rrgRun('scripts/ops/auto-merge-guard.sh', ['--pr'], $d);
+    expect(substr_count($r->output().$r->errorOutput(), 'REFUSE'))->toBe(1);
+    foreach ([['reserve', '--release-id'], ['reserve', '--target-sha'], ['check-merge', '--pr'], ['check-merge', '--paths-file']] as $a) {
+        $r = rrgRun('scripts/ops/release-reservation.sh', $a, $d);
+        expect($r->exitCode())->toBe(2);
+        expect(substr_count($r->output().$r->errorOutput(), 'REFUSE'))->toBe(1)->and($r->errorOutput())->toContain('needs a value');
+    }
+});

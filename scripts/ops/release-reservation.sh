@@ -92,20 +92,20 @@ central_ids() { # prints ids; returns 1 when the remote cannot be read
 }
 all_ids() { { local_ids; central_ids || return 1; } | sort -u; }
 
-val() { [ "$#" -ge 2 ] || die "option $1 needs a value"; printf '%s' "$2"; }
+val() { [ "$#" -ge 2 ] || return 1; printf '%s' "$2"; }  # no die here: a subshell die + the parent trap would print two REFUSE lines
 cmd="${1:-}"; shift || true
 release_id=""; target_sha=""; not_after=""; deploy_id=""; cancel=0; reason=""; pr=""; ref=""; pfile=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --release-id) release_id="$(val "$@")"; shift 2 ;;
-    --target-sha) target_sha="$(val "$@")"; shift 2 ;;
-    --not-after) not_after="$(val "$@")"; shift 2 ;;
-    --deploy-id) deploy_id="$(val "$@")"; shift 2 ;;
+    --release-id) release_id="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
+    --target-sha) target_sha="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
+    --not-after) not_after="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
+    --deploy-id) deploy_id="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
     --cancel) cancel=1; shift ;;
-    --reason) reason="$(val "$@")"; shift 2 ;;
-    --pr) pr="$(val "$@")"; shift 2 ;;
-    --paths-from-ref) ref="$(val "$@")"; shift 2 ;;
-    --paths-file) pfile="$(val "$@")"; shift 2 ;;
+    --reason) reason="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
+    --pr) pr="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
+    --paths-from-ref) ref="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
+    --paths-file) pfile="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -187,9 +187,9 @@ case "$cmd" in
       command -v python3 >/dev/null 2>&1 || die "python3 is required (fail closed)"
       raw="$("$GH_BIN" pr view "$pr" --json files,changedFiles)" || die "gh could not list files of PR $pr"
       # gh returns at most 100 files; a truncated list could hide a non-docs path.
-      paths="$(RAW="$raw" python3 -I -c '
-import json,os,sys
-d=json.loads(os.environ["RAW"]); files=d["files"]; fs=[f["path"] for f in files]
+      paths="$(printf '%s' "$raw" | python3 -I -c '
+import json,sys
+d=json.load(sys.stdin); files=d["files"]; fs=[f["path"] for f in files]
 if d.get("changedFiles") != len(fs): sys.exit(3)
 # Only plain add/modify/delete entries can be judged by their path alone: a rename or
 # copy hides the removed/source path (GraphQL carries no previous path), so fail closed.
