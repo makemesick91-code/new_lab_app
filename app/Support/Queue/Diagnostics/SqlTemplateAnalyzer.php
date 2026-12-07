@@ -84,7 +84,7 @@ final class SqlTemplateAnalyzer
 
         if (! $lexed['ok']) {
             $result['tables_omitted'] = DescriptorReason::LEX_ERROR;
-            $result['sql_template_omitted'] = $this->firstByteReason($sql) ?? DescriptorReason::LEX_ERROR;
+            $result['sql_template_omitted'] = DescriptorReason::LEX_ERROR;
 
             return $result;
         }
