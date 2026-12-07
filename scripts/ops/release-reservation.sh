@@ -49,12 +49,27 @@ dms_reservation_path_allowed() {
   return 1
 }
 
-die() { echo "release-reservation: $*" >&2; exit 2; }
-ensure_dir() { (umask 077; mkdir -p "$STATE_DIR"); }
+verdict_printed=0
+# Every exit path prints a verdict line; an unexpected set -e exit is turned into
+# a REFUSE line by this trap.
+trap 'rc=$?; if [ "$rc" -ne 0 ] && [ "$verdict_printed" -eq 0 ]; then echo "REFUSE: release-reservation: unexpected failure (rc=$rc)" >&2; fi' EXIT
+die() { verdict_printed=1; echo "REFUSE: release-reservation: $*" >&2; exit 2; }
+# State dir hygiene (L8): never use a symlinked, foreign-owned or group/other-writable dir or lock.
+check_state_dir() {
+  [ -e "$STATE_DIR" ] || [ -L "$STATE_DIR" ] || return 0
+  { [ ! -L "$STATE_DIR" ] && [ -d "$STATE_DIR" ] && [ -O "$STATE_DIR" ]; } || die "state dir $STATE_DIR is a symlink or not owned by this user"
+  [ $(( 8#$(stat -c %a "$STATE_DIR") & 8#022 )) -eq 0 ] || die "state dir $STATE_DIR is group/other-writable"
+  if [ -e "$STATE_DIR/.lock" ] || [ -L "$STATE_DIR/.lock" ]; then
+    { [ ! -L "$STATE_DIR/.lock" ] && [ -O "$STATE_DIR/.lock" ] && [ $(( 8#$(stat -c %a "$STATE_DIR/.lock") & 8#022 )) -eq 0 ]; } \
+      || die "lock file $STATE_DIR/.lock is a symlink, foreign-owned or group/other-writable"
+  fi
+}
+ensure_dir() { (umask 077; mkdir -p "$STATE_DIR"); check_state_dir; }
 log() { ensure_dir; printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >> "$LOG"; }
 lock() {
   command -v flock >/dev/null 2>&1 || die "flock is required"
-  ensure_dir; exec 9>>"$STATE_DIR/.lock"
+  ensure_dir; (umask 077; : >>"$STATE_DIR/.lock"); check_state_dir
+  exec 9>>"$STATE_DIR/.lock"
   flock -w "${DMS_MERGE_LOCK_WAIT:-60}" 9 || die "lock busy: a guarded merge or another reservation change is in progress"
 }
 iso_epoch() {
@@ -77,23 +92,25 @@ central_ids() { # prints ids; returns 1 when the remote cannot be read
 }
 all_ids() { { local_ids; central_ids || return 1; } | sort -u; }
 
+val() { [ "$#" -ge 2 ] || die "option $1 needs a value"; printf '%s' "$2"; }
 cmd="${1:-}"; shift || true
 release_id=""; target_sha=""; not_after=""; deploy_id=""; cancel=0; reason=""; pr=""; ref=""; pfile=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --release-id) release_id="${2:-}"; shift 2 ;;
-    --target-sha) target_sha="${2:-}"; shift 2 ;;
-    --not-after) not_after="${2:-}"; shift 2 ;;
-    --deploy-id) deploy_id="${2:-}"; shift 2 ;;
+    --release-id) release_id="$(val "$@")"; shift 2 ;;
+    --target-sha) target_sha="$(val "$@")"; shift 2 ;;
+    --not-after) not_after="$(val "$@")"; shift 2 ;;
+    --deploy-id) deploy_id="$(val "$@")"; shift 2 ;;
     --cancel) cancel=1; shift ;;
-    --reason) reason="${2:-}"; shift 2 ;;
-    --pr) pr="${2:-}"; shift 2 ;;
-    --paths-from-ref) ref="${2:-}"; shift 2 ;;
-    --paths-file) pfile="${2:-}"; shift 2 ;;
+    --reason) reason="$(val "$@")"; shift 2 ;;
+    --pr) pr="$(val "$@")"; shift 2 ;;
+    --paths-from-ref) ref="$(val "$@")"; shift 2 ;;
+    --paths-file) pfile="$(val "$@")"; shift 2 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
 now="$(date -u +%s)"
+check_state_dir
 
 case "$cmd" in
   reserve)
@@ -159,7 +176,7 @@ case "$cmd" in
     echo "ACTIVE_RESERVATIONS=$n"
     ;;
   check-merge)
-    ids="$(all_ids)" || { echo "REFUSE: central reservation remote unreadable (fail closed)" >&2; exit 1; }
+    ids="$(all_ids)" || { verdict_printed=1; echo "REFUSE: central reservation remote unreadable (fail closed)" >&2; exit 1; }
     n=0; expired=""
     while IFS= read -r id; do
       [ -n "$id" ] || continue; n=$((n+1)); f="$STATE_DIR/$id.reservation"
@@ -172,11 +189,20 @@ case "$cmd" in
       # gh returns at most 100 files; a truncated list could hide a non-docs path.
       paths="$(RAW="$raw" python3 -I -c '
 import json,os,sys
-d=json.loads(os.environ["RAW"]); fs=[f["path"] for f in d["files"]]
+d=json.loads(os.environ["RAW"]); files=d["files"]; fs=[f["path"] for f in files]
 if d.get("changedFiles") != len(fs): sys.exit(3)
-print("\n".join(fs))')" || { [ "$n" -eq 0 ] || die "PR $pr file list unparseable or truncated (changedFiles mismatch); cannot prove docs-only"; paths=""; }
+# Only plain add/modify/delete entries can be judged by their path alone: a rename or
+# copy hides the removed/source path (GraphQL carries no previous path), so fail closed.
+if any(f.get("changeType") not in ("ADDED", "MODIFIED", "DELETED") or f.get("previous_filename") or f.get("previousPath") for f in files): sys.exit(5)
+if any(any(ord(ch) < 32 or ord(ch) == 127 for ch in x) for x in fs): sys.exit(4)
+print("\n".join(fs))')" || { rc=$?; [ "$n" -eq 0 ] && paths="" || case "$rc" in
+        5) die "PR $pr contains a RENAMED/COPIED/unknown-type file entry; cannot prove docs-only (the source path is not visible)" ;;
+        4) die "PR $pr contains a path with control characters; refusing" ;;
+        *) die "PR $pr file list unparseable or truncated (changedFiles mismatch); cannot prove docs-only" ;;
+      esac; }
     elif [ -n "$ref" ]; then
-      paths="$(git diff --name-only --no-renames "$ref"...HEAD)" || die "git diff failed for $ref"
+      case "$ref" in -*|"") die "--paths-from-ref must be a ref, not an option" ;; esac
+      paths="$(git diff --name-only --no-renames "$ref"...HEAD --)" || die "git diff failed for $ref"
     elif [ -n "$pfile" ]; then
       paths="$(cat -- "$pfile")"
     else
@@ -186,10 +212,11 @@ print("\n".join(fs))')" || { [ "$n" -eq 0 ] || die "PR $pr file list unparseable
     bad=""
     while IFS= read -r p; do
       [ -n "$p" ] || continue
+      if [[ "$p" == *[[:cntrl:]]* ]]; then bad+="<path with control characters> "; continue; fi
       dms_reservation_path_allowed "$p" || bad+="$p "
     done <<< "$paths"
     if [ -n "$bad" ]; then
-      echo "REFUSE: $n active reservation(s)${expired:+ (EXPIRED, cancel them: $expired)}; non-docs paths would break the release guard: $bad" >&2
+      verdict_printed=1; echo "REFUSE: $n active reservation(s)${expired:+ (EXPIRED, cancel them: $expired)}; non-docs paths would break the release guard: $bad" >&2
       exit 1
     fi
     echo "GO: $n active reservation(s)${expired:+ (EXPIRED: $expired)}; only approval records / docs/*.md changed"

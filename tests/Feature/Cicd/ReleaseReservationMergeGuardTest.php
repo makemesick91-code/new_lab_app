@@ -15,6 +15,7 @@ const RRG_SHA = 'bfc99abb00000000000000000000000000000000';
 const RRG_BASE = 'ba5e000000000000000000000000000000000001';
 const RRG_MERGE = '3e43000000000000000000000000000000000002';
 const RRG_BRANCH = 'feature/sprint-26-phase-26-8-stabilization-closure-go-watch-no-go-report';
+const RRG_WORKFLOW = 'Foundation Evidence Gates';
 const RRG_REQUIRED = [
     'CICD-CTRL Gate Classifier',
     'NSF-R012 Quality Gate',
@@ -34,8 +35,8 @@ next() { local n; n=$(( $(cat "$D/$1.n" 2>/dev/null || echo 0) + 1 )); echo "$n"
   if [ -f "$D/$1.$n.json" ]; then cat "$D/$1.$n.json"; else cat "$D/$1.json"; fi; }
 case "$1 $2" in
   "pr view") if [[ "$*" == *files* ]]; then cat "$D/files.json"; elif [[ "$*" == *mergeCommit* ]]; then cat "$D/merged.json"; else next view; fi ;;
-  "pr checks") cat "$D/checks.json" ;;
-  "pr merge") echo "MERGED $*" >> "$D/merge.log" ;;
+  "pr checks") next checks ;;
+  "pr merge") echo "MERGED $*" >> "$D/merge.log"; [ -f "$D/merge.fail" ] && exit 1; exit 0 ;;
   api*) case "$2" in *git/ref/heads/*) next ref ;; */commits/*) cat "$D/commit.json" ;; *) exit 1 ;; esac ;;
 esac
 SH);
@@ -46,7 +47,7 @@ SH);
 
 function rrgChecks(): array
 {
-    $c = array_map(fn ($n) => ['name' => $n, 'bucket' => 'pass', 'state' => 'SUCCESS'], RRG_REQUIRED);
+    $c = array_map(fn ($n) => ['name' => $n, 'bucket' => 'pass', 'state' => 'SUCCESS', 'workflow' => RRG_WORKFLOW], RRG_REQUIRED);
     $c[] = ['name' => 'NSF-R011 Critical Test Gate', 'bucket' => 'skipping', 'state' => 'SKIPPED'];
     $c[] = ['name' => 'NSF-R011 Full Suite Gate', 'bucket' => 'skipping', 'state' => 'SKIPPED'];
     $c[] = ['name' => 'CICD-CTRL Selective Module Gate', 'bucket' => 'skipping', 'state' => 'SKIPPED'];
@@ -59,7 +60,7 @@ function rrgFixture(string $dir, array $o = []): void
     $files = $o['files'] ?? ['docs/x.md'];
     file_put_contents($dir.'/view.json', json_encode(['headRefOid' => $o['head'] ?? RRG_SHA, 'mergeStateStatus' => $o['merge'] ?? 'CLEAN', 'baseRefName' => $o['branch'] ?? RRG_BRANCH]));
     file_put_contents($dir.'/checks.json', json_encode($o['checks'] ?? rrgChecks()));
-    file_put_contents($dir.'/files.json', json_encode(['files' => array_map(fn ($p) => ['path' => $p], $files), 'changedFiles' => $o['changed'] ?? count($files)]));
+    file_put_contents($dir.'/files.json', json_encode(['files' => $o['rawfiles'] ?? array_map(fn ($p) => ['path' => $p, 'changeType' => 'MODIFIED'], $files), 'changedFiles' => $o['changed'] ?? count($o['rawfiles'] ?? $files)]));
     file_put_contents($dir.'/ref.json', json_encode(['object' => ['sha' => RRG_BASE]]));
     file_put_contents($dir.'/merged.json', json_encode(['mergeCommit' => ['oid' => RRG_MERGE]]));
     file_put_contents($dir.'/commit.json', json_encode(['parents' => [['sha' => $o['parent'] ?? RRG_BASE]]]));
@@ -307,4 +308,140 @@ it('uses the same path allowlist as the release approval guard', function () {
         expect($mine)->toContain($re);
     }
     expect($guard)->toContain('!= *..*')->and($mine)->toContain('!= *..*');
+});
+
+// ---- PR #756 independent re-review (68o6) fixes ----
+
+it('commits both guard scripts as executable (H1) and invokes the child through bash', function () {
+    $out = Process::path(base_path())->run(['git', 'ls-files', '-s', '--', 'scripts/ops/release-reservation.sh', 'scripts/ops/auto-merge-guard.sh']);
+    $lines = array_filter(explode("\n", trim($out->output())));
+    expect($lines)->toHaveCount(2);
+    foreach ($lines as $l) {
+        expect($l)->toStartWith('100755 ');
+    }
+    expect(file_get_contents(base_path('scripts/ops/auto-merge-guard.sh')))->toContain('bash "$HERE/release-reservation.sh"');
+});
+
+it('works from a non-executable copy of the scripts (child called via bash)', function () {
+    $d = rrgDir();
+    rrgFixture($d);
+    mkdir($d.'/ops');
+    foreach (['auto-merge-guard.sh', 'release-reservation.sh'] as $f) {
+        copy(base_path('scripts/ops/'.$f), $d.'/ops/'.$f);
+        chmod($d.'/ops/'.$f, 0644);
+    }
+    $r = Process::path(base_path())->env(rrgEnv($d))->run(['bash', $d.'/ops/auto-merge-guard.sh', '--pr', '1', '--head-sha', RRG_SHA]);
+    expect($r->exitCode())->toBe(0)->and($r->output())->toContain('GO');
+});
+
+it('refuses renamed or copied files and unknown change types while reserved (M1)', function () {
+    $d = rrgDir();
+    rrgReserve($d);
+    foreach (['RENAMED', 'COPIED', 'CHANGED', null] as $t) {
+        $entry = ['path' => 'docs/deploy-vps.md'] + ($t === null ? [] : ['changeType' => $t]);
+        rrgFixture($d, ['rawfiles' => [$entry]]);
+        $r = rrgGuard($d);
+        expect($r->exitCode())->toBe(1, 'type '.var_export($t, true))->and($r->output())->toContain('RENAMED/COPIED');
+    }
+    rrgFixture($d, ['rawfiles' => [['path' => 'docs/a.md', 'changeType' => 'ADDED'], ['path' => 'docs/b.md', 'changeType' => 'DELETED']]]);
+    expect(rrgGuard($d)->exitCode())->toBe(0);
+    // without a reservation a rename does not matter
+    rrgRun('scripts/ops/release-reservation.sh', ['release', '--release-id', 'rel-one', '--cancel', '--reason', 'test cleanup only'], $d);
+    rrgFixture($d, ['rawfiles' => [['path' => 'docs/deploy-vps.md', 'changeType' => 'RENAMED']]]);
+    expect(rrgGuard($d)->exitCode())->toBe(0);
+});
+
+it('refuses paths with control characters (L1)', function () {
+    $d = rrgDir();
+    rrgReserve($d);
+    rrgFixture($d, ['files' => ["docs/a.md\ndocs/b.md"]]);
+    $r = rrgGuard($d);
+    expect($r->exitCode())->toBe(1)->and($r->output())->toContain('control characters');
+    file_put_contents($d.'/p', "docs/a.md\rapp/x\n");
+    $r2 = rrgRun('scripts/ops/release-reservation.sh', ['check-merge', '--paths-file', $d.'/p'], $d);
+    expect($r2->exitCode())->toBe(1)->and($r2->errorOutput())->toContain('control characters');
+});
+
+it('does not count a required check that passed in another workflow (L3)', function () {
+    $d = rrgDir();
+    $c = rrgChecks();
+    $c[1]['workflow'] = 'Some Other Workflow';
+    rrgFixture($d, ['checks' => $c]);
+    expect(rrgGuard($d)->output())->toContain('not from workflow');
+    $c[1]['workflow'] = null;
+    unset($c[1]['workflow']);
+    rrgFixture($d, ['checks' => $c]);
+    expect(rrgGuard($d)->exitCode())->toBe(1);
+});
+
+it('re-reads the checks under the lock before merging (L2)', function () {
+    $d = rrgDir();
+    rrgFixture($d);
+    $bad = rrgChecks();
+    $bad[1]['bucket'] = 'fail';
+    file_put_contents($d.'/checks.2.json', json_encode($bad));
+    $r = rrgGuard($d, ['--execute']);
+    expect($r->exitCode())->toBe(1)->and($r->output())->toContain('REFUSE');
+    expect(file_exists($d.'/merge.log'))->toBeFalse();
+});
+
+it('alerts when gh pr merge fails but the PR is merged, and refuses when it is not (L5)', function () {
+    $d = rrgDir();
+    rrgFixture($d);
+    touch($d.'/merge.fail');
+    file_put_contents($d.'/view.4.json', json_encode(['state' => 'MERGED']));
+    $r = rrgGuard($d, ['--execute']);
+    expect($r->exitCode())->toBe(3)->and($r->output())->toContain('POST-MERGE ALERT')->toContain('MERGED');
+
+    $d2 = rrgDir();
+    rrgFixture($d2);
+    touch($d2.'/merge.fail');
+    file_put_contents($d2.'/view.4.json', json_encode(['state' => 'OPEN']));
+    $r2 = rrgGuard($d2, ['--execute']);
+    expect($r2->exitCode())->toBe(1)->and($r2->output())->toContain('REFUSE: gh pr merge failed');
+});
+
+it('prints a verdict line when an option value is missing or on an unexpected failure (L6)', function () {
+    $d = rrgDir();
+    $r = rrgRun('scripts/ops/auto-merge-guard.sh', ['--pr'], $d);
+    expect($r->exitCode())->toBe(2)->and($r->output())->toContain('REFUSE: option --pr needs a value');
+    $r = rrgRun('scripts/ops/release-reservation.sh', ['reserve', '--release-id'], $d);
+    expect($r->exitCode())->not->toBe(0)->and($r->errorOutput())->toContain('REFUSE');
+    $r = rrgRun('scripts/ops/release-reservation.sh', ['check-merge', '--paths-file'], $d);
+    expect($r->errorOutput())->toContain('REFUSE');
+});
+
+it('rejects an option-like --paths-from-ref (L7)', function () {
+    $d = rrgDir();
+    rrgReserve($d);
+    $out = $d.'/pwned';
+    $r = rrgRun('scripts/ops/release-reservation.sh', ['check-merge', '--paths-from-ref', '--output='.$out], $d);
+    expect($r->exitCode())->toBe(2)->and($r->errorOutput())->toContain('not an option');
+    expect(file_exists($out))->toBeFalse();
+});
+
+it('refuses an unsafe state dir or lock file (L8)', function () {
+    $d = rrgDir();
+    rrgFixture($d);
+    // group/other-writable state dir
+    chmod($d.'/state', 0770);
+    $r = rrgRun('scripts/ops/release-reservation.sh', ['status'], $d);
+    expect($r->exitCode())->toBe(2)->and($r->errorOutput())->toContain('writable');
+    $g = rrgGuard($d, ['--execute']);
+    expect($g->exitCode())->toBe(1)->and($g->output())->toContain('writable');
+    chmod($d.'/state', 0700);
+    // symlinked lock file
+    file_put_contents($d.'/elsewhere', '');
+    symlink($d.'/elsewhere', $d.'/state/.lock');
+    $r = rrgRun('scripts/ops/release-reservation.sh', ['reserve', '--release-id', 'rel-sym', '--target-sha', RRG_SHA, '--not-after', rrgFuture()], $d);
+    expect($r->exitCode())->toBe(2)->and($r->errorOutput())->toContain('symlink');
+    unlink($d.'/state/.lock');
+    // symlinked state dir
+    $d2 = rrgDir();
+    rrgFixture($d2);
+    mkdir($d2.'/real', 0700);
+    rmdir($d2.'/state');
+    symlink($d2.'/real', $d2.'/state');
+    expect(rrgRun('scripts/ops/release-reservation.sh', ['check-merge', '--paths-file', '/dev/null'], $d2)->exitCode())->toBe(2);
+    expect(rrgGuard($d2, ['--execute'])->exitCode())->toBe(1);
 });
