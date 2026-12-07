@@ -1003,7 +1003,9 @@ it('decides the real-sandbox gate\'s drills like the orchestrator: dms_vm_decide
         ->and($gate)->toContain('[schema_owner]="$so" [default_acls]="$da" [defacl_only_roles]="$G_DO" [grant_only_roles]="$G_GO"')
         ->and($gate)->toContain('d="$(drill S-preshape "$FX/preshape.dump")"')
         ->and($gate)->toContain('d="$(drill S-postshape "$FX/postshape.dump")"')
-        ->and($gate)->toContain('d="$(drill S-canary "$FX/defacl-canary.dump" none 256 300 "$FX/preshape.dump")"');
+        ->and($gate)->toContain('d="$(drill S-canary "$FX/defacl-canary.dump" none 256 300 "$FX/preshape.dump")"')
+        // T9 (68ot LOW-B): G5b passes only on the signer's own reason, never on any refusal.
+        ->and($gate)->toContain('[ "${r#*refused}" != "$r" ] && [ "${r#*per_table_digest differs}" != "$r" ]');
 });
 
 it('expects the vm-boot gate to check contract 6 in V1-complete and to run V25 (preshape GO), V26 (postshape GO) and V28 (refused before any VM) under contract-3 manifests (R6-B6-REOPEN-1 T8)', function () {

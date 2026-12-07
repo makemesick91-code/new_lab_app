@@ -451,8 +451,11 @@ credentials or environment-file contents (CG-11).
 - Q-7: whether host-side tooling prunes `<rollback-backup-dir>`, or anything outside the repository deletes backups.
 - Q-8: whether production data fits the drill's 1024 MiB work-space cap (max(archive × 8, data × 4)). If not, the
   drill refuses every production archive until D6 limits change. That is an owner decision under R6-B6.
-- Q-9: whether pg_dump of the production schema emits TOC entry types outside the drill allowlist (for example a
-  `SCHEMA` or `DEFAULT ACL` entry after R6 changes schema ownership). Day 1 of §5 answers this.
+- Q-9 (answered, R6-B6-REOPEN-1): yes. pg_dump 16 emits `SCHEMA - public <owner>` whenever `public` is not owned by
+  `pg_database_owner` (before R6: the runtime; after R6: the owner role), and `DEFAULT ACL` entries for every
+  default-privilege row (production: the bootstrap superuser's TABLES and SEQUENCES grants to the runtime). The released
+  validator refused both (H-1). The reopening accepts exactly one SCHEMA public ownership entry and bounded DEFAULT ACL
+  entries (rule 250 #7). Any other form stays refused, and A23 lists every ground on R6-C1's three TOCs.
 - Q-10: transport and custody of archives from production to the isolated drill host.
 - Q-11: whether the drill orchestrator removes its staged copy on every exit path.
 - Q-12: whether anything alerts on a `failed` backup unit today.

@@ -2310,6 +2310,11 @@ return [
         // RSM custody line). Synthetic signed records; needs ssh-keygen only. Selected by the `RestoreDrill` token in
         // BOTH critical variants; declared so a rename cannot drop it.
         'tests/Feature/Foundation/RestoreDrillTocEvidenceTest.php',
+        // R6-B6-REOPEN-1 T8 (AC-23, SU-2 Option A): the guest's superuser-after-lock log check over synthetic logs, its
+        // wiring (server stopped before the check) and the frozen evidence keys; one real PostgreSQL 16 negative control
+        // skips where no PG 16 server binary exists. Selected by the `RestoreDrill` token in BOTH critical variants;
+        // declared so a rename cannot drop it.
+        'tests/Feature/Foundation/RestoreDrillSuperuserLogTest.php',
         // R6-B6 F3 (owner decision RECORD AND PIN): the signed Restore Environment Compatibility Contract, its
         // refusals, revocation, the exact/compatible/pinned classes checked before boot, the canonical environment
         // digest and the read-only production collector. Selected by the `RestoreDrill` token in BOTH critical

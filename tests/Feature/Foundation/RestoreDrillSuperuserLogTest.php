@@ -117,6 +117,7 @@ it('starts the guest cluster with log_connections, English messages and the fixe
     $code = rdsuInner();
     $lock = strpos($code, "<<< 'ALTER ROLE :\"r\" NOLOGIN;'");
     $mark = strpos($code, 'mark_log "$LOCK_MARK" || fail su_log_marker 30');
+    $stop = strrpos(substr($code, 0, (int) strpos($code, 'su2="$(su_log_check')), "\nstop_server\n");
 
     expect($code)->toContain('-c log_connections=on -c lc_messages=C -c "log_line_prefix=DMSLOG %p "')
         ->and($lock)->toBeInt()->and($mark)->toBeInt()->toBeGreaterThan($lock)
@@ -124,6 +125,11 @@ it('starts the guest cluster with log_connections, English messages and the fixe
         ->and($code)->toContain('-U "$RR" -d "$DB" <<< "DO \\$\\$BEGIN RAISE WARNING')
         ->and(strpos($code, 'mark_log "$END_MARK"'))->toBeInt()->toBeGreaterThan(strpos($code, 'fail superuser_lock 30'))
         ->and(strpos($code, 'su2="$(su_log_check'))->toBeInt()->toBeGreaterThan(strpos($code, 'mark_log "$END_MARK"'))
+        // T9 (68nn LOW-1): the server is stopped AFTER the end marker and BEFORE the check, and nothing restarts it in
+        // between, so the log the check reads is complete and no connection can follow the check.
+        ->and($stop)->toBeInt()->toBeGreaterThan(strpos($code, 'mark_log "$END_MARK"'))
+        ->and($stop)->toBeLessThan(strpos($code, 'su2="$(su_log_check'))
+        ->and(substr($code, $stop, strpos($code, 'su2="$(su_log_check') - $stop))->not->toContain('PGPID=$!')
         ->and(strpos($code, '[ "$su2" = ok ] || fail "$su2" 30'))->toBeInt()->toBeLessThan(strpos($code, 'emit "table_count=$tables"'))
         // no result key: nothing named su_after_lock is ever emitted as a fact
         ->and($code)->not->toContain('emit "su_after_lock')
