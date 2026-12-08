@@ -120,6 +120,24 @@ Nothing else is an exception. In particular:
   the removal and the restoration apply as above. A change that removes the token again is outside them. Proposed
   only: the owner's merge of this amendment is the decision (CG-22).
 
+  The AGG-CI aggregate merge gate of OD-MG-AGG-1 (`scripts/ci/aggregate-merge-gate.sh`) is **not** one of these
+  classes either. It appends exactly one job, `NSF Merge Gate`
+  (`tests/Fixtures/ci/od-mg-agg-1-merge-gate-job.yml.txt`, SHA-256
+  `ed10ccefc4d548d1d110d289c59e35617e2da38ebda9161b84bc4349ef7068ee`, byte for byte), which fails closed over the
+  gate jobs and runs no tests. It applies to the QFJ-CI file, giving
+  `c7be646234243410a425a0e4ebd77ce8e160b606821a056ee86e37471c964fa2`, and to its rollback target, giving
+  `c81e0c24082cf9d20bd4d1a6d6c5131c53cdb19cac6ade060f8fa4e658db7635`. Between those two the removal and the
+  restoration apply as above. A change that removes the job again is outside them. Adding it as a required check is a
+  separate later step. Proposed only: the owner's merge of this amendment is the decision (CG-22).
+
+  The judge `scripts/ci/aggregate-merge-gate.sh` is pinned with it, SHA-256
+  `2f5769cd8ce3e708db50064d8e651efa9b47d1d5e99f9d5f4d9f7968ba189dad` (any edit is a visible re-pin). Residual: on
+  `pull_request` the script and the workflow come from the PR, so a PR may edit the script, the test and this pin
+  together; branch protection and owner review of every `scripts/ci/` and workflow diff are the barrier. When the
+  check is made required it MUST be bound to the exact name `NSF Merge Gate` AND the GitHub Actions app
+  (`app_id` 15368) with strict (up-to-date) on, because a name-only match could be satisfied by another workflow
+  declaring the same name; a test asserts exactly one job in `.github/workflows/` carries that name.
+
 ## Registry
 
 ### `dms-biznet-first-production-deploy-infra-1-go`

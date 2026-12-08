@@ -1850,3 +1850,32 @@ jobs:
             android/daengtisia-clinic/app/build/test-results/testDebugUnitTest/*.xml
             android/daengtisia-clinic/app/build/reports/lint-results-debug.*
           retention-days: 30
+
+  # OD-MG-AGG-1 - single aggregate verdict over every required gate job (see
+  # scripts/ci/aggregate-merge-gate.sh). Makes no use of application code.
+  nsf_merge_gate:
+    name: NSF Merge Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: always()
+    needs:
+      - classify
+      - quality_gate
+      - critical_test_gate
+      - critical_test_gate_self_hosted
+      - selective_module_gate
+      - release_safety_gate
+      - nsf10_release_evidence_gate
+      - full_suite_gate
+      - android_clinic_app_gate
+    steps:
+      - name: Fetch the gate script only
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci
+          sparse-checkout-cone-mode: true
+          persist-credentials: false
+      - name: Aggregate verdict
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: bash scripts/ci/aggregate-merge-gate.sh
