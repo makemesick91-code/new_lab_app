@@ -34,6 +34,66 @@ outside the release guard's allowlist (`deploy/release-approvals/<id>.approval[.
 Docs-only PRs stay mergeable. The allowlist is duplicated from the guard on purpose (the guard is
 host-installed); a Pest test (`ReleaseReservationMergeGuardTest`) asserts both agree.
 
+## Central host backend (OD-MG-CENTRAL-HOST-1) — optional, OFF by default
+
+`DMS_RESERVATION_CENTRAL_HOST=<ssh destination of the rule-235 deploy operator key>`
+makes `release-reservation.sh` also hold the reservation on the production host,
+through three new entrypoint actions that run `scripts/ops/host-reservation.sh` as root:
+
+| Request (exact words) | Effect |
+|---|---|
+| `reservation-status` | read-only: `RESERVATION_STORE=OK`, one `RESERVATION …` line per reservation, `ACTIVE_RESERVATIONS=N` |
+| `reservation-reserve --release-id <id> --target-sha <40-hex> --base-sha <40-hex> --not-after <YYYYmmdd-HHMMSS UTC>` | acquire (at most one active reservation; ≤72h) |
+| `reservation-release --release-id <id> --deploy-id <YYYYmmdd-HHMMSS>` / `--cancel-code <superseded\|aborted\|expired\|install-verification\|other> --reason-commit <64-hex>` | release / cancel (creator key only) |
+
+- The gateway appends `--creator <sha256 of the authenticating public key>` from
+  `SSH_USER_AUTH` (requires `ExposeAuthInfo yes` for the operator account); the
+  caller cannot supply it. The operator account holds ONE key, so the creator
+  identifies that key, not a person.
+- Store: root 0700 directory, one file per active reservation, `released/`
+  history, append-only `audit.log`; writers hold `flock -x`, status `flock -s`.
+- An expired reservation stays active and blocks until released or cancelled.
+- Fail closed: missing/foreign/group-writable store, an unexpected entry or a
+  record that does not parse exactly → `RESERVATION_STORE=INCONSISTENT|UNAVAILABLE`,
+  exit 3, nothing written. On the client, an unreachable host, a non-zero exit or
+  any status line outside the documented format → REFUSE (check-merge exit 1).
+- `reserve` needs `--base-sha` when the host backend is on. A cancel sends only
+  a fixed code (`--reason-code`, default `other`) and a SALTED commitment
+  `sha256("dms-reason-v1:" salt ":" reason)` with a fresh 256-bit random salt.
+  The text and the salt are written only to the workstation's own
+  `reservations.log` (`CANCEL <id> reason_commit=… reason_salt=… reason=…`), so the
+  host record cannot be confirmed by guessing short reasons (68p2 N-2), yet the
+  owner of the workstation log can still prove which text it was. With the backend OFF,
+  `--base-sha` and `--reason-code` are unknown arguments, exactly as before.
+- Only the key that created a host reservation may release or cancel it (exit 6
+  otherwise). The host script accepts a reserve or creator release ONLY with the
+  provenance marker the dispatcher sets (`DMS_RESERVATION_VIA=operator-channel`
+  in its `env -i` environment); any other write is refused (exit 2). The marker
+  stops an administrator writing a creator-attributed line by mistake; it is not
+  a cryptographic guard against a deliberate root/sudo forgery (residual R2,
+  corroborate with the host's sudo log).
+- **Break-glass** for a lost key (68p2 N-1): the administrator, with their own
+  sudo, runs
+  `sudo bash /var/www/<app>/scripts/ops/host-reservation.sh release --release-id <id> (--deploy-id <stamp> | --cancel-code <code>) --break-glass`.
+  Omit `--reason-commit` (stored as `reason_commit=none`) and keep the reason in
+  your own record: never hash a reason yourself — an unsalted digest is exactly
+  what 68p2 N-2 removed.
+  It takes NO `--creator`, requires a named non-root `SUDO_USER`, and is audited
+  as `event=<RELEASE|CANCEL>_BREAK_GLASS … by=admin:<account> record_creator=<fp> break_glass=1`
+  (also `released_by=admin:<account>` in `released/`). It can never be sent
+  through the channel: the gateway, the dispatcher and the sudoers rule all
+  refuse the word. Corroborate with the host's sudo log.
+- The gateway reads the `SSH_USER_AUTH` file once: the path is lstat-ed, the
+  file opened, and every property (inode, type, owner, mode, size) and the
+  content are taken from the open descriptor; a path swapped in between is
+  refused (68p2 N-3).
+- A crash between the temp write and the rename leaves `.tmp-<id>` in the store,
+  which then reports INCONSISTENT (fail closed). Recovery (administrator, root):
+  inspect it, then `rm -- /var/lib/daengtisiams-release/reservations/.tmp-<id>`.
+- Unset the variable to return to the local-only reservation. The backend is
+  useful only after the host install described in the OD-MG-CENTRAL-HOST-1
+  production change contract (separately approved).
+
 ## Auto-merge guard — `scripts/ops/auto-merge-guard.sh`
 
     auto-merge-guard.sh --pr N --head-sha FULL_SHA [--execute]

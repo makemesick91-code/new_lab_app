@@ -124,12 +124,15 @@ function lpClassify(string $listing, int $isAdmin): array
 function lpOperatorCommands(): array
 {
     return [
-        LP_ENTRY.' ^(status|follow|trust-check|drift-check|sudo-policy-check|posture)$',
+        LP_ENTRY.' ^(status|follow|trust-check|drift-check|sudo-policy-check|posture|reservation-status)$',
         LP_ENTRY.' ^verify [0-9]{8}-[0-9]{6}$',
         LP_ENTRY.' ^start --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --approved-sha [0-9a-f]{40}$',
         // DMS-RELEASE-APPROVAL-DIRECT-1: store one owner-signed approval (stdin).
         LP_ENTRY.' ^submit-approval --release-id [a-z0-9][a-z0-9-][a-z0-9-]+$',
         LP_ENTRY.' ^check-approval --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --approved-sha [0-9a-f]{40}$',
+        // OD-MG-CENTRAL-HOST-1: the central release reservation; --creator is appended by the gateway.
+        LP_ENTRY.' ^reservation-reserve --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --target-sha [0-9a-f]{40} --base-sha [0-9a-f]{40} --not-after [0-9]{8}-[0-9]{6} --creator [0-9a-f]{64}$',
+        LP_ENTRY.' ^reservation-release --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ (--deploy-id [0-9]{8}-[0-9]{6}|--cancel-code (superseded|aborted|expired|install-verification|other) --reason-commit [0-9a-f]{64}) --creator [0-9a-f]{64}$',
     ];
 }
 
@@ -142,6 +145,7 @@ function lpAllowedRequests(): array
         'drift-check' => ['drift-check', 'drift-check'],
         'sudo-policy-check' => ['sudo-policy-check', 'sudo-policy-check'],
         'posture' => ['posture', 'posture'],
+        'reservation-status' => ['reservation-status', 'reservation-status'],
         'verify' => ['verify 20261115-063339', 'verify 20261115-063339'],
         'start' => ['start --release-id dms-deploy-privsep-phase-2 --approved-sha '.LP_SHA, 'start --release-id dms-deploy-privsep-phase-2 --approved-sha '.LP_SHA],
         'start, 80-character id' => ['start --release-id '.str_repeat('a', 80).' --approved-sha '.LP_SHA, 'start --release-id '.str_repeat('a', 80).' --approved-sha '.LP_SHA],
@@ -370,8 +374,10 @@ it('reads no environment but the SSH request and reaches no break-glass program'
     foreach (array_unique($vars[1]) as $var) {
         // SUDO_USER is set by sudo itself after env_reset; the dispatcher hands a
         // plain account name to the approval submission's receipt only
-        // (DMS-RELEASE-APPROVAL-DIRECT-1).
-        expect(str_starts_with($var, 'DMS_OPERATOR_') || in_array($var, ['SSH_ORIGINAL_COMMAND', 'BASH_SOURCE', 'SUDO_USER'], true))
+        // (DMS-RELEASE-APPROVAL-DIRECT-1). SSH_USER_AUTH is set by sshd
+        // (ExposeAuthInfo); the gateway reads it only to fingerprint the
+        // authenticating key of a reservation write (OD-MG-CENTRAL-HOST-1).
+        expect(str_starts_with($var, 'DMS_OPERATOR_') || in_array($var, ['SSH_ORIGINAL_COMMAND', 'SSH_USER_AUTH', 'BASH_SOURCE', 'SUDO_USER'], true))
             ->toBeTrue("reads \${$var}");
     }
     foreach (['rollback', 'restore', 'provision', 'bk2', 'allowed_signers', 'verify-transition'] as $word) {
@@ -395,6 +401,9 @@ it('maps each action to its one in-tree program', function () {
         'check-approval' => 'scripts/deploy-vps-runner.sh',
         'drift-check' => 'scripts/privsep-drift-check.sh', 'sudo-policy-check' => 'scripts/sudo-policy-check.sh',
         'posture' => 'scripts/production-posture.sh',
+        'reservation-status' => 'scripts/ops/host-reservation.sh',
+        'reservation-reserve' => 'scripts/ops/host-reservation.sh',
+        'reservation-release' => 'scripts/ops/host-reservation.sh',
     ] as $action => $program) {
         [, $out] = lpBash($src.' dms_operator_program '.$action);
         expect(trim($out))->toBe($program)->and(file_exists(base_path($program)))->toBeTrue();
@@ -453,10 +462,10 @@ it('renders an operator rule that parses, holds only the entrypoint and classifi
         ->and($rule)->toContain('opuser ALL=(root) NOPASSWD: ')
         ->and($rule)->not->toContain('SETENV')
         ->and($rule)->not->toMatch('/NOPASSWD:\s*ALL/')
-        ->and(substr_count($rule, LP_ENTRY.' ^'))->toBe(5);
+        ->and(substr_count($rule, LP_ENTRY.' ^'))->toBe(7);
 
     preg_match_all('#'.preg_quote(LP_ENTRY, '#').' (\^[^\n]*\$)#', $rule, $m);
-    expect($m[1])->toHaveCount(5);
+    expect($m[1])->toHaveCount(7);
     $commands = array_map(fn ($expr) => LP_ENTRY.' '.$expr, $m[1]);
     expect($commands)->toBe(lpOperatorCommands());
     [, $verdict] = lpClassify(lpListing('opuser', [['file' => '/etc/sudoers.d/20-dms-deploy-operator', 'runas' => 'root', 'options' => '!authenticate', 'commands' => $commands]], LP_OP_DEFAULTS), 0);
