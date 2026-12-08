@@ -130,6 +130,11 @@ it('fetches the drill image packages from the pinned, signed Ubuntu snapshot and
         ->and($code)->toContain('apt-get "${APT_SNAP[@]}" download "${PKGS[@]}"')
         ->and($code)->not->toContain('apt-get download "${PKGS[@]}"')
         ->and($code)->toContain("does not match the image's own package index")
+        // 68pc LOW-2: the private apt state replaces the host's sources, pins and trusted keys (each option asserted)
+        ->and($code)->toContain('-o "Dir::Etc::SourceList=$APTD/sources.list" -o "Dir::Etc::SourceParts=$APTD/sources.list.d"')
+        ->and($code)->toContain('-o "Dir::Etc::Preferences=$APTD/preferences" -o "Dir::Etc::PreferencesParts=$APTD/preferences.d"')
+        ->and($code)->toContain('-o "Dir::Etc::Trusted=$APTD/trusted.gpg" -o "Dir::Etc::TrustedParts=$APTD/trusted.gpg.d"')
+        ->and($code)->toContain('-o "Dir::State::Lists=$APTD/lists" -o "Dir::Cache=$APTD/cache"')
         ->and($code)->not->toMatch('/trusted=yes|allow-unauthenticated|AllowInsecureRepositories|AllowDowngradeToInsecureRepositories|Check-Valid-Until|allow-insecure/i');
 });
 

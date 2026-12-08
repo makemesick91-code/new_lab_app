@@ -554,9 +554,10 @@ it('refuses, before any VM, an archive extension the signed contract does not na
         ->and($orch)->not->toContain('[extension_allowlist]="${EXTENSIONS:-none}"')
         ->and($gate)->toContain('--manifest "$INBOX/manifest" "$INBOX/pgstat.dump")"; cp "$OUT/last.txt" "$OUT/V24.txt"')
         ->and($gate)->toContain("has V24 'which the signed environment contract does not name' && ! has V24 'VM boot' && recorded V24")
-        // R6-B6-REOPEN-1 T8: V25, V26 and V28 add three drills (17 -> 20 starts, 34 -> 40 records) and two clean_after V2x
-        ->and($gate)->toContain('[ "$starts" = 20 ] && [ "$NREC" = 40 ]')
-        ->and(substr_count($gate, 'clean_after V2'))->toBe(6);
+        // R6-B6-REOPEN-1 T8: V25, V26 and V28 add three drills (17 -> 20 starts, 34 -> 40 records) and two clean_after V2x;
+        // the final remediation (68pp) adds F-7, V27 and V29 (20 -> 23 starts, 40 -> 46 records) and two more clean_after V2x
+        ->and($gate)->toContain('[ "$starts" = 23 ] && [ "$NREC" = 46 ]')
+        ->and(substr_count($gate, 'clean_after V2'))->toBe(8);
 });
 
 it('records a refusal at every orchestrator stage: each stage the orchestrator sets is one the signer accepts (CI run 21)', function () {
@@ -1017,4 +1018,35 @@ it('expects the vm-boot gate to check contract 6 in V1-complete and to run V25 (
         ->and($gate)->toContain("has V25 '^Decision: GO ' && recorded V25 && [ \"\$(gofacts V25)\" = 0 ]")
         ->and($gate)->toContain("has V26 '^Decision: GO ' && recorded V26 && [ \"\$(gofacts V26)\" = 0 ]")
         ->and($gate)->toContain("[ \"\$rc\" = 2 ] && has V28 '^REFUSED: ' && ! has V28 'VM boot' && recorded V28");
+});
+
+it('expects the vm-boot gate to assert the evidence markers of V2, V10 and V11 and to run F-7, V27 (oversize, D6) and V29 (grant-only GO) (R6-B6-REOPEN-1, 68pp)', function () {
+    $gate = (string) file_get_contents(base_path('deploy/restore-drill-vm/ci/vm-boot-gate.sh'));
+    $pos = fn (string $needle): int => (int) strpos($gate, $needle);
+
+    // The record of each drill is the one its own transcript names, never the newest one in the store (68nn LOW-3).
+    expect($gate)->toContain('recof() { local n; n="$(sed -n \'s/^Evidence: RECORD \([0-9]\{6\}\) [0-9a-f]\{64\} witnessed.*/\1/p\' "$OUT/$1.txt" | tail -n 1)"; [ -n "$n" ] && sudo cat "/var/lib/dmsdrill-signer/store/${n}/record"; }')
+        ->and($gate)->toContain('local r e g; r="$(recof "$1")" || { echo 1; return; }')
+        ->and($gate)->not->toContain('ls -d /var/lib/dmsdrill-signer/store/[0-9]* | tail -n 1')
+        // markers: REFUSED at the stage, the three facts NOT_REACHED there, nothing asserted by a guest
+        ->and($gate)->toContain('[ "$(fld "$r" DECISION)" = "REFUSED:$2" ] && [ "$(fld "$r" EXPECTED)" = "toc_listing=NOT_REACHED:$2,owner_set=NOT_REACHED:$2,data_size=NOT_REACHED:$2" ]')
+        // values: the signer's own contract-6 pattern and the D6 verdict
+        ->and($gate)->toContain('[[ "$2" =~ $DMS_DRILL_EVIDENCE_EXPECTED_RE ]]')
+        ->and($gate)->toContain('recorded V2 && [ "$(markers V2 backup_integrity)" = 0 ]')
+        ->and($gate)->toContain('recorded V10 && [ "$(markers V10 archive_toc)" = 0 ]')
+        ->and($gate)->toContain('recorded V11 && [ "$(values V11 ABORTED:vm yes)" = 0 ]')
+        // F-7: the genuine digest, a copy with one byte changed; refused at backup_integrity with no facts
+        ->and($gate)->toContain('--manifest "$INBOX/manifest" "$INBOX/clean-tampered.dump")"; cp "$OUT/last.txt" "$OUT/F-7.txt"')
+        ->and($gate)->toContain('[ "$(sha "$W/clean-tampered.dump")" != "$(sha "$W/clean.dump")" ] && has F-7 \'DIGEST MISMATCH\' && ! has F-7 \'VM boot\' && recorded F-7 && [ "$(markers F-7 backup_integrity)" = 0 ]')
+        // V29: grant-only login, GO with toc_owners=equal and none missing
+        ->and($gate)->toContain('manifest "$W/manifest-grantee" ci-manifest-0009 "$W/env-contract" "app_runtime fixture_su app_reader" none fixture_su app_reader')
+        ->and($gate)->toContain('[ "$(gofacts V29)" = 0 ] && [ "$(dig "$g29" toc_owners)" = equal ] && [ "$(dig "$g29" toc_owners_missing)" = 0 ]')
+        // V27: generated within the inspection limit, refused at archive_size with d6_fits=no, no QEMU ever seen
+        ->and($gate)->toContain('if oversize && [ "$(stat -c %s "$W/oversize-d6.dump")" -le $((128 * 1024 * 1024)) ]; then OVERSIZE=ok; else OVERSIZE=failed; : > "$W/oversize-d6.dump"; fi')
+        ->and($gate)->toContain("-c \"INSERT INTO bulk SELECT g, repeat('x', 1000) FROM generate_series(1, 230000) g\"")
+        ->and($gate)->toContain('[ "$OVERSIZE" = ok ] && [ "$rc" = 2 ] && has V27 \'above the pilot limit\' && ! has V27 \'VM boot\' && recorded V27 && [ ! -s "$OUT/V27-qemu-sampler.txt" ]')
+        ->and($gate)->toContain('[ "$(values V27 REFUSED:archive_size no)" = 0 ] && [ "$(fld "$r27" GUEST_ASSERTED)" = none ] && [ "$(fld "$r27" BACKUP_SHA256)" = "$(sha "$W/oversize-d6.dump")" ]')
+        // the sampler is started before the drill and stopped after it
+        ->and($pos('S27=$!'))->toBeLessThan($pos('"$INBOX/oversize-d6.dump")"; cp "$OUT/last.txt" "$OUT/V27.txt"'))
+        ->and($pos('"$INBOX/oversize-d6.dump")"; cp "$OUT/last.txt" "$OUT/V27.txt"'))->toBeLessThan($pos('kill "$S27"'));
 });

@@ -352,3 +352,24 @@ it('keeps the record within its limits and writes contract 6 from the signer (IF
         ->and($code)->toContain('DMS_DRILL_EVIDENCE_EXPECTED | DMS_DRILL_EVIDENCE_GUEST_ASSERTED) [[ "$v" =~ ^[A-Za-z0-9_.:,=-]{1,1024}$ ]]')
         ->and($signer)->toContain('DMS_EVIDENCE_REQUEST[DMS_DRILL_EVIDENCE_EXPECTED]="$(dms_evidence_marker_list "$CLOSE_FORM")"');
 });
+
+it('refuses a tampered staged copy at backup_integrity, and its record may carry no TOC fact (F-7; 67b §5 rows 1 and 5)', function () {
+    $clean = base_path('tests/Fixtures/restore-drill/clean.dump');
+    $copy = tempArtifactFile('rdte-f7-');
+    $bytes = (string) file_get_contents($clean);
+    $bytes[strlen($bytes) - 2] = $bytes[strlen($bytes) - 2] === 'X' ? 'Y' : 'X';
+    file_put_contents($copy, $bytes);
+    $verify = new Process(['bash', '-c', '. "$LIB/restore-archive.sh"; dms_archive_verify_copy "$F" "$H"'], null, [
+        'LIB' => base_path('scripts/lib'), 'PATH' => getenv('PATH'), 'F' => $copy, 'H' => hash_file('sha256', $clean),
+    ]);
+    $verify->run();
+
+    expect(hash_file('sha256', $copy))->not->toBe(hash_file('sha256', $clean))
+        ->and($verify->getExitCode())->toBe(1)
+        ->and($verify->getOutput())->toContain('DIGEST MISMATCH')
+        // The stage map: a refusal at backup_integrity carries the three markers, never the values.
+        ->and(rdteSh('dms_evidence_fact_form REFUSED:backup_integrity')['out'])->toBe('NOT_REACHED:backup_integrity')
+        ->and(rdtePolicy(rdteRequest('REFUSED:backup_integrity', rdteMarkers('NOT_REACHED:backup_integrity')))['out'])->toBe('ALLOWED')
+        ->and(rdtePolicy(rdteRequest('REFUSED:backup_integrity', rdteFacts()))['out'])->toContain('is not the marker list NOT_REACHED:backup_integrity')
+        ->and(rdtePolicy(rdteRequest('REFUSED:backup_integrity', rdteFactsNoFit()))['out'])->toContain('is not the marker list NOT_REACHED:backup_integrity');
+});

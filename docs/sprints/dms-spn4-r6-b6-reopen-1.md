@@ -60,6 +60,8 @@ superuser in the isolated guest.
 | SU-2 (AC-23) | `scripts/restore-drill-sandbox-inner.sh` (guest-only superuser-after-lock log check, fail closed) | T8 `1a6e69e8` |
 | Gates | `deploy/restore-drill-vm/ci/real-sandbox-gate.sh`, `vm-boot-gate.sh`, `s-unit-env-gate.sh` | T8 `5e428d2f`, `4dae0e50`; contract-6 gate fix `2c147cef` carried; T9 G5b tightening |
 | Rule / docs / CI | rule 250 (pending reacceptance); runbook; design doc; transition plan Q-9; `config/ci_runner.php` | T9 |
+| Drill image packages (AC-43) | `scripts/restore-drill-vm-image.sh` (host-apt fetches the pinned packages from the signed Ubuntu snapshot) | `0cef2445` |
+| Final remediation (owner 68pp) | `vm-boot-gate.sh`: F-7 (tampered staged copy), V27 (oversize, D6, generated per run on a throwaway cluster), V29 (grant-only GO); V2, V10, V11 assert their signed record's markers or values; each check reads the record its own transcript names. Tests: F-7 unit case, gate static cases, AC-43 isolation options | T12 |
 
 `.claude/rules/deploy-infra.md` is deliberately not changed (owner decision). The validation-only gate workflow is not
 carried to this branch.
@@ -71,9 +73,10 @@ carried to this branch.
 | system-mode sandbox gate | run `47926272683` on `2c147cef`: pass=97 fail=0 limitation=2 (G0 identity separation and the S-unit-env row are LIMITs, never PASS); S-unit-env step 6/6 | PASS (on the validation head) |
 | real-unit runtime suites | run `47926272683`: 906 tests, 0 failures, 0 errors, **0 skipped**; SU-2 active | PASS (on the validation head) |
 | vm-boot gate (KVM) | run `47926272683`: pass=41 fail=0 limitation=0; image built in-run from the checked-out tree | PASS (on the validation head) |
-| Gates on the final code SHA | — | **NOT RUN** (see §10) |
-| Focused Pest (`RestoreDrill*`), local | T9 record in the evidence pack | recorded there |
-| NSF-R011 critical gate on the final SHA | — | NOT RUN (T10) |
+| Gates on `0cef2445` (T11) | run `48012090820` on its validation head (parent `0cef2445`, the workflow file only): vm-boot pass=41 fail=0; system pass=97 fail=0 limitation=2; S-unit-env 6/6; real-unit 907 tests, 0 skipped | PASS (superseded by T12) |
+| NSF-R011 critical gate on `0cef2445` (T10/T11) | PR run `48012051358`, merge ref: 14524 passed, 205 skipped, 0 failed | PASS (superseded by T12) |
+| Gates and required CI on the final T12 SHA | one genuine KVM gate run and the PR's required CI, recorded in the evidence pack (68pq) | see the pack; never inferred here |
+| Focused Pest (`RestoreDrill*`), local | T9 and T12 records in the evidence pack | recorded there |
 | CriticalGateSuiteCoverageTest | local, T9 | recorded in the evidence pack |
 | Full Suite | — | **NOT RUN (deferred)** |
 
@@ -123,8 +126,8 @@ Every other criterion stays as recorded in the register; nothing not run is PASS
 |---|---|---|
 | (1) changes + adversarial regression tests | §4, §6 | done locally |
 | (2) review pair, no open HIGH | §6 | no open HIGH |
-| (3) gates green on the exact final SHA, validation branch only | run `47926272683` ran on `2c147cef`; the final code SHA differs (T9 docs, G5b tightening, LOW-1 test, ci_runner entry) | **NOT RUN on the final SHA** |
-| (4) required CI green on the exact SHA | — | NOT RUN (T10) |
+| (3) gates green on the exact final SHA, validation branch only | T11 run `48012090820` on `0cef2445`; the T12 final SHA's single run is recorded in the evidence pack (68pq); the validation branch `validation/r6-b6-reopen-1-t11` accepted by the owner (68pp §2) | per the pack |
+| (4) required CI green on the exact SHA | PR CI on the T12 head, including the NSF Merge Gate, recorded in the pack | per the pack |
 | (5) merge approved by the owner | — | PENDING |
 | (6) owner's dated reacceptance decision (limitations + residuals re-attached) | — | **PENDING** |
 
