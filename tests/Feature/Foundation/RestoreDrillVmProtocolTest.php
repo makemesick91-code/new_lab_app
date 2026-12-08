@@ -1022,7 +1022,12 @@ it('expects the vm-boot gate to check contract 6 in V1-complete and to run V25 (
 
 it('expects the vm-boot gate to assert the evidence markers of V2, V10 and V11 and to run F-7, V27 (oversize, D6) and V29 (grant-only GO) (R6-B6-REOPEN-1, 68pp)', function () {
     $gate = (string) file_get_contents(base_path('deploy/restore-drill-vm/ci/vm-boot-gate.sh'));
-    $pos = fn (string $needle): int => (int) strpos($gate, $needle);
+    $pos = function (string $needle) use ($gate): int {
+        $at = strpos($gate, $needle);
+        expect($at)->not->toBeFalse($needle);
+
+        return (int) $at;
+    };
 
     // The record of each drill is the one its own transcript names, never the newest one in the store (68nn LOW-3).
     expect($gate)->toContain('recof() { local n; n="$(sed -n \'s/^Evidence: RECORD \([0-9]\{6\}\) [0-9a-f]\{64\} witnessed.*/\1/p\' "$OUT/$1.txt" | tail -n 1)"; [ -n "$n" ] && sudo cat "/var/lib/dmsdrill-signer/store/${n}/record"; }')
@@ -1046,6 +1051,10 @@ it('expects the vm-boot gate to assert the evidence markers of V2, V10 and V11 a
         ->and($gate)->toContain("-c \"INSERT INTO bulk SELECT g, repeat('x', 1000) FROM generate_series(1, 230000) g\"")
         ->and($gate)->toContain('[ "$OVERSIZE" = ok ] && [ "$rc" = 2 ] && has V27 \'above the pilot limit\' && ! has V27 \'VM boot\' && recorded V27 && [ ! -s "$OUT/V27-qemu-sampler.txt" ]')
         ->and($gate)->toContain('[ "$(values V27 REFUSED:archive_size no)" = 0 ] && [ "$(fld "$r27" GUEST_ASSERTED)" = none ] && [ "$(fld "$r27" BACKUP_SHA256)" = "$(sha "$W/oversize-d6.dump")" ]')
+        // the sampler's predicate, the generator's dump and its cleanup on every path
+        ->and($gate)->toContain('pgrep -u "$QEU" > /dev/null 2>&1 || [ -n "$(systemctl list-units --all --state=active,activating --plain --no-legend \'dmsqemu*\' 2> /dev/null)" ]; } && echo "qemu seen')
+        ->and($gate)->toContain('"$pg/pg_dump" -h "$s" -p 55433 -U app_runtime -d rd_oversize -Fc -f "$W/oversize-d6.dump"')
+        ->and($gate)->toContain('trap \'"$pg/pg_ctl" -s -D "$d" -m fast stop > /dev/null 2>&1; rm -rf -- "$d" "$s"; trap - RETURN\' RETURN')
         // the sampler is started before the drill and stopped after it
         ->and($pos('S27=$!'))->toBeLessThan($pos('"$INBOX/oversize-d6.dump")"; cp "$OUT/last.txt" "$OUT/V27.txt"'))
         ->and($pos('"$INBOX/oversize-d6.dump")"; cp "$OUT/last.txt" "$OUT/V27.txt"'))->toBeLessThan($pos('kill "$S27"'));

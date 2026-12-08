@@ -10,7 +10,7 @@
 #       and catalog shape equal the host's expectation
 #   V2-V5, V10  refusals before any VM (digest, tampered manifest, revoked manifest, plain SQL, extension), recorded;
 #       V2 and V10 also assert their signed record: REFUSED at their stage, the three TOC facts NOT_REACHED there
-#   F-7 a tampered staged copy (one byte changed, the genuine digest) is refused at backup_integrity, recorded, no facts
+#   F-7 a tampered backup (one byte changed) with its genuine digest is refused at backup_integrity, recorded, no facts
 #   V27 an archive whose uncompressed data does not fit D6 is refused at archive_size: no QEMU process or unit ever ran,
 #       and the signed record carries the three TOC facts with d6_fits=no;  V29 the grant-only shape restores GO, equal
 #   V6, V9  code-bearing archives fail in the VM (P5-1), recorded;  V11  an interrupted drill is ABORTED, recorded, its
@@ -106,7 +106,8 @@ cp "$W/manifest" "$W/manifest-tampered"; cp "$W/manifest.sig" "$W/manifest-tampe
 sed -i 's/^DMS_ROLE_MANIFEST_ROLES=.*/DMS_ROLE_MANIFEST_ROLES=app_runtime dms_owner intruder/' "$W/manifest-tampered"
 printf -- '--\n-- PostgreSQL database dump\n--\n\nSELECT 1;\n' > "$W/plain.sql"
 for f in clean bomb vanish ext arrnull pgstat preshape postshape defacl-fn preshape-grantee; do cp -- "$FX/$f.dump" "$W/$f.dump"; done
-# R6-B6-REOPEN-1 (F-7): a tampered staged copy of the clean archive: same size, one byte changed near the end.
+# R6-B6-REOPEN-1 (F-7): a tampered backup of the clean archive: same size, one byte changed near the end; the drill is
+# given the genuine digest, so its staged copy no longer matches it.
 cp -- "$W/clean.dump" "$W/clean-tampered.dump"
 printf 'X' | dd of="$W/clean-tampered.dump" bs=1 seek=$(( $(stat -c %s "$W/clean.dump") - 2 )) conv=notrunc status=none
 # R6-B6-REOPEN-1 (V27, 67b §6.2 oversize-d6): a SYNTHETIC archive within the 128 MiB inspection limit whose uncompressed
@@ -116,6 +117,8 @@ oversize() {
   local pg=/usr/lib/postgresql/16/bin d="$W/pgdata" s="$W/pgs" rc
   mkdir -m 0700 "$d" "$s" || return 1
   "$pg/initdb" -U fixture_su --auth=trust -D "$d" > "$W/initdb.log" 2>&1 || return 1
+  # The cluster is always stopped and removed, on every path after the start was attempted.
+  trap '"$pg/pg_ctl" -s -D "$d" -m fast stop > /dev/null 2>&1; rm -rf -- "$d" "$s"; trap - RETURN' RETURN
   "$pg/pg_ctl" -s -w -D "$d" -o "-k $s -c listen_addresses= -p 55433" -l "$W/pg.log" start || return 1
   oq() { "$pg/psql" -X -q -v ON_ERROR_STOP=1 -h "$s" -p 55433 "$@"; }
   oq -U fixture_su -d postgres -c 'CREATE ROLE app_runtime LOGIN' && oq -U fixture_su -d postgres -c 'CREATE ROLE dms_owner LOGIN' \
@@ -125,8 +128,6 @@ oversize() {
       -c "INSERT INTO bulk SELECT g, repeat('x', 1000) FROM generate_series(1, 230000) g" \
     && "$pg/pg_dump" -h "$s" -p 55433 -U app_runtime -d rd_oversize -Fc -f "$W/oversize-d6.dump"
   rc=$?
-  "$pg/pg_ctl" -s -D "$d" -m fast stop > /dev/null 2>&1
-  rm -rf -- "$d" "$s"
   return "$rc"
 }
 if oversize && [ "$(stat -c %s "$W/oversize-d6.dump")" -le $((128 * 1024 * 1024)) ]; then OVERSIZE=ok; else OVERSIZE=failed; : > "$W/oversize-d6.dump"; fi
@@ -229,7 +230,7 @@ clean_after V1
 rc="$(drill --expected-sha256 "$(printf 'a%.0s' {1..64})" --manifest "$INBOX/manifest" "$INBOX/clean.dump")"; cp "$OUT/last.txt" "$OUT/V2.txt"
 check V2 "a digest mismatch is refused before any VM boots, and recorded REFUSED:backup_integrity with the three facts NOT_REACHED there" "$([ "$rc" = 2 ] && has V2 'DIGEST MISMATCH' && ! has V2 'VM boot' && recorded V2 && [ "$(markers V2 backup_integrity)" = 0 ]; echo $?)" "exit=$rc"
 rc="$(drill --expected-sha256 "$(sha "$W/clean.dump")" --manifest "$INBOX/manifest" "$INBOX/clean-tampered.dump")"; cp "$OUT/last.txt" "$OUT/F-7.txt"
-check F-7 "a tampered staged copy (the genuine digest, one byte changed) is refused before any VM boots, recorded REFUSED:backup_integrity with no facts (67b §5 rows 1, 5)" "$([ "$rc" = 2 ] && [ "$(sha "$W/clean-tampered.dump")" != "$(sha "$W/clean.dump")" ] && has F-7 'DIGEST MISMATCH' && ! has F-7 'VM boot' && recorded F-7 && [ "$(markers F-7 backup_integrity)" = 0 ]; echo $?)" "exit=$rc"
+check F-7 "a tampered backup (one byte changed) with its genuine digest is refused before any VM boots, recorded REFUSED:backup_integrity with no facts (67b §5 rows 1, 5)" "$([ "$rc" = 2 ] && [ "$(sha "$W/clean-tampered.dump")" != "$(sha "$W/clean.dump")" ] && has F-7 'DIGEST MISMATCH' && ! has F-7 'VM boot' && recorded F-7 && [ "$(markers F-7 backup_integrity)" = 0 ]; echo $?)" "exit=$rc"
 rc="$(drill --expected-sha256 "$(sha "$W/clean.dump")" --manifest "$INBOX/manifest-tampered" "$INBOX/clean.dump")"; cp "$OUT/last.txt" "$OUT/V3.txt"
 check V3 "a tampered manifest is refused before any VM boots, and recorded" "$([ "$rc" = 2 ] && has V3 'signature does not verify' && recorded V3; echo $?)" "exit=$rc"
 echo "revoked ci-manifest-0099" | sudo install -o root -g root -m 0644 /dev/stdin /etc/dms-restore-drill/revocations
@@ -261,8 +262,9 @@ g29="$(fld "$(recof V29)" EXPECTED)"
 check V29 "the pre-split shape with a grant-only login restores GO in the VM with toc_owners=equal and none missing, recorded (P-8, D-5)" "$([ "$rc" = 0 ] && has V29 '^Decision: GO ' && recorded V29 && [ "$(gofacts V29)" = 0 ] && [ "$(dig "$g29" toc_owners)" = equal ] && [ "$(dig "$g29" toc_owners_missing)" = 0 ]; echo $?)" "exit=$rc toc_owners=$(dig "$g29" toc_owners) missing=$(dig "$g29" toc_owners_missing)"
 clean_after V29
 # V27 (F-5, D6): an archive whose uncompressed data does not fit is refused at archive_size; a sampler watches that no
-# QEMU process or unit is ever active during the drill (no input disk, no VM boot).
-( while :; do { pgrep -u "$QEU" > /dev/null 2>&1 || [ -n "$(systemctl list-units --plain --no-legend 'dmsqemu*' 2> /dev/null)" ]; } && echo "qemu seen $(date -u +%T)"; sleep 0.2; done ) > "$OUT/V27-qemu-sampler.txt" 2>&1 &
+# QEMU process or unit is ever active or activating during the drill (no input disk, no VM boot). The sampler sees
+# anything that lives at least one 0.2 s interval; the transcript and the refusal stage cover the rest.
+( while :; do { pgrep -u "$QEU" > /dev/null 2>&1 || [ -n "$(systemctl list-units --all --state=active,activating --plain --no-legend 'dmsqemu*' 2> /dev/null)" ]; } && echo "qemu seen $(date -u +%T)"; sleep 0.2; done ) > "$OUT/V27-qemu-sampler.txt" 2>&1 &
 S27=$!
 rc="$(drill --expected-sha256 "$(sha "$W/oversize-d6.dump")" --manifest "$INBOX/manifest" "$INBOX/oversize-d6.dump")"; cp "$OUT/last.txt" "$OUT/V27.txt"
 kill "$S27" 2> /dev/null; wait "$S27" 2> /dev/null
