@@ -81,7 +81,7 @@ dms_sudo_operator_expressions() {
     '^submit-approval --release-id [a-z0-9][a-z0-9-][a-z0-9-]+$' \
     '^check-approval --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --approved-sha [0-9a-f]{40}$' \
     '^reservation-reserve --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --target-sha [0-9a-f]{40} --base-sha [0-9a-f]{40} --not-after [0-9]{8}-[0-9]{6} --creator [0-9a-f]{64}$' \
-    '^reservation-release --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ (--deploy-id [0-9]{8}-[0-9]{6}|--cancel-code (superseded|aborted|expired|install-verification|other) --reason-sha256 [0-9a-f]{64}) --creator [0-9a-f]{64}$'
+    '^reservation-release --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ (--deploy-id [0-9]{8}-[0-9]{6}|--cancel-code (superseded|aborted|expired|install-verification|other) --reason-commit [0-9a-f]{64}) --creator [0-9a-f]{64}$'
 }
 
 # The PATH the operator's sudo runs the entrypoint with (rendered secure_path).

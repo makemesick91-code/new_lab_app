@@ -132,7 +132,7 @@ function lpOperatorCommands(): array
         LP_ENTRY.' ^check-approval --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --approved-sha [0-9a-f]{40}$',
         // OD-MG-CENTRAL-HOST-1: the central release reservation; --creator is appended by the gateway.
         LP_ENTRY.' ^reservation-reserve --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --target-sha [0-9a-f]{40} --base-sha [0-9a-f]{40} --not-after [0-9]{8}-[0-9]{6} --creator [0-9a-f]{64}$',
-        LP_ENTRY.' ^reservation-release --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ (--deploy-id [0-9]{8}-[0-9]{6}|--cancel-code (superseded|aborted|expired|install-verification|other) --reason-sha256 [0-9a-f]{64}) --creator [0-9a-f]{64}$',
+        LP_ENTRY.' ^reservation-release --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ (--deploy-id [0-9]{8}-[0-9]{6}|--cancel-code (superseded|aborted|expired|install-verification|other) --reason-commit [0-9a-f]{64}) --creator [0-9a-f]{64}$',
     ];
 }
 

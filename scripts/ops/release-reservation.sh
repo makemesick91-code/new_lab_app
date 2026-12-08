@@ -34,7 +34,9 @@
 # active reservation at a time, flock-serialised, attributed to the SSH key.
 # reserve then also needs --base-sha; a cancel may name --reason-code
 # (superseded|aborted|expired|install-verification|other, default other). The
-# host receives only that code and the SHA-256 of --reason, never the text.
+# host receives only that code and a SALTED commitment to --reason,
+# sha256("dms-reason-v1:" salt ":" text), never the text; the fresh random salt
+# is written with the text to this workstation's own log only (68p2 N-2).
 # With the host backend OFF, --base-sha and --reason-code are unknown arguments
 # exactly as before. status / check-merge read the union of
 # the local and host reservations; an unreachable host, a non-zero exit or any
@@ -139,13 +141,30 @@ host_status() {
 }
 host_ids() { printf '%s' "$HOST_IDS"; }
 iso_stamp() { date -u -d "@$1" +%Y%m%d-%H%M%S; }
-reason_sha256() { local h; h="$(printf '%s' "$1" | sha256sum)" || return 1; printf '%s' "${h%% *}"; }
+# reason_salt — 256 fresh random bits, lowercase hex; never leaves this machine.
+reason_salt() {
+  local s; s="$(head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n')" || return 1
+  [[ "$s" =~ ^[0-9a-f]{64}$ ]] || return 1; printf '%s' "$s"
+}
+# reason_commit <salt> <text> — what the host stores in place of the text.
+reason_commit() { local h; h="$(printf 'dms-reason-v1:%s:%s' "$1" "$2" | sha256sum)" || return 1; printf '%s' "${h%% *}"; }
+
+# cancel_log — the workstation's CANCEL line. With the host backend on it also
+# carries the salt and commitment, so it can be matched to (and checked against)
+# the host's reason_commit; the base (local-only) line is unchanged.
+cancel_logged=0
+cancel_log() {
+  ensure_dir
+  printf '%s CANCEL %s %sreason=%s\n' "$(date -u +%FT%TZ)" "$release_id" \
+    "${digest:+reason_commit=$digest reason_salt=$salt }" "${reason//$'\n'/ }" >> "$LOG"
+  cancel_logged=1
+}
 
 all_ids() { { local_ids; central_ids || return 1; host_ids; } | sort -u; }
 
 val() { [ "$#" -ge 2 ] || return 1; printf '%s' "$2"; }  # no die here: a subshell die + the parent trap would print two REFUSE lines
 cmd="${1:-}"; shift || true
-release_id=""; target_sha=""; base_sha=""; reason_code=""; not_after=""; deploy_id=""; cancel=0; reason=""; pr=""; ref=""; pfile=""
+release_id=""; target_sha=""; base_sha=""; reason_code=""; salt=""; digest=""; not_after=""; deploy_id=""; cancel=0; reason=""; pr=""; ref=""; pfile=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --release-id) release_id="$(val "$@")" || die "option $1 needs a value"; shift 2 ;;
@@ -216,12 +235,16 @@ case "$cmd" in
         code="${reason_code:-other}"
         [[ "$code" =~ ^(superseded|aborted|expired|install-verification|other)$ ]] \
           || die "--reason-code must be superseded|aborted|expired|install-verification|other"
-        digest="$(reason_sha256 "$reason")" || die "sha256sum is required"
-        host_call reservation-release --release-id "$release_id" --cancel-code "$code" --reason-sha256 "$digest"
+        salt="$(reason_salt)" || die "cannot draw a random salt from /dev/urandom"
+        digest="$(reason_commit "$salt" "$reason")" || die "sha256sum is required"
+        host_call reservation-release --release-id "$release_id" --cancel-code "$code" --reason-commit "$digest"
       fi
       case "$HOST_RC" in
-        0) [[ "$HOST_OUT" == "RELEASED $release_id "* ]] || die "central host answered unexpectedly"; found=1 ;;
-        5) ;;
+        0) [[ "$HOST_OUT" == "RELEASED $release_id "* ]] || die "central host answered unexpectedly"; found=1
+           # Record the salt with the text NOW: the host has committed, so a
+           # later local failure must not lose what makes its record checkable.
+           [ "$cancel" -eq 0 ] || cancel_log ;;
+        5) salt=""; digest="" ;;  # nothing was committed on the host: log no commitment
         6) die "the central reservation was created by another key; only its creator may release it" ;;
         *) die "central host refused or unreachable (rc=$HOST_RC): ${HOST_ERR:-no answer}" ;;
       esac
@@ -235,7 +258,7 @@ case "$cmd" in
     fi
     [ "$found" -eq 1 ] || die "no active reservation $release_id"
     rm -f -- "$f"
-    if [ "$cancel" -eq 1 ]; then printf '%s CANCEL %s reason=%s\n' "$(date -u +%FT%TZ)" "$release_id" "${reason//$'\n'/ }" >> "$LOG"; fi
+    [ "$cancel" -eq 0 ] || [ "$cancel_logged" -eq 1 ] || cancel_log
     log "RELEASE $release_id $why"
     echo "RELEASED $release_id ($why)"
     ;;

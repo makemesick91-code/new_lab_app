@@ -11,8 +11,8 @@
 #           --not-after <YYYYmmdd-HHMMSS, UTC> --creator <64-hex>
 #   release --release-id <id> (--deploy-id <YYYYmmdd-HHMMSS>
 #           | --cancel-code <superseded|aborted|expired|install-verification|other>
-#             --reason-sha256 <64-hex>)
-#           --creator <64-hex>
+#             --reason-commit <64-hex>)
+#           (--creator <64-hex> | --break-glass)
 #
 # --creator is never typed by the caller: the entrypoint's SSH gateway derives
 # it from the public key sshd authenticated (ExposeAuthInfo / SSH_USER_AUTH) and
@@ -27,11 +27,30 @@
 # still blocks until it is released with a deploy id or a reasoned cancel.
 #
 # No free text ever reaches the host (68or M-1): a cancel carries a fixed code
-# and the SHA-256 of the operator's reason; the text stays on the operator's
-# workstation. A release or cancel must come from the SAME key that created the
-# reservation (68or L-4, exit 6 otherwise). Break-glass for a lost key: the
-# administrator, as root on the host, runs this script with the record's own
-# creator (shown by `status`) — an audited, deliberate act outside the channel.
+# and a SALTED commitment to the operator's reason, sha256("dms-reason-v1:" salt
+# ":" text) with a fresh 256-bit salt that stays, with the text, in the
+# workstation's own log (68p2 N-2: an unsalted digest of short text could be
+# confirmed by guessing; without the salt it cannot). A release or cancel must
+# come from the SAME key that created the reservation (68or L-4, exit 6 otherwise).
+#
+# Provenance (68p2 N-1). A reserve or a creator release is accepted only when it
+# arrives through the operator channel: the dispatcher sets the fixed marker
+# DMS_RESERVATION_VIA=operator-channel in the otherwise empty environment it runs
+# this script with. Anything else that writes is the administrator acting
+# directly, and that is ONLY the break-glass release:
+#   sudo <this script> release --release-id <id> (--deploy-id ... | --cancel-code ...
+#        --reason-commit ...) --break-glass
+# (--reason-commit is OPTIONAL here and should be omitted: never hash a reason
+# yourself, an unsalted digest is what 68p2 N-2 removed; it is stored as
+# reason_commit=none), which takes no --creator (it overrides the binding),
+# names the real actor from
+# the SUDO_USER sudo sets, and is audited as <EVENT>_BREAK_GLASS with
+# by=admin:<account> and the record's creator kept as record_creator=. An
+# administrator can therefore no longer write a line that reads as the creator's
+# own release by mistake. The marker is a plain environment variable: it stops
+# the accidental case, not a deliberate root/sudo forgery (e.g. `sudo VAR=… …`
+# under an ALL rule) — that remains residual R2; the host's sudo log is the
+# corroborating record.
 #
 # Fail closed: a missing, symlinked, foreign-owned or group/other-writable store,
 # an unexpected entry, or a record that does not parse exactly is reported as
@@ -52,6 +71,8 @@ readonly RE_FP='^[0-9a-f]{64}$'
 readonly RE_STAMP='^[0-9]{8}-[0-9]{6}$'
 readonly RE_ISO='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
 readonly RE_CANCEL_CODE='^(superseded|aborted|expired|install-verification|other)$'
+readonly RE_ACCOUNT='^[a-z_][a-z0-9_-]{0,31}$'
+readonly VIA_CHANNEL=operator-channel
 readonly MAX_AHEAD=259200     # 72h, the release approval's maximum validity
 readonly CLOCK_SKEW=300
 
@@ -175,7 +196,7 @@ audit() { # audit <fields...> — one line, appended
 
 # ── arguments ────────────────────────────────────────────────────────────────
 cmd="${1:-}"; [ "$#" -gt 0 ] && shift
-release_id=""; target_sha=""; base_sha=""; not_after=""; creator=""; deploy_id=""; code=""; digest=""
+release_id=""; target_sha=""; base_sha=""; not_after=""; creator=""; deploy_id=""; code=""; digest=""; break_glass=0
 have() { [ "$#" -ge 2 ] || refuse "option $1 needs a value"; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -186,14 +207,30 @@ while [ "$#" -gt 0 ]; do
     --creator) have "$@"; [ -z "$creator" ] || refuse "duplicate $1"; creator="$2"; shift 2 ;;
     --deploy-id) have "$@"; [ -z "$deploy_id" ] || refuse "duplicate $1"; deploy_id="$2"; shift 2 ;;
     --cancel-code) have "$@"; [ -z "$code" ] || refuse "duplicate $1"; code="$2"; shift 2 ;;
-    --reason-sha256) have "$@"; [ -z "$digest" ] || refuse "duplicate $1"; digest="$2"; shift 2 ;;
+    --reason-commit) have "$@"; [ -z "$digest" ] || refuse "duplicate $1"; digest="$2"; shift 2 ;;
+    --break-glass) [ "$break_glass" -eq 0 ] || refuse "duplicate $1"; break_glass=1; shift ;;
     *) refuse "unknown argument" ;;
   esac
 done
 
+# provenance — who is writing (68p2 N-1). Read only for the two writes.
+via="${DMS_RESERVATION_VIA:-}"
+actor=""
+if [ "$break_glass" -eq 1 ]; then
+  [ "$cmd" = release ] || refuse "--break-glass is only valid for release"
+  [ -z "$via" ] || refuse "--break-glass is an administrator action and never comes through the operator channel"
+  [ -z "$creator" ] || refuse "--break-glass overrides the creator binding; do not pass --creator"
+  actor="${SUDO_USER:-}"
+  [[ "$actor" =~ $RE_ACCOUNT ]] && [ "$actor" != root ] \
+    || refuse "--break-glass must be run through sudo by a named administrator account (SUDO_USER)"
+elif [ "$cmd" = reserve ] || [ "$cmd" = release ]; then
+  [ "$via" = "$VIA_CHANNEL" ] \
+    || refuse "reservations are written only through the operator channel; an administrator releases with --break-glass"
+fi
+
 case "$cmd" in
   status)
-    [ -z "$release_id$target_sha$base_sha$not_after$creator$deploy_id$code$digest" ] || refuse "status takes no arguments"
+    [ -z "$release_id$target_sha$base_sha$not_after$creator$deploy_id$code$digest" ] && [ "$break_glass" -eq 0 ] || refuse "status takes no arguments"
     check_store; take_lock -s
     scan
     now="$(date -u +%s)"; n=0; lines=""
@@ -232,7 +269,7 @@ case "$cmd" in
       "$release_id" "$target_sha" "$base_sha" "$na_iso" "$created" "$creator" >"$tmp" || unavailable "cannot write the record"
     mv -T -- "$tmp" "$STORE/${release_id}.reservation" || unavailable "cannot commit the record"
     trap - EXIT
-    if ! audit "event=RESERVE id=${release_id} target_sha=${target_sha} base_sha=${base_sha} not_after=${na_iso} creator=${creator}"; then
+    if ! audit "event=RESERVE id=${release_id} target_sha=${target_sha} base_sha=${base_sha} not_after=${na_iso} creator=${creator} via=${VIA_CHANNEL}"; then
       rm -f -- "$STORE/${release_id}.reservation"
       unavailable "audit log not writable; reservation withdrawn"
     fi
@@ -241,7 +278,7 @@ case "$cmd" in
 
   release)
     [[ "$release_id" =~ $RE_ID ]] || refuse "--release-id must match ${RE_ID}"
-    [[ "$creator" =~ $RE_FP ]] || refuse "--creator must be a 64-hex key fingerprint"
+    [ "$break_glass" -eq 1 ] || [[ "$creator" =~ $RE_FP ]] || refuse "--creator must be a 64-hex key fingerprint"
     [ -z "$target_sha$base_sha$not_after" ] || refuse "release takes no reserve arguments"
     if [ -n "$deploy_id" ]; then
       [ -z "$code$digest" ] || refuse "use either --deploy-id or a cancel, not both"
@@ -249,25 +286,36 @@ case "$cmd" in
       event=RELEASE; why="deploy=${deploy_id}"
     elif [ -n "$code$digest" ]; then
       [[ "$code" =~ $RE_CANCEL_CODE ]] || refuse "--cancel-code must be superseded|aborted|expired|install-verification|other"
-      [[ "$digest" =~ $RE_FP ]] || refuse "--reason-sha256 must be the 64-hex SHA-256 of the reason"
-      event=CANCEL; why="code=${code} reason_sha256=${digest}"
+      if [ "$break_glass" -eq 1 ] && [ -z "$digest" ]; then
+        # A break-glass cancel needs no commitment: the administrator keeps the
+        # reason in their own record, and must never hash it here unsalted.
+        digest=none
+      else
+        [[ "$digest" =~ $RE_FP ]] || refuse "--reason-commit must be the 64-hex salted commitment to the reason"
+      fi
+      event=CANCEL; why="code=${code} reason_commit=${digest}"
     else
-      refuse "release needs --deploy-id or --cancel-code with --reason-sha256"
+      refuse "release needs --deploy-id or --cancel-code with --reason-commit"
     fi
     check_store; take_lock -x
     scan
     f="$STORE/${release_id}.reservation"
     [ -e "$f" ] || refuse "no active reservation ${release_id}" 5
     parse_record "$f" || inconsistent "record ${release_id} does not parse"
-    [ "${REC[creator]}" = "$creator" ] || refuse "reservation ${release_id} was created by another key; only its creator may release it" 6
+    if [ "$break_glass" -eq 1 ]; then
+      event="${event}_BREAK_GLASS"; by="admin:${actor}"; extra="record_creator=${REC[creator]} break_glass=1"
+    else
+      [ "${REC[creator]}" = "$creator" ] || refuse "reservation ${release_id} was created by another key; only its creator may release it" 6
+      by="$creator"; extra="via=${VIA_CHANNEL}"
+    fi
     if [ ! -e "$STORE/released" ] && [ ! -L "$STORE/released" ]; then mkdir -m 700 -- "$STORE/released"; fi
     private_node "$STORE/released" d || inconsistent "released/ symlinked, foreign-owned or not private"
     stamp="$(date -u +%Y%m%dT%H%M%SZ)"
     dest="$STORE/released/${release_id}--${stamp}.reservation"
     [ ! -e "$dest" ] || refuse "a release of ${release_id} was recorded this second; retry" 4
-    { cat -- "$f"; printf 'released_at=%s\nreleased_by=%s\n%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$creator" "$why"; } >"$dest" \
+    { cat -- "$f"; printf 'released_at=%s\nreleased_by=%s\n%s\n%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$by" "$why" "$extra"; } >"$dest" \
       || unavailable "cannot write the released record"
-    audit "event=${event} id=${release_id} target_sha=${REC[target_sha]} ${why} by=${creator}" \
+    audit "event=${event} id=${release_id} target_sha=${REC[target_sha]} ${why} by=${by} ${extra}" \
       || { rm -f -- "$dest"; unavailable "audit log not writable; nothing released"; }
     rm -f -- "$f"
     out "RELEASED ${release_id} (${why})"

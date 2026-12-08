@@ -29,7 +29,7 @@
 #       posture                                             scripts/production-posture.sh (read-only)
 #       reservation-status                                  scripts/ops/host-reservation.sh status (read-only)
 #       reservation-reserve --release-id <id> --target-sha <40-hex> --base-sha <40-hex> --not-after <YYYYmmdd-HHMMSS>
-#       reservation-release --release-id <id> (--deploy-id <YYYYmmdd-HHMMSS> | --cancel-code <code> --reason-sha256 <64-hex>)
+#       reservation-release --release-id <id> (--deploy-id <YYYYmmdd-HHMMSS> | --cancel-code <code> --reason-commit <64-hex>)
 #                                                           the central release reservation (OD-MG-CENTRAL-HOST-1);
 #                                                           the gateway appends --creator <64-hex>, the SHA-256 of the
 #                                                           public key sshd authenticated (SSH_USER_AUTH), which the
@@ -87,7 +87,7 @@ usage (through the deploy operator's SSH key):
   drift-check | sudo-policy-check | posture
   reservation-status
   reservation-reserve --release-id <id> --target-sha <40-hex> --base-sha <40-hex> --not-after <YYYYmmdd-HHMMSS>
-  reservation-release --release-id <id> (--deploy-id <YYYYmmdd-HHMMSS> | --cancel-code <superseded|aborted|expired|install-verification|other> --reason-sha256 <64-hex>)
+  reservation-release --release-id <id> (--deploy-id <YYYYmmdd-HHMMSS> | --cancel-code <superseded|aborted|expired|install-verification|other> --reason-commit <64-hex>)
 USAGE
 }
 
@@ -106,7 +106,7 @@ dms_operator_validate_reservation() {
       [ "$2" = "--release-id" ] && [[ "$3" =~ $DMS_OPERATOR_RE_RELEASE ]] \
         && { { [ "$#" -eq 5 ] && [ "$4" = "--deploy-id" ] && [[ "$5" =~ $DMS_OPERATOR_RE_DEPLOY_ID ]]; } \
           || { [ "$#" -eq 7 ] && [ "$4" = "--cancel-code" ] && [[ "$5" =~ $DMS_OPERATOR_RE_CANCEL_CODE ]] \
-            && [ "$6" = "--reason-sha256" ] && [[ "$7" =~ $DMS_OPERATOR_RE_KEY_FP ]]; }; }
+            && [ "$6" = "--reason-commit" ] && [[ "$7" =~ $DMS_OPERATOR_RE_KEY_FP ]]; }; }
       ;;
     *)
       return 1
@@ -177,30 +177,43 @@ dms_operator_split() {
 # -E sha256` prints in base64. Refuses unless the file holds exactly one
 # publickey line and nothing else, so a session authenticated any other way
 # (or a missing file) can never write a reservation.
-dms_operator_key_fingerprint() {
-  local file="${SSH_USER_AUTH:-}" line method keytype blob extra count=0 fp=""
-  local LC_ALL=C
-  [ -n "$file" ] && [ -f "$file" ] && [ ! -L "$file" ] || return 1
+#
+# 68p2 N-3: the file is opened ONCE and every property is checked on the open
+# descriptor (fstat through /dev/fd), and the content is read from that same
+# descriptor. The path is only lstat-ed first so a symlink is refused and the
+# opened inode must be the inode that was lstat-ed: a path swapped between the
+# check and the open is refused instead of read. Runs in a subshell so the
+# descriptor never outlives the function.
+dms_operator_key_fingerprint() (
+  file="${SSH_USER_AUTH:-}"; count=0; fp=""
+  LC_ALL=C
+  [ -n "$file" ] || exit 1
+  # lstat (no -L): the path itself, never what a symlink points at.
+  lst="$(stat -c '%d:%i|%F' -- "$file" 2>/dev/null)" || exit 1
+  [ "${lst#*|}" = "regular file" ] || exit 1
+  { exec 3<"$file"; } 2>/dev/null || exit 1
+  # fstat of the open descriptor: this is the object that will be read.
+  fst="$(stat -L -c '%d:%i|%F|%u|%a|%s' -- /dev/fd/3 2>/dev/null)" || exit 1
+  IFS='|' read -r ino kind uid mode size <<< "$fst"
+  [ "$ino" = "${lst%%|*}" ] && [ "$kind" = "regular file" ] || exit 1
   # 68or L-2: the file sshd wrote — owned by root or this account, writable by nobody else.
-  local st; st="$(stat -c '%u %a %s' -- "$file" 2>/dev/null)" || return 1
-  read -r -a st <<< "$st"
-  { [ "${st[0]}" = 0 ] || [ "${st[0]}" = "$(id -u)" ]; } || return 1
-  [ $(( 8#${st[1]} & 8#022 )) -eq 0 ] || return 1
-  [ "${st[2]}" -le 16384 ] || return 1
-  while IFS= read -r line || [ -n "$line" ]; do
+  { [ "$uid" = 0 ] || [ "$uid" = "$(id -u)" ]; } || exit 1
+  [ $(( 8#$mode & 8#022 )) -eq 0 ] || exit 1
+  [ "$size" -le 16384 ] || exit 1
+  while IFS= read -r -u 3 line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
     count=$((count + 1))
-    [ "$count" -eq 1 ] || return 1
+    [ "$count" -eq 1 ] || exit 1
     read -r method keytype blob extra <<< "$line"
-    [ "$method" = "publickey" ] && [ -z "${extra:-}" ] || return 1
-    [[ "$keytype" =~ ^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)$ ]] || return 1
-    [[ "$blob" =~ ^[A-Za-z0-9+/]{16,8192}={0,2}$ ]] || return 1
-    fp="$(printf '%s' "$blob" | base64 -d 2>/dev/null | sha256sum)" || return 1
+    [ "$method" = "publickey" ] && [ -z "${extra:-}" ] || exit 1
+    [[ "$keytype" =~ ^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)$ ]] || exit 1
+    [[ "$blob" =~ ^[A-Za-z0-9+/]{16,8192}={0,2}$ ]] || exit 1
+    fp="$(printf '%s' "$blob" | base64 -d 2>/dev/null | sha256sum)" || exit 1
     fp="${fp%% *}"
-  done < "$file"
-  [ "$count" -eq 1 ] && [[ "$fp" =~ $DMS_OPERATOR_RE_KEY_FP ]] || return 1
+  done
+  [ "$count" -eq 1 ] && [[ "$fp" =~ $DMS_OPERATOR_RE_KEY_FP ]] || exit 1
   printf '%s' "$fp"
-}
+)
 
 # dms_operator_trusted_node <trusted uid> <path> — the path is not a symlink, is
 # owned by <trusted uid> and is not writable by group or others.
@@ -381,16 +394,20 @@ dms_operator_dispatch() {
   # on, for the submission receipt.
   local submitter="${SUDO_USER:-}"
   local -a submission=()
+  # 68p2 N-1: the reservation store accepts a creator write only with this fixed
+  # provenance marker, set in normal operation only by this dispatcher's empty
+  # environment (a deliberate root/sudo forgery remains residual R2).
+  local -a via=()
   [[ "$submitter" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || submitter="unknown"
   case "$action" in
     drift-check|sudo-policy-check|posture) set -- ;;
     reservation-status) set -- status ;;
-    reservation-reserve|reservation-release) set -- "${1#reservation-}" "${@:2}" ;;
+    reservation-reserve|reservation-release) set -- "${1#reservation-}" "${@:2}"; via=("DMS_RESERVATION_VIA=operator-channel") ;;
     submit-approval) shift; submission=("SUDO_USER=${submitter}") ;;
   esac
   cd "$DMS_OPERATOR_APP_DIR"
   exec /usr/bin/env -i PATH="$DMS_OPERATOR_SAFE_PATH" HOME=/root USER=root LOGNAME=root SHELL=/usr/bin/bash \
-    LANG=C.UTF-8 "${submission[@]}" /usr/bin/bash --noprofile --norc "${DMS_OPERATOR_APP_DIR}/${program}" "$@"
+    LANG=C.UTF-8 "${submission[@]}" "${via[@]}" /usr/bin/bash --noprofile --norc "${DMS_OPERATOR_APP_DIR}/${program}" "$@"
 }
 
 dms_operator_main() {
