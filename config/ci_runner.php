@@ -2303,6 +2303,21 @@ return [
         // R6-B6 phase 2 (PR-6, PR-5, PR-8): the structured custom-format archive, its strict TOC and data-section
         // validation and the per-table counts, over committed synthetic fixtures (no PostgreSQL binary needed).
         'tests/Feature/Foundation/RestoreDrillArchiveTest.php',
+        // R6-B6-REOPEN-1 (rule 250 reopening; Pack 67b §2-§3, §6): the bounded public-schema ownership and
+        // default-privilege grammar, the grant-only roles (D-5), the per-entry statement grammar and the same-length
+        // DEFAULT ACL canary, over committed synthetic fixtures. Selected by the `RestoreDrill` token in BOTH critical
+        // variants; declared so a rename cannot drop it (bash and awk; the pg_restore check needs the PG 16 client).
+        'tests/Feature/Foundation/RestoreDrillDefaultAclGrammarTest.php',
+        // R6-B6-REOPEN-1 T5: evidence contract 6 (the three TOC facts, the NOT_REACHED/UNAVAILABLE markers by outcome
+        // and stage per OD-R6-2 v19 §8.9 part 3 and owner decision #32, contract 6 extending a contract-5 store, the
+        // RSM custody line). Synthetic signed records; needs ssh-keygen only. Selected by the `RestoreDrill` token in
+        // BOTH critical variants; declared so a rename cannot drop it.
+        'tests/Feature/Foundation/RestoreDrillTocEvidenceTest.php',
+        // R6-B6-REOPEN-1 T8 (AC-23, SU-2 Option A): the guest's superuser-after-lock log check over synthetic logs, its
+        // wiring (server stopped before the check) and the frozen evidence keys; one real PostgreSQL 16 negative control
+        // skips where no PG 16 server binary exists. Selected by the `RestoreDrill` token in BOTH critical variants;
+        // declared so a rename cannot drop it.
+        'tests/Feature/Foundation/RestoreDrillSuperuserLogTest.php',
         // R6-B6 F3 (owner decision RECORD AND PIN): the signed Restore Environment Compatibility Contract, its
         // refusals, revocation, the exact/compatible/pinned classes checked before boot, the canonical environment
         // digest and the read-only production collector. Selected by the `RestoreDrill` token in BOTH critical

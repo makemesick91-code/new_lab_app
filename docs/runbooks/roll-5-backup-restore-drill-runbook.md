@@ -59,7 +59,20 @@ the only supported way to replay a backup for a drill. Design and evidence:
   - a role manifest signed with `ssh-keygen -Y sign -n dms-restore-role-manifest` by a principal of the drill host's
     trust anchor (D3), and not listed in the drill host's revocation list. The VM never connects to production
     PostgreSQL.
-- **Output:** two records per drill, a STARTED record and its outcome (GO, FAIL, REFUSED or ABORTED). They are signed
+  - **Manifest contract 3 (R6-B6-REOPEN-1; pending reacceptance, rule 250).** Contract 2's keys plus
+    `DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES` (roles that may own default-privilege entries and nothing else) and
+    `DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES` (roles that receive privileges and own nothing), each a role list or `none`.
+    Both lists are subsets of `ROLES` and never overlap. The R6 owner role is never grant-only; the runtime is
+    grant-only only after R6 (`R6_OWNER_ROLE` set). Under contract 2 both read as `none`, and any `DEFAULT ACL` entry
+    is refused. Classify the roles from the IAR-0 inventory only: a role listed wrongly fails closed (an owning role
+    listed as grant-only is refused at the TOC; an owning role left out gives `toc_owners=subset`).
+  - **Which TOC entries are accepted (rule 250 #7):** at most one `SCHEMA - public <owner>` line (the runtime before
+    R6, the R6 owner after), and `DEFAULT ACL` lines only for TABLES or SEQUENCES in no schema or `public`, granting
+    only SELECT, INSERT, UPDATE, DELETE (tables) or USAGE, SELECT, UPDATE (sequences). PUBLIC, REVOKE and WITH GRANT
+    OPTION are refused. The guest never runs these entries' text: the restore role re-creates their effect from the
+    host-parsed fields.
+- **Output:** two records per drill, a STARTED record and its outcome (GO, FAIL, REFUSED or ABORTED). Records of
+  evidence contract 6 (R6-B6-REOPEN-1) also carry the archive's TOC facts, or a marker for each (below). They are signed
   by the drill host's **separate signer account**, published atomically, chained by sha256 and appended to the
   independent witness (D10, PR-9, contract 4). The drill prints each record's head digest: copy it to a store outside
   the drill host. A record is not ROLL-5-1A JSON. The
@@ -165,7 +178,8 @@ the only supported way to replay a backup for a drill. Design and evidence:
       recorded another (stale) version is refused before boot.
   - **Evidence store:** records of evidence contract 5 carry the environment contract. A store holding records of an
     earlier contract cannot be extended; start a new store (new store id) and keep the old one, with its witness
-    copies, for reference.
+    copies, for reference. Exception: evidence contract 6 (R6-B6-REOPEN-1) extends a contract-5 store; the verifier
+    accepts both contracts in one store and chain, and every new record is written as contract 6.
   - **Retention:** keep every signed role manifest and environment contract, with its `.sig`, for as long as a record
     naming its sha256 is kept. An independent verifier needs them to check a record.
   - **When production changes** (PostgreSQL minor or major, OS packages, locale, server or role settings), collect and
@@ -178,6 +192,46 @@ the only supported way to replay a backup for a drill. Design and evidence:
   - `FAIL:env_mismatch`: the guest did not report the contract's environment, or a restore session ended in another
     one (`inconsistent`: the archive itself changed a pinned setting).
   - `FAIL:image_properties_mismatch`: the booted image is not the one whose properties were checked.
+- **Reading the TOC facts (evidence contract 6, OD-TOC option (i); owner directive 2026-11-30 §8).** Read them only
+  from a store copy that `dms_evidence_verify_store` verified. The facts are collected together at the start of
+  `archive_size`:
+  - `toc_sha256` with `pg_restore_version`: the sha256 of the validated TOC listing, produced under `TZ=UTC` and
+    `LC_ALL=C`. Two records of the same archive under the same `pg_restore` version must be equal; a mismatch is an
+    incident of the drill host. Under different versions both are kept and neither is a mismatch;
+  - `toc_owners` (`equal` or `subset`), `toc_owners_sha256` and `toc_owners_missing`: the TOC owner set against the
+    manifest's owning roles (`ROLES` minus `GRANT_ONLY_ROLES`). No record names a role;
+  - `data_bytes`, `d6_working_mib` and `d6_fits`: the uncompressed data size and its D6 verdict.
+  Which form each record carries (the custody log copies the same token):
+
+  | Outcome record | Each of the three facts |
+  |---|---|
+  | STARTED | no fact field |
+  | REFUSED or ABORTED at any stage before `archive_size` (`lock` … `archive_p5`) | `NOT_REACHED:<stage>` |
+  | `ABORTED:archive_size` | `UNAVAILABLE:archive_size` |
+  | `REFUSED:archive_size` (D6 only; no input disk, no VM boot) | the values, `d6_fits=no` |
+  | REFUSED or ABORTED at `input_disk`, for any reason | `UNAVAILABLE:input_disk` |
+  | `ABORTED:vm`, `REFUSED:vm_launch`, `ABORTED:vm_no_status`, GO, FAIL | the values, `d6_fits=yes` |
+  | `ABORTED:unclosed`, `ABORTED:unclosed_after_boot` (written by the signer) | `UNAVAILABLE:<that stage>` |
+
+  A refusal before the run is recordable (`arguments`, `production_host`, `configuration`, lock contention, a start the
+  signer will not open) produces no record. A record whose facts depart from this table is refused by the signer and
+  the verifier. A marker is never a fact: it never satisfies an acceptance or custody rule.
+- **RSM custody log (R6-C2 runs only).** Before any result of an R6-C2 run counts, write to the custody log the record's
+  sequence number, its sha256, the witnessed head digest (kept off-host), and each of the three facts as signed: the
+  value, or the marker with its stage. `dms_evidence_custody_facts` (`scripts/lib/restore-evidence.sh`) prints that line
+  from a verified record, or from `-` for a run with no record; it changes nothing. The RSM's fact fields take values
+  only from a record past the staged copy's re-hash (`ABORTED:vm`, `REFUSED:vm_launch`, `ABORTED:vm_no_status`, GO,
+  FAIL); the values of `REFUSED:archive_size` and every marker go to the custody log only, and the fields stay "not yet
+  established". A run that produced no outcome record gets the entry `signed_record=NOT_REACHED`, each fact
+  `NOT_REACHED`, and no result of it counts. R6-C2 acceptance needs `toc_owners=equal`; `subset` or any marker sets
+  `counts=no`. Treat any R6-C2 `REFUSED:input_disk` as a possible integrity event until its cause is established.
+- **Reading an archive refusal or FAIL (R6-B6-REOPEN-1):**
+  - `REFUSED:archive_toc`: a TOC or `DEFAULT ACL` statement outside the accepted forms (a second schema, a SCHEMA
+    line of another form, FUNCTIONS, TYPES or SCHEMAS defaults, PUBLIC, REVOKE, WITH GRANT OPTION, an owner outside
+    the manifest, an entry owned by a grant-only role). No facts: the record carries `NOT_REACHED:archive_toc`.
+  - `REFUSED:archive_size`: the data does not fit D6 (`d6_fits=no`). The record carries the facts; no VM booted.
+  - FAIL with a schema-owner or default-privilege mismatch, or a DEFAULT-ACL-only or grant-only role owning an object:
+    the guest's catalog is not what the host parsed from the archive. Never GO.
 - **Reading a load-guard refusal (`FAIL:unit_exit_21`) or `environment_dependent` (`FAIL:unit_exit_22`):** a CHECK,
   generated column, partition key or index of the schema depends on the session or the cluster. Examples are the
   clock, the role, an XML expression, a value converted through its text form, or an object-id type such as

@@ -9,7 +9,7 @@
 # but can never read the key, rewrite or drop published records, or reorder the chain.
 #
 # Usage:
-#   restore-drill-evidence-signer.sh sign < request     request = contract-2 request keys (restore-evidence.sh)
+#   restore-drill-evidence-signer.sh sign < request     request = the request keys (restore-evidence.sh); records are written in evidence contract 6
 #   restore-drill-evidence-signer.sh verify             verify the whole store against the head log
 #   restore-drill-evidence-signer.sh recover-head       after a crash between publication and the head-log append
 # Configuration: DMS_SIGNER_CONF (default /etc/dms-restore-drill/signer.conf), owned by the signer or root, not
@@ -320,6 +320,10 @@ if [ "${bind%% *}" = open ]; then
   DMS_EVIDENCE_REQUEST[DMS_DRILL_EVIDENCE_DECISION]="ABORTED:unclosed"
   # R6F-E1: the supervisor's root-owned marker says whether that run's VM had booted (its outcome was then suppressed).
   [ -f "/var/lib/dms-restore-drill/supervisor-booted/${OPEN_RUN}" ] && DMS_EVIDENCE_REQUEST[DMS_DRILL_EVIDENCE_DECISION]="ABORTED:unclosed_after_boot"
+  # Evidence contract 6 (v19 §8.9 part 3; owner decision #32): the signer has only the STARTED record, so each TOC fact
+  # of the interrupted run is UNAVAILABLE at the closure's own stage, never inferred.
+  CLOSE_FORM="$(dms_evidence_fact_form "${DMS_EVIDENCE_REQUEST[DMS_DRILL_EVIDENCE_DECISION]}")" || { unlock; echo "SIGNER: the closure has no fact form"; exit 1; }
+  DMS_EVIDENCE_REQUEST[DMS_DRILL_EVIDENCE_EXPECTED]="$(dms_evidence_marker_list "$CLOSE_FORM")"
   [ "${DMS_EVIDENCE_REQUEST[DMS_DRILL_EVIDENCE_RUN_ID]}" = "$OPEN_RUN" ] || { unlock; echo "SIGNER: the open run could not be read"; exit 1; }
   publish_one || { unlock; cat -- "$TMP/out"; exit 1; }
   CLOSED="closed ${OPEN_RUN} as ${PSEQ}; "

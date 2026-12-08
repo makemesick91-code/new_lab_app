@@ -116,6 +116,28 @@ it('keeps the gate database service at PostgreSQL 16 and leaves the R6-B6 pinned
         ->toContain('psql \(PostgreSQL\) 16\.(1[5-9]|[2-9][0-9])');
 });
 
+it('fetches the drill image packages from the pinned, signed Ubuntu snapshot and still checks them against the image index (AC-43)', function () {
+    // Code lines only: the header comment names the options it forbids.
+    $code = implode("\n", array_filter(
+        explode("\n", (string) file_get_contents(base_path('scripts/restore-drill-vm-image.sh'))),
+        fn (string $line): bool => ! str_starts_with(ltrim($line), '#'),
+    ));
+
+    expect($code)->toMatch('/^DMS_PKG_SNAPSHOT=20261125T100000Z$/m')
+        ->and($code)->toContain('DMS_PKG_KEYRING=/usr/share/keyrings/ubuntu-archive-keyring.gpg')
+        ->and($code)->toContain('signed-by=${DMS_PKG_KEYRING}] https://snapshot.ubuntu.com/ubuntu/${DMS_PKG_SNAPSHOT} ${suite} main universe')
+        ->and($code)->toContain('apt-get "${APT_SNAP[@]}" -q update')
+        ->and($code)->toContain('apt-get "${APT_SNAP[@]}" download "${PKGS[@]}"')
+        ->and($code)->not->toContain('apt-get download "${PKGS[@]}"')
+        ->and($code)->toContain("does not match the image's own package index")
+        // 68pc LOW-2: the private apt state replaces the host's sources, pins and trusted keys (each option asserted)
+        ->and($code)->toContain('-o "Dir::Etc::SourceList=$APTD/sources.list" -o "Dir::Etc::SourceParts=$APTD/sources.list.d"')
+        ->and($code)->toContain('-o "Dir::Etc::Preferences=$APTD/preferences" -o "Dir::Etc::PreferencesParts=$APTD/preferences.d"')
+        ->and($code)->toContain('-o "Dir::Etc::Trusted=$APTD/trusted.gpg" -o "Dir::Etc::TrustedParts=$APTD/trusted.gpg.d"')
+        ->and($code)->toContain('-o "Dir::State::Lists=$APTD/lists" -o "Dir::Cache=$APTD/cache"')
+        ->and($code)->not->toMatch('/trusted=yes|allow-unauthenticated|AllowInsecureRepositories|AllowDowngradeToInsecureRepositories|Check-Valid-Until|allow-insecure/i');
+});
+
 it('keeps restore_db strict: one header line, one transaction, ON_ERROR_STOP, and exit-on-error on the direct paths (O-CI-1)', function () {
     // Code lines only: the header comment describes the flags it requires.
     $helper = implode("\n", array_filter(

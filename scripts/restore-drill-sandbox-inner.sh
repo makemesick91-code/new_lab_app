@@ -23,6 +23,11 @@
 #   DRILL_EXTENSIONS            the extension allowlist (PR-8), "none" when empty
 #   DRILL_ENV_PINS              F3: production's restore-session settings from the signed Restore Environment
 #                               Compatibility Contract ("name=value;…", all 15, or "none"), applied to every restore session
+#   DRILL_SCHEMA_OWNER          R6-B6-REOPEN-1: the public schema's owner the host parsed (pg_database_owner when the
+#                               archive has no SCHEMA entry)
+#   DRILL_DEFAULT_ACLS          the parsed default-privilege tuples owner:schema:type:grantee:privs, or "none"
+#   DRILL_DEFACL_ONLY_ROLES     manifest contract 3 lists ("none" or role names), each also in DRILL_ROLES
+#   DRILL_GRANT_ONLY_ROLES
 set -uo pipefail
 umask 077
 exec 3>&1 1>> /srv/inner.log 2>&1
@@ -96,6 +101,54 @@ GUARD=/opt/dmsdrill/guard.sql
 [ -f "$ARCHIVE" ] && [ -r "$ARCHIVE" ] && [ -f "$GUARD" ] && [ -r "$GUARD" ] || fail inputs_missing 12
 [ -z "$RUNTIME" ] || [[ "$RUNTIME" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || fail runtime_role_invalid 12
 [[ "$LOCALE" =~ ^[A-Za-z0-9_.@-]{1,32}$ ]] || fail locale_invalid 12
+# R6-B6-REOPEN-1 (Pack 67b §3.2, G-6): the four re-creation inputs, re-validated here (exit 12): every role they name
+# is a manifest role; at most 32 tuples, each owner:schema:type:grantee:privs with schema - or public, type r (an
+# ordered subset of arwd) or S (of rwU). They decide which archive entries the partition below may exclude, and the
+# re-creation statements are composed from them (steps 1 and 4 below): names only as psql :"var" variables, privileges
+# only through the fixed letter-to-keyword table, never as SQL text (68mu §3 (e) condition 1).
+declare -A IS_ROLE=()
+for r in "${ROLES[@]}"; do IS_ROLE[$r]=1; done
+SCHEMA_OWNER="${DRILL_SCHEMA_OWNER:-pg_database_owner}"
+[ "$SCHEMA_OWNER" = pg_database_owner ] || { [[ "$SCHEMA_OWNER" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] && [ -n "${IS_ROLE[$SCHEMA_OWNER]:-}" ]; } || fail schema_owner_invalid 12
+DEFACL_ONLY="${DRILL_DEFACL_ONLY_ROLES:-none}"
+GRANT_ONLY="${DRILL_GRANT_ONLY_ROLES:-none}"
+declare -A IS_DEFACL_ONLY=() IS_GRANT_ONLY=()
+for v in "$DEFACL_ONLY" "$GRANT_ONLY"; do
+  [ "$v" = none ] && continue
+  [[ "$v" =~ ^[a-z_][a-z0-9_]{0,62}(\ [a-z_][a-z0-9_]{0,62}){0,63}$ ]] || fail role_lists_invalid 12
+  for r in $v; do [ -n "${IS_ROLE[$r]:-}" ] || fail role_lists_invalid 12; done
+done
+[ "$DEFACL_ONLY" = none ] || for r in $DEFACL_ONLY; do IS_DEFACL_ONLY[$r]=1; done
+[ "$GRANT_ONLY" = none ] || for r in $GRANT_ONLY; do IS_GRANT_ONLY[$r]=1; done
+# 68nc LOW-5 (defence in depth; the host refuses these too, R-T20 and S-5): a GRANT_ONLY role owns neither schema
+# public nor a default-privilege entry, a DEFAULT_ACL_ONLY role is never a grantee, and no tuple appears twice.
+[ -z "${IS_GRANT_ONLY[$SCHEMA_OWNER]:-}" ] || fail role_lists_invalid 12
+DEFAULT_ACLS="${DRILL_DEFAULT_ACLS:-none}"
+TUPLES=()
+declare -A WANT_DEFACL=() SEEN_TUPLE=()
+if [ "$DEFAULT_ACLS" != none ]; then
+  # The HIGH-1 fix at this site (review 68nc) is the unbounded "+" below: a {1,8192} bound is expanded by the regex
+  # compiler into ~1 GB and the unit's memory cap kills bash. The length check before it is DEFENCE IN DEPTH only
+  # (68ni LOW-2, M2 an equivalent mutant): by the tuple grammar the longest valid value is 32 x 141 + 31 = 4543
+  # characters (141 = 63 + ":public:r:" + 63 + ":arwd"), so a value over 8192 already fails the 32-tuple or per-tuple
+  # check below; the check is kept because it is cheap and bounds the "+" match explicitly.
+  [ "${#DEFAULT_ACLS}" -le 8192 ] && [[ "$DEFAULT_ACLS" =~ ^[a-zA-Z0-9_:\ -]+$ ]] && [[ "$DEFAULT_ACLS" != *"  "* ]] || fail default_acls_invalid 12
+  for t in $DEFAULT_ACLS; do
+    [ "${#TUPLES[@]}" -lt 32 ] || fail default_acls_invalid 12
+    if [[ "$t" =~ ^([a-z_][a-z0-9_]{0,62}):(-|public):(r):([a-z_][a-z0-9_]{0,62}):(a?r?w?d?)$ ]] \
+      || [[ "$t" =~ ^([a-z_][a-z0-9_]{0,62}):(-|public):(S):([a-z_][a-z0-9_]{0,62}):(r?w?U?)$ ]]; then
+      [ -n "${BASH_REMATCH[5]}" ] && [ -n "${IS_ROLE[${BASH_REMATCH[1]}]:-}" ] && [ -n "${IS_ROLE[${BASH_REMATCH[4]}]:-}" ] \
+        && [ "${BASH_REMATCH[1]}" != "${BASH_REMATCH[4]}" ] || fail default_acls_invalid 12
+      [ -z "${IS_GRANT_ONLY[${BASH_REMATCH[1]}]:-}" ] && [ -z "${IS_DEFACL_ONLY[${BASH_REMATCH[4]}]:-}" ] || fail default_acls_invalid 12
+      [ -z "${SEEN_TUPLE[${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}]:-}" ] || fail default_acls_invalid 12
+      SEEN_TUPLE["${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}"]=1
+      WANT_DEFACL["${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:${BASH_REMATCH[3]}"]=1
+      TUPLES+=("$t")
+    else
+      fail default_acls_invalid 12
+    fi
+  done
+fi
 # F3: the pinned restore-session settings: each of the sixteen names exactly once, values of a safe alphabet. They
 # become libpq options of every restore session (spaces escaped), exactly as production's restore session has them.
 PIN_NAMES="TimeZone DateStyle IntervalStyle array_nulls lc_monetary lc_numeric lc_time extra_float_digits bytea_output xmlbinary xmloption standard_conforming_strings quote_all_identifiers default_text_search_config timezone_abbreviations transform_null_equals"
@@ -139,12 +192,57 @@ ENV_SQL="SELECT ${ENV_EXPR} ${ENV_FROM}"
 # archive is fixed, so the archive's own output can neither forge it nor (by leaving a COPY open that swallows it)
 # hide a changed setting: a marker that is missing reads as "missing" and the drill reports "inconsistent".
 SECTION_ENV=()
+# SU-2: su_log_check <log> <lock marker> <end marker> <superuser> <restore role> -> prints "ok" or the failure stage.
+# Bash builtins only. Fail closed: an unreadable log, a missing, repeated or misordered marker, a last line cut short, a
+# connection line in any other form, a prefixed line of an unknown kind, or a log that shows no authorised connection
+# before the lock (logging not working) or none of the restore role after it (logging stopped) cannot prove the absence
+# of a superuser connection, so it is never read as "none".
+# >>> su_log_check
+su_log_check() {
+  local log="$1" lock="$2" end="$3" su="$4" rr="$5" l phase=pre pre_su=0 post_rr=0 post_su=0 n_lock=0 n_end=0
+  local re_pfx='^DMSLOG [0-9]+ ' re_kind='^DMSLOG [0-9]+ (LOG|WARNING|ERROR|FATAL|PANIC|DETAIL|HINT|CONTEXT|STATEMENT|NOTICE|INFO|DEBUG[1-5]?):  '
+  local re_auth='^DMSLOG [0-9]+ LOG:  connection authorized: user=([a-z_][a-z0-9_]{0,62}) database=[A-Za-z0-9_]{1,63}( application_name=[A-Za-z0-9_.-]{0,64})?$'
+  [ -f "$log" ] && [ -r "$log" ] || { echo su_log_unavailable; return 0; }
+  while true; do
+    if ! IFS= read -r l; then
+      [ -z "$l" ] || { echo su_log_incomplete; return 0; } # a last line without its newline: cut short
+      break
+    fi
+    if [[ "$l" =~ $re_pfx ]]; then
+      [[ "$l" =~ $re_kind ]] || { echo su_log_unparseable; return 0; }
+      if [ "$l" = "${l%%connection authorized*}" ]; then
+        if [[ "$l" =~ ^DMSLOG\ [0-9]+\ WARNING:\ \ (DMS(LOCK|END):[0-9a-f]{32})$ ]]; then
+          case "${BASH_REMATCH[1]}" in
+            "$lock") n_lock=$((n_lock + 1)); [ "$phase" = pre ] && [ "$n_lock" = 1 ] || { echo su_log_incomplete; return 0; }; phase=post ;;
+            "$end") n_end=$((n_end + 1)); [ "$phase" = post ] && [ "$n_end" = 1 ] || { echo su_log_incomplete; return 0; }; phase=closed ;;
+            *) echo su_log_unparseable; return 0 ;;
+          esac
+        fi
+        continue
+      fi
+      [[ "$l" =~ $re_auth ]] || { echo su_log_unparseable; return 0; }
+      if [ "${BASH_REMATCH[1]}" = "$su" ]; then
+        if [ "$phase" = pre ]; then pre_su=$((pre_su + 1)); else post_su=$((post_su + 1)); fi
+      elif [ "${BASH_REMATCH[1]}" = "$rr" ] && [ "$phase" != pre ]; then
+        post_rr=$((post_rr + 1))
+      fi
+    elif [ "$l" != "${l%%connection authorized*}" ]; then
+      echo su_log_unparseable; return 0 # the phrase outside a prefixed line: never trusted, never ignored
+    fi
+  done < "$log"
+  [ "$n_lock" = 1 ] && [ "$n_end" = 1 ] || { echo su_log_incomplete; return 0; }
+  [ "$pre_su" -ge 1 ] && [ "$post_rr" -ge 1 ] || { echo su_log_unverifiable; return 0; }
+  [ "$post_su" = 0 ] || { echo su_after_lock; return 0; }
+  echo ok
+}
+# <<< su_log_check
 # --- Trusted setup (no backup byte has been read yet) -----------------------------------------------------------
 "$PGBIN/initdb" -D "$R/data" -U "$SU" --auth=trust -E UTF8 --locale="$LOCALE" > "$R/initdb.log" 2>&1 3>&- || fail initdb 10
 "$PGBIN/postgres" -D "$R/data" -k "$R/data" -c listen_addresses= -c unix_socket_permissions=0700 \
   -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off -c autovacuum=off -c track_functions=all \
   -c max_connections=8 -c shared_buffers=64MB -c max_locks_per_transaction=1024 \
-  -c logging_collector=off -c log_min_messages=warning > "$R/pg.log" 2>&1 3>&- &
+  -c logging_collector=off -c log_min_messages=warning \
+  -c log_connections=on -c lc_messages=C -c "log_line_prefix=DMSLOG %p " > "$R/pg.log" 2>&1 3>&- &
 PGPID=$!
 exec {wait_fd}<> <(:)
 up=0
@@ -181,6 +279,18 @@ fi
 # the trust socket). The server is stopped by signal, which needs no login.
 su_sql -d postgres -v r="$SU" <<< 'ALTER ROLE :"r" NOLOGIN;' > /dev/null || fail superuser_nologin 12
 emit "bootstrap_superuser=nologin"
+# SU-2 (owner decision OD-REOPEN-1-SU2, Option A): the lock boundary in the server log. log_connections=on (LOG ranks
+# above WARNING for log_min_messages, and lc_messages=C keeps the text English; both are superuser-only settings the
+# restore role cannot change) records every authorised connection; this marker, raised by the restore role with a nonce
+# drawn after the lock, divides the log. After the verification, su_log_check (below) requires the marker, a matching end
+# marker, and no authorised connection of the bootstrap superuser after the lock (exit 30); a log it cannot read or
+# verify fails closed (exit 30 as well). No result key is added: IF-23's key list, the signer and its allowlist are
+# unchanged (Q7).
+mark_log() { # <marker>: one WARNING line in the server log, raised by the restore role (the marker is ours, hex only)
+  "$PGBIN/psql" -X -q -v ON_ERROR_STOP=1 -h "$R/data" -U "$RR" -d "$DB" <<< "DO \$\$BEGIN RAISE WARNING '$1'; END\$\$;" > /dev/null 2>&1 3>&-
+}
+LOCK_MARK="DMSLOCK:$(printf '%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM")"
+mark_log "$LOCK_MARK" || fail su_log_marker 30
 emit "roles_created=${#ROLES[@]}"
 
 # --- Untrusted: the restore, section by section, as the NOSUPERUSER restore role (D4) ------------------------------
@@ -196,26 +306,66 @@ emit "roles_created=${#ROLES[@]}"
 # function or a trigger, or granting, evaluates nothing (pg_dump sets check_function_bodies = off).
 # The EXTENSION entries and comments on extensions are dropped entirely (P4P-1(b), above).
 "$PGBIN/pg_restore" -l "$ARCHIVE" > "$R/toc.full" 2> /dev/null 3>&- || fail toc_list 20
+# R6-B6-REOPEN-1 (Pack 67b §3.2 step 2; review 68mm I-1, M-2; 68mu N-2): the archive's own SCHEMA public and DEFAULT ACL
+# entries are EXCLUDED from every restore list (their text never runs, by any role); their effect is re-created by
+# statements this script composes from the host's parsed fields. Any other SCHEMA or DEFAULT ACL form, a second SCHEMA
+# public line or a repeated dump id (pg_restore -L selects by id) is a hard refusal, exit 23. The excluded set must equal
+# the host's header (owner, schema, type), and no restore list may hold such a line afterwards: also exit 23.
+re_schema_public='^[0-9]+; 2615 [0-9]+ SCHEMA - public ([a-z_][a-z0-9_]{0,62})$'
+re_defacl='^[0-9]+; 826 [0-9]+ DEFAULT ACL (-|public) DEFAULT PRIVILEGES FOR (TABLES|SEQUENCES) ([a-z_][a-z0-9_]{0,62})$'
+re_schema_or_defacl='^[0-9]+; [0-9]+ [0-9]+ (SCHEMA |DEFAULT ACL)'
+partition_toc() { # <toc> <dir>: list.schema, list.functions, list.triggers, list.acls; checks the exclusions
+  local toc="$1" d="$2" l e id k f n_schema=0 excl_owner=pg_database_owner
+  local -A ids=() got=()
+  : > "$d/list.schema"; : > "$d/list.functions"; : > "$d/list.triggers"; : > "$d/list.acls"
+  while IFS= read -r l; do
+    if [[ "$l" =~ ^([0-9]+)\; ]]; then
+      id="${BASH_REMATCH[1]}"
+      [ -z "${ids[$id]:-}" ] || fail toc_duplicate_dump_id 23
+      ids[$id]=1
+    fi
+    if [[ "$l" =~ $re_schema_public ]]; then
+      n_schema=$((n_schema + 1))
+      [ "$n_schema" = 1 ] || fail schema_entry_twice 23
+      excl_owner="${BASH_REMATCH[1]}"
+      continue
+    elif [[ "$l" =~ $re_defacl ]]; then
+      if [ "${BASH_REMATCH[2]}" = TABLES ]; then k="${BASH_REMATCH[3]}:${BASH_REMATCH[1]}:r"; else k="${BASH_REMATCH[3]}:${BASH_REMATCH[1]}:S"; fi
+      [ -z "${got[$k]:-}" ] || fail default_acl_entry_twice 23
+      got[$k]=1
+      continue
+    elif [[ "$l" =~ $re_schema_or_defacl ]]; then
+      fail schema_or_default_acl_entry 23
+    fi
+    if [[ "$l" =~ $re_ext ]]; then
+      # PR-8 again, inside the unit: an extension outside the allowlist is never left for the restore to skip silently.
+      e="${l#*EXTENSION - }"; e="${e%% *}"
+      [[ " ${EXTS} " == *" ${e} "* ]] || fail extension_not_allowlisted 20
+      continue
+    fi
+    if [[ "$l" =~ $re_extc ]]; then continue
+    elif [[ "$l" =~ $re_fn ]]; then printf '%s\n' "$l" >> "$d/list.functions"
+    elif [[ "$l" =~ $re_trg ]]; then printf '%s\n' "$l" >> "$d/list.triggers"
+    elif [[ "$l" =~ $re_acl ]]; then printf '%s\n' "$l" >> "$d/list.acls"
+    else printf '%s\n' "$l" >> "$d/list.schema"
+    fi
+  done < "$toc"
+  # The excluded entries are exactly the ones the host parsed (G-3).
+  [ "$excl_owner" = "$SCHEMA_OWNER" ] || fail exclusion_mismatch 23
+  for k in "${!got[@]}"; do [ -n "${WANT_DEFACL[$k]:-}" ] || fail exclusion_mismatch 23; done
+  for k in "${!WANT_DEFACL[@]}"; do [ -n "${got[$k]:-}" ] || fail exclusion_mismatch 23; done
+  # Defence in depth: no restore list holds a SCHEMA or DEFAULT ACL line.
+  for f in list.schema list.functions list.triggers list.acls; do
+    while IFS= read -r l; do [[ "$l" =~ $re_schema_or_defacl ]] && fail restore_list_holds_excluded_entry 23; done < "$d/$f"
+  done
+  return 0
+}
 re_ext='^[0-9]+; [0-9]+ [0-9]+ EXTENSION - '
 re_extc='^[0-9]+; [0-9]+ [0-9]+ COMMENT - EXTENSION '
 re_fn='^[0-9]+; [0-9]+ [0-9]+ (FUNCTION [^ ]+ |(COMMENT|ACL) [^ ]+ FUNCTION )'
 re_trg='^[0-9]+; [0-9]+ [0-9]+ (TRIGGER [^ ]+ |COMMENT [^ ]+ TRIGGER )'
 re_acl='^[0-9]+; [0-9]+ [0-9]+ ACL '
-: > "$R/list.schema"; : > "$R/list.functions"; : > "$R/list.triggers"; : > "$R/list.acls"
-while IFS= read -r l; do
-  if [[ "$l" =~ $re_ext ]]; then
-    # PR-8 again, inside the unit: an extension outside the allowlist is never left for the restore to skip silently.
-    e="${l#*EXTENSION - }"; e="${e%% *}"
-    [[ " ${EXTS} " == *" ${e} "* ]] || fail extension_not_allowlisted 20
-    continue
-  fi
-  if [[ "$l" =~ $re_extc ]]; then continue
-  elif [[ "$l" =~ $re_fn ]]; then printf '%s\n' "$l" >> "$R/list.functions"
-  elif [[ "$l" =~ $re_trg ]]; then printf '%s\n' "$l" >> "$R/list.triggers"
-  elif [[ "$l" =~ $re_acl ]]; then printf '%s\n' "$l" >> "$R/list.acls"
-  else printf '%s\n' "$l" >> "$R/list.schema"
-  fi
-done < "$R/toc.full"
+partition_toc "$R/toc.full" "$R"
 restore_part() { # <label> <list file> [section] -> 0, or emits the failure and exits
   local label="$1" list="$2" section="${3:-}" key st prc
   local -a sect=()
@@ -250,6 +400,40 @@ restore_part() { # <label> <list file> [section] -> 0, or emits the failure and 
   SECTION_ENV+=("$env")
   : > "$R/replay.out"
 }
+# R6-B6-REOPEN-1 (Pack 67b §3.2 steps 1 and 4; 68mu §3 (e) I-2): the effect of the archive's own SCHEMA public and
+# DEFAULT ACL entries (excluded from every list above, so their text never runs) is re-created by statements composed
+# HERE from the validated header fields. Each step is its own session as the NOSUPERUSER restore role (the superuser
+# is NOLOGIN), in psql's restricted mode under a fresh key (no meta-command can run), every role name a psql -v
+# variable quoted by :"var", every privilege keyword from the fixed table below, with the pinned session settings, and
+# its environment measured at the end like every restore session. The restore role's membership in every manifest role
+# (GRANT … WITH INHERIT TRUE, SET TRUE, above, before the lock) is what lets it change the schema's owner and another
+# role's default privileges; no grant is created, revoked or altered after the lock (68mu §3 (e) condition 3).
+recreate_part() { # <label> <statements> [psql -v name=value …] -> 0, or emits the failure and exits
+  local label="$1" stmts="$2" key nonce rc state env=missing l
+  shift 2
+  key="$(printf '%08x%08x%08x%08x%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM")"
+  nonce="$(printf '%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM")"
+  printf '%s\n' "\\restrict ${key}" "$stmts" "SELECT pg_catalog.concat('DMSENV:${nonce}:', ${ENV_EXPR}) ${ENV_FROM};" 3>&- \
+    | PGOPTIONS="$PIN_OPTS" "$PGBIN/psql" -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate "$@" -h "$R/data" -U "$RR" -d "$DB" -f - > "$R/replay.out" 2> "$R/replay.err" 3>&-
+  rc="${PIPESTATUS[1]}"
+  if [ "$rc" -ne 0 ]; then
+    state=unknown
+    while IFS= read -r l; do [[ "$l" =~ ERROR:\ +([0-9A-Z]{5})$ ]] && state="${BASH_REMATCH[1]}"; done < "$R/replay.err"
+    emit "replay_section=${label}"
+    emit "replay_exit=${rc}"
+    emit "replay_sqlstate=$state"
+    fail replay 20
+  fi
+  while IFS= read -r l; do [[ "$l" =~ ^DMSENV:${nonce}:([0-9a-f]{64})$ ]] && env="${BASH_REMATCH[1]}"; done < "$R/replay.out"
+  SECTION_ENV+=("$env")
+  : > "$R/replay.out"
+}
+# Step 1, before the first restore session: the public schema's owner (skipped when the archive has no SCHEMA entry).
+SESSIONS_EXPECTED=6
+if [ "$SCHEMA_OWNER" != pg_database_owner ]; then
+  recreate_part schema_owner 'ALTER SCHEMA public OWNER TO :"o";' -v o="$SCHEMA_OWNER"
+  SESSIONS_EXPECTED=$((SESSIONS_EXPECTED + 1))
+fi
 restore_part pre_data "$R/list.schema" pre-data
 if ! PGOPTIONS="$PIN_OPTS" "$PGBIN/psql" -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -h "$R/data" -U "$RR" -d "$DB" -f "$GUARD" > /dev/null 2> "$R/guard.err" 3>&-; then
   emit "replay_section=load_guard"
@@ -376,10 +560,36 @@ envd="$(PGOPTIONS="$PIN_OPTS -c search_path=pg_catalog -c default_transaction_re
 restore_part functions "$R/list.functions"
 restore_part triggers "$R/list.triggers"
 restore_part acls "$R/list.acls"
-# All six restore sessions (pre-data, data, post-data, functions, triggers, ACLs) must have ended in the fresh
-# session's environment (R6F-E14: the last three were measured but not compared).
+# Step 4, after the ACL phase: one ALTER DEFAULT PRIVILEGES per tuple, FOR ROLE the owner, IN SCHEMA public only for a
+# per-schema entry, the keywords from the letter of each privilege (TABLES: a INSERT, r SELECT, w UPDATE, d DELETE;
+# SEQUENCES: r SELECT, w UPDATE, U USAGE). The grantor PostgreSQL records is the FOR ROLE, as in production.
+if [ "${#TUPLES[@]}" != 0 ]; then
+  DEFACL_STMTS=""
+  DEFACL_VARS=()
+  i=0
+  for t in "${TUPLES[@]}"; do
+    i=$((i + 1))
+    IFS=: read -r o sc ty g pv <<< "$t"
+    kws=""
+    for ((c = 0; c < ${#pv}; c++)); do
+      case "${ty}${pv:c:1}" in
+        ra) kw=INSERT ;; rr | Sr) kw=SELECT ;; rw | Sw) kw=UPDATE ;; rd) kw=DELETE ;; SU) kw=USAGE ;; *) fail default_acls_invalid 12 ;;
+      esac
+      kws="${kws}${kws:+, }${kw}"
+    done
+    case "$ty" in r) objs=TABLES ;; S) objs=SEQUENCES ;; *) fail default_acls_invalid 12 ;; esac
+    case "$sc" in public) inschema="IN SCHEMA public " ;; -) inschema="" ;; *) fail default_acls_invalid 12 ;; esac
+    DEFACL_STMTS="${DEFACL_STMTS}ALTER DEFAULT PRIVILEGES FOR ROLE :\"o${i}\" ${inschema}GRANT ${kws} ON ${objs} TO :\"g${i}\";"$'\n'
+    DEFACL_VARS+=(-v "o${i}=${o}" -v "g${i}=${g}")
+  done
+  recreate_part default_privileges "$DEFACL_STMTS" "${DEFACL_VARS[@]}"
+  SESSIONS_EXPECTED=$((SESSIONS_EXPECTED + 1))
+fi
+# All restore sessions (pre-data, data, post-data, functions, triggers, ACLs, and the schema-owner and
+# default-privilege steps when the header names them: 6, 7 or 8, 68k drift D-4) must have ended in the fresh session's
+# environment (R6F-E14: the last three were measured but not compared).
 for e in "${SECTION_ENV[@]}"; do [ "$e" = "$envd" ] || envd=inconsistent; done
-[ "${#SECTION_ENV[@]}" = 6 ] || envd=inconsistent
+[ "${#SECTION_ENV[@]}" = "$SESSIONS_EXPECTED" ] || envd=inconsistent
 emit "env_digest=${envd}"
 emit "replay=ok"
 
@@ -437,6 +647,49 @@ rown=0
 if [ -n "$RUNTIME" ]; then
   rown="$(vsql "SELECT (SELECT pg_catalog.count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace WHERE pg_catalog.pg_get_userbyid(c.relowner) OPERATOR(pg_catalog.=) '${RUNTIME}' AND n.nspname OPERATOR(pg_catalog.<>) ALL (ARRAY['pg_catalog','information_schema'])) OPERATOR(pg_catalog.+) (SELECT pg_catalog.count(*) FROM pg_catalog.pg_proc p WHERE pg_catalog.pg_get_userbyid(p.proowner) OPERATOR(pg_catalog.=) '${RUNTIME}') OPERATOR(pg_catalog.+) (SELECT pg_catalog.count(*) FROM pg_catalog.pg_type t WHERE pg_catalog.pg_get_userbyid(t.typowner) OPERATOR(pg_catalog.=) '${RUNTIME}') OPERATOR(pg_catalog.+) (SELECT pg_catalog.count(*) FROM pg_catalog.pg_namespace s WHERE pg_catalog.pg_get_userbyid(s.nspowner) OPERATOR(pg_catalog.=) '${RUNTIME}')")" || fail verify 30
 fi
+# R6-B6-REOPEN-1 (Pack 67b §3.4; IF-06; 68mu I-4): the re-creation's fidelity, as the restore role, read-only.
+# Role names enter only as psql variables (:'var' literal quoting), never as SQL text.
+vsqlv() { # <statement> [psql -v name=value …]: vsql with variables (stdin interpolates; -c does not)
+  local q="$1"
+  shift
+  PGOPTIONS="-c search_path=pg_catalog -c row_security=off -c default_transaction_read_only=on -c local_preload_libraries= -c statement_timeout=0 -c lock_timeout=0" \
+    "$PGBIN/psql" -X -Atq -v ON_ERROR_STOP=1 "$@" -h "$R/data" -U "$RR" -d "$DB" -f - <<< "$q" 3>&-
+}
+# SU-3: after the replay the bootstrap superuser still cannot log in, and no other role is a superuser (the restore
+# role and every manifest role were created NOSUPERUSER; the archive cannot change that, but a drill that saw it would
+# not be evidence).
+sulock="$(vsqlv "SELECT (SELECT pg_catalog.count(*) FROM pg_catalog.pg_roles r WHERE r.rolname OPERATOR(pg_catalog.=) :'su' AND r.rolcanlogin) OPERATOR(pg_catalog.+) (SELECT pg_catalog.count(*) FROM pg_catalog.pg_roles r WHERE r.rolsuper AND r.rolname OPERATOR(pg_catalog.<>) :'su');" -v su="$SU")" || fail verify 30
+[ "$sulock" = 0 ] || fail superuser_lock 30
+# The owner of schema public, as one line: the sha256 of the name followed by a newline (the host's
+# dms_archive_schema_owner_sha256).
+sowner="$(vsql "SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.concat(pg_catalog.pg_get_userbyid(n.nspowner), E'\\n'), 'UTF8')), 'hex') FROM pg_catalog.pg_namespace n WHERE n.nspname OPERATOR(pg_catalog.=) 'public'")" || fail verify 30
+# Every default privilege: one line per pg_default_acl x aclexplode row, owner|schema|type|grantee|grantor|privilege|
+# grantable (schema - for a global entry), C-sorted, each ending in a newline, hashed (the same lines as the host's
+# DMS_ARCHIVE_DEFACL_DIGEST_SQL and dms_archive_defacl_model; the sha256 of nothing when there is none).
+dacl="$(vsql "SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(COALESCE(pg_catalog.string_agg(x.l OPERATOR(pg_catalog.||) E'\\n', '' ORDER BY x.l COLLATE \"C\"), ''), 'UTF8')), 'hex') FROM (SELECT pg_catalog.concat_ws('|', pg_catalog.pg_get_userbyid(d.defaclrole), COALESCE(n.nspname::pg_catalog.text, '-'), d.defaclobjtype::pg_catalog.text, pg_catalog.pg_get_userbyid(a.grantee), pg_catalog.pg_get_userbyid(a.grantor), a.privilege_type, CASE WHEN a.is_grantable THEN 'yes' ELSE 'no' END) AS l FROM pg_catalog.pg_default_acl d LEFT JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) d.defaclnamespace CROSS JOIN LATERAL pg_catalog.aclexplode(d.defaclacl) a) x")" || fail verify 30
+# 68mu I-4: the restore role may SET ROLE to any manifest role, so archive SQL can create objects owned by a
+# DEFAULT_ACL_ONLY or GRANT_ONLY role that no TOC line names. Ownership is counted across EVERY catalog with an owner
+# column; pg_default_acl counts for GRANT_ONLY roles only (a DEFAULT_ACL_ONLY role's own default privileges are its
+# purpose).
+read -r -d '' OWNED_SQL <<'SQL'
+SELECT pg_catalog.count(*) FROM (
+  SELECT c.relowner AS o FROM pg_catalog.pg_class c UNION ALL SELECT p.proowner FROM pg_catalog.pg_proc p
+  UNION ALL SELECT t.typowner FROM pg_catalog.pg_type t UNION ALL SELECT n.nspowner FROM pg_catalog.pg_namespace n
+  UNION ALL SELECT op.oprowner FROM pg_catalog.pg_operator op UNION ALL SELECT oc.opcowner FROM pg_catalog.pg_opclass oc
+  UNION ALL SELECT ofm.opfowner FROM pg_catalog.pg_opfamily ofm UNION ALL SELECT co.collowner FROM pg_catalog.pg_collation co
+  UNION ALL SELECT cv.conowner FROM pg_catalog.pg_conversion cv UNION ALL SELECT tc.cfgowner FROM pg_catalog.pg_ts_config tc
+  UNION ALL SELECT td.dictowner FROM pg_catalog.pg_ts_dict td UNION ALL SELECT e.extowner FROM pg_catalog.pg_extension e
+  UNION ALL SELECT et.evtowner FROM pg_catalog.pg_event_trigger et UNION ALL SELECT pb.pubowner FROM pg_catalog.pg_publication pb
+  UNION ALL SELECT sb.subowner FROM pg_catalog.pg_subscription sb UNION ALL SELECT fw.fdwowner FROM pg_catalog.pg_foreign_data_wrapper fw
+  UNION ALL SELECT fs.srvowner FROM pg_catalog.pg_foreign_server fs UNION ALL SELECT lo.lomowner FROM pg_catalog.pg_largeobject_metadata lo
+  UNION ALL SELECT se.stxowner FROM pg_catalog.pg_statistic_ext se UNION ALL SELECT db.datdba FROM pg_catalog.pg_database db
+  UNION ALL SELECT da.defaclrole FROM pg_catalog.pg_default_acl da WHERE :withdefacl
+) x WHERE x.o OPERATOR(pg_catalog.=) ANY (ARRAY(SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname OPERATOR(pg_catalog.=) ANY (pg_catalog.string_to_array(:'l', ' ')::pg_catalog.name[])));
+SQL
+donly_owned=0; gonly_owned=0
+if [ "$DEFACL_ONLY" != none ]; then donly_owned="$(vsqlv "$OWNED_SQL" -v l="$DEFACL_ONLY" -v withdefacl=false)" || fail verify 30; fi
+if [ "$GRANT_ONLY" != none ]; then gonly_owned="$(vsqlv "$OWNED_SQL" -v l="$GRANT_ONLY" -v withdefacl=true)" || fail verify 30; fi
+[[ "$sowner" =~ ^[0-9a-f]{64}$ ]] && [[ "$dacl" =~ ^[0-9a-f]{64}$ ]] || fail verify_format 30
 # PR-5: one canonical digest over EVERY table's row count ("schema<TAB>table<TAB>rows\n", C order); the host compares
 # it with the digest of the counts it took from the archive's data section before the VM booted.
 userrel="n.oid OPERATOR(pg_catalog.=) c.relnamespace WHERE c.relkind OPERATOR(pg_catalog.=) 'r' AND n.nspname OPERATOR(pg_catalog.<>) ALL (ARRAY['pg_catalog','information_schema']) AND n.nspname OPERATOR(pg_catalog.!~) '^pg_(toast|temp)'"
@@ -444,7 +697,13 @@ tdigest="$(vsql "SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_t
 [[ "$tdigest" =~ ^[0-9a-f]{64}$ ]] || fail verify_format 30
 # PR-8: no extension beyond plpgsql and the allowlist exists after the restore.
 extbad="$(vsql "SELECT pg_catalog.count(*) FROM pg_catalog.pg_extension WHERE extname OPERATOR(pg_catalog.<>) 'plpgsql' AND extname OPERATOR(pg_catalog.<>) ALL (pg_catalog.string_to_array('${EXTS}', ' '))")" || fail verify 30
-for v in "$tables" "$mig" "$base" "$rows" "$trg" "$con" "$fns" "$idx" "$ucode" "$ucalls" "$rown" "$extbad"; do num "$v" || fail verify_format 30; done
+for v in "$tables" "$mig" "$base" "$rows" "$trg" "$con" "$fns" "$idx" "$ucode" "$ucalls" "$rown" "$extbad" "$donly_owned" "$gonly_owned"; do num "$v" || fail verify_format 30; done
+# SU-2: the end of the log's verified span, then the check over the whole log once the server has stopped.
+END_MARK="DMSEND:$(printf '%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM")"
+mark_log "$END_MARK" || fail su_log_marker 30
+stop_server
+su2="$(su_log_check "$R/pg.log" "$LOCK_MARK" "$END_MARK" "$SU" "$RR")"
+[ "$su2" = ok ] || fail "$su2" 30
 emit "table_count=$tables"
 emit "migrations_table=$mig"
 emit "base_table_count=$base"
@@ -456,6 +715,10 @@ emit "catalog_shape=$shape"
 emit "table_digest=$tdigest"
 emit "extensions_outside_allowlist=$extbad"
 emit "runtime_owned_objects=$rown"
+emit "schema_owner_sha256=$sowner"
+emit "default_acl=$dacl"
+emit "defacl_only_owned=$donly_owned"
+emit "grant_only_owned=$gonly_owned"
 stop_server
 emit "result=GO"
 exit 0

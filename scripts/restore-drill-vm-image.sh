@@ -17,6 +17,12 @@ SRC="${1:?ubuntu cloud image}"; SRC_SHA="${2:?its sha256}"; OUT="${3:?output qco
 #          host-apt   offline: a no-network simulation inside a scratch copy lists the missing packages, this host's apt
 #                     downloads them (verified against the signed Ubuntu archive), and dpkg installs them with no
 #                     network at all in the appliance.
+# host-apt downloads from the official Ubuntu snapshot service pinned at DMS_PKG_SNAPSHOT, never from this host's live
+# sources: the live pockets drop a version once it is superseded (AC-43: 16.15-0ubuntu0.24.04.1 left noble-updates), and
+# the host may carry other repositories. A private apt state (own lists, cache, sources; no host sources, pins or trusted
+# keys) reads only the signed snapshot InRelease, verified with the Ubuntu archive keyring as for any archive.
+DMS_PKG_SNAPSHOT=20261125T100000Z
+DMS_PKG_KEYRING=/usr/share/keyrings/ubuntu-archive-keyring.gpg
 case "$PKG_MODE" in guest-apt | host-apt) : ;; *) echo "FATAL: package mode must be guest-apt or host-apt"; exit 2 ;; esac
 [[ "$EXT_ALLOW" =~ ^(none|[a-z_][a-z0-9_]{0,62}(,[a-z_][a-z0-9_]{0,62}){0,15})$ ]] || { echo "FATAL: bad extension allowlist"; exit 2; }
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -45,8 +51,19 @@ if [ "$PKG_MODE" = host-apt ]; then
   # host never substitutes a version from another repository it may have configured.
   mapfile -t PKGS < <(awk '/^Inst / { v = $3; sub(/^\(/, "", v); print $2 "=" v }' "$STAGE/sim.txt")
   [ "${#PKGS[@]}" -ge 1 ] && printf '%s\n' "${PKGS[@]}" | grep -q '^postgresql-16=16\.' || { echo "FATAL: the package simulation did not resolve postgresql-16"; cat "$STAGE/sim.txt"; exit 2; }
-  mkdir -p "$STAGE/debs"
-  (cd "$STAGE/debs" && apt-get download "${PKGS[@]}")
+  [ -r "$DMS_PKG_KEYRING" ] || { echo "FATAL: needs the Ubuntu archive keyring ${DMS_PKG_KEYRING}"; exit 2; }
+  APTD="$STAGE/apt"
+  mkdir -p "$STAGE/debs" "$APTD/lists/partial" "$APTD/cache/archives/partial" "$APTD/sources.list.d" "$APTD/preferences.d" "$APTD/trusted.gpg.d"
+  for suite in noble noble-updates noble-security; do
+    echo "deb [arch=amd64 signed-by=${DMS_PKG_KEYRING}] https://snapshot.ubuntu.com/ubuntu/${DMS_PKG_SNAPSHOT} ${suite} main universe"
+  done > "$APTD/sources.list"
+  APT_SNAP=(-o "Dir::Etc::SourceList=$APTD/sources.list" -o "Dir::Etc::SourceParts=$APTD/sources.list.d"
+    -o "Dir::Etc::Preferences=$APTD/preferences" -o "Dir::Etc::PreferencesParts=$APTD/preferences.d"
+    -o "Dir::Etc::Trusted=$APTD/trusted.gpg" -o "Dir::Etc::TrustedParts=$APTD/trusted.gpg.d"
+    -o "Dir::State::Lists=$APTD/lists" -o "Dir::Cache=$APTD/cache" -o "APT::Architectures::=amd64")
+  apt-get "${APT_SNAP[@]}" -q update
+  echo "package source: https://snapshot.ubuntu.com/ubuntu/${DMS_PKG_SNAPSHOT} (signed InRelease, ${DMS_PKG_KEYRING})"
+  (cd "$STAGE/debs" && apt-get "${APT_SNAP[@]}" download "${PKGS[@]}")
   # Every downloaded package must be exactly the one the image's own index names (no other repository's build).
   for deb in "$STAGE"/debs/*.deb; do
     pv="$(dpkg-deb -f "$deb" Package)=$(dpkg-deb -f "$deb" Version)"

@@ -34,27 +34,42 @@ DMS_DRILL_EVIDENCE_MAX_BYTES=8192
 DMS_DRILL_EVIDENCE_SIGNER_KEYS="DMS_DRILL_EVIDENCE_CONTRACT DMS_DRILL_EVIDENCE_SEQ DMS_DRILL_EVIDENCE_PREV_SHA256 DMS_DRILL_EVIDENCE_SIGNER DMS_DRILL_EVIDENCE_CALLER DMS_DRILL_EVIDENCE_INSTALL DMS_DRILL_EVIDENCE_STORE_ID DMS_DRILL_EVIDENCE_SIGNED_AT"
 DMS_DRILL_EVIDENCE_REQUEST_KEYS="DMS_DRILL_EVIDENCE_RUN_ID DMS_DRILL_EVIDENCE_OPERATOR DMS_DRILL_EVIDENCE_DRILL_HOST DMS_DRILL_EVIDENCE_STARTED_AT DMS_DRILL_EVIDENCE_COMPLETED_AT DMS_DRILL_EVIDENCE_BACKUP_SHA256 DMS_DRILL_EVIDENCE_BACKUP_BYTES DMS_DRILL_EVIDENCE_DIGEST_SOURCE DMS_DRILL_EVIDENCE_MANIFEST_ID DMS_DRILL_EVIDENCE_MANIFEST_SHA256 DMS_DRILL_EVIDENCE_IMAGE_SHA256 DMS_DRILL_EVIDENCE_LIMITS DMS_DRILL_EVIDENCE_HOST_VERIFIED DMS_DRILL_EVIDENCE_EXPECTED DMS_DRILL_EVIDENCE_GUEST_ASSERTED DMS_DRILL_EVIDENCE_DECISION"
 DMS_DRILL_EVIDENCE_KEYS="${DMS_DRILL_EVIDENCE_SIGNER_KEYS} ${DMS_DRILL_EVIDENCE_REQUEST_KEYS}"
-# What the orchestrator verifies on the host before the VM boots (VR-1). GO and FAIL records carry exactly this list.
-DMS_DRILL_EVIDENCE_HOST_VERIFIED_FACTS="backup_sha256,archive_custom_format,manifest_signature,manifest_not_revoked,archive_toc,owners,extensions,per_table_counts,catalog_shape,image_sha256,no_nic_by_construction,limits,env_contract,env_compatibility"
+# What the orchestrator verifies on the host before the VM boots (VR-1). GO and FAIL records carry exactly the list of
+# their contract: contract 5's, and (evidence contract 6, R6-B6-REOPEN-1, Pack 67b §4.5) the three TOC facts as well.
+DMS_DRILL_EVIDENCE_HOST_VERIFIED_FACTS_5="backup_sha256,archive_custom_format,manifest_signature,manifest_not_revoked,archive_toc,owners,extensions,per_table_counts,catalog_shape,image_sha256,no_nic_by_construction,limits,env_contract,env_compatibility"
+DMS_DRILL_EVIDENCE_HOST_VERIFIED_FACTS="${DMS_DRILL_EVIDENCE_HOST_VERIFIED_FACTS_5},toc_listing,owner_set,data_size"
+# The contract new records are written in; the verifier accepts contract 5 and 6 records in one store and chain
+# (contract 6 extends a contract-5 store), never a contract-5 record after a contract-6 one.
+DMS_DRILL_EVIDENCE_CONTRACT_CURRENT=6
 # The D6 limits, fixed: a record never states others.
 DMS_DRILL_EVIDENCE_LIMITS_D6="vcpu=1,memory_mib=2048,disk_gib=10,minutes=30,tasks=64"
 # P5-3: the two comma lists have fixed keys in a fixed order with typed values (no duplicate, unknown or reordered key).
-DMS_DRILL_EVIDENCE_EXPECTED_RE='^tables=[0-9]{1,9},rows=[0-9]{1,15},per_table_digest=[0-9a-f]{64},catalog_shape=[0-9]{1,9}(:[0-9]{1,9}){6},env_contract=[0-9a-f]{64},env=[0-9a-f]{64}$'
+DMS_DRILL_EVIDENCE_EXPECTED_RE_5='^tables=[0-9]{1,9},rows=[0-9]{1,15},per_table_digest=[0-9a-f]{64},catalog_shape=[0-9]{1,9}(:[0-9]{1,9}){6},env_contract=[0-9a-f]{64},env=[0-9a-f]{64}$'
+# Evidence contract 6, the full value list (IF-23): contract 5's keys, then the three TOC facts (Pack 67b §4.4: the
+# listing's sha256 made under TZ=UTC and LC_ALL=C by the pg_restore whose version follows; the owner-set result; the
+# uncompressed data size with the D6 working space and verdict), then the expected fidelity facts (§3.4).
+DMS_DRILL_EVIDENCE_EXPECTED_RE='^tables=[0-9]{1,9},rows=[0-9]{1,15},per_table_digest=[0-9a-f]{64},catalog_shape=[0-9]{1,9}(:[0-9]{1,9}){6},env_contract=[0-9a-f]{64},env=[0-9a-f]{64},toc_sha256=[0-9a-f]{64},pg_restore_version=16\.[0-9]{1,3},toc_owners=(equal|subset),toc_owners_sha256=[0-9a-f]{64},toc_owners_missing=[0-9]{1,3},data_bytes=[0-9]{1,15},d6_working_mib=[0-9]{1,15},d6_fits=(yes|no),schema_owner_sha256=[0-9a-f]{64},default_acl=[0-9a-f]{64},defacl_only_owned=0,grant_only_owned=0$'
+# The D6 working-space limit the verdict is checked against (restore-drill-vm.sh TMPFS_MAX_MIB).
+DMS_DRILL_EVIDENCE_D6_TMPFS_MAX_MIB=1024
 # R6C-9: the stages a refusal or an abort may name (the orchestrator's STAGE values), nothing else.
 DMS_DRILL_EVIDENCE_STAGES=" arguments production_host configuration configuration_values start limits lock pg_client work_dir manifest manifest_revoked backup_source backup_integrity archive_inspection archive_toc archive_extensions archive_counts archive_p5 archive_size input_disk vm vm_launch vm_no_status decision unclosed unclosed_after_boot env_contract env_compatibility image_properties "
-DMS_DRILL_EVIDENCE_GUEST_RE='^restore=[a-z_]{1,20},tables=[0-9a-z]{1,12},per_table_digest=([0-9a-f]{64}|none|invalid),catalog_shape=[0-9:a-z]{1,80},user_code=[0-9a-z]{1,12},user_code_executed=[0-9a-z]{1,12},fidelity=[0-9:a-z]{1,40},vm_ifaces=[a-z0-9:]{1,40},env=([0-9a-f]{64}|none|invalid)$'
+DMS_DRILL_EVIDENCE_GUEST_RE_5='^restore=[a-z_]{1,20},tables=[0-9a-z]{1,12},per_table_digest=([0-9a-f]{64}|none|invalid),catalog_shape=[0-9:a-z]{1,80},user_code=[0-9a-z]{1,12},user_code_executed=[0-9a-z]{1,12},fidelity=[0-9:a-z]{1,40},vm_ifaces=[a-z0-9:]{1,40},env=([0-9a-f]{64}|none|invalid)$'
+# Contract 6: the guest also reports the fidelity facts of Pack 67b §3.4 (IF-21, IF-27).
+DMS_DRILL_EVIDENCE_GUEST_RE='^restore=[a-z_]{1,20},tables=[0-9a-z]{1,12},per_table_digest=([0-9a-f]{64}|none|invalid),catalog_shape=[0-9:a-z]{1,80},user_code=[0-9a-z]{1,12},user_code_executed=[0-9a-z]{1,12},fidelity=[0-9:a-z]{1,40},vm_ifaces=[a-z0-9:]{1,40},env=([0-9a-f]{64}|none|invalid),schema_owner_sha256=([0-9a-f]{64}|none|invalid),default_acl=([0-9a-f]{64}|none|invalid),defacl_only_owned=[0-9a-z]{1,12},grant_only_owned=[0-9a-z]{1,12}$'
+# A contract-5 record's two lists stay within the contract-5 cap.
+DMS_DRILL_EVIDENCE_LIST_MAX_5=600
 
 # _dms_evidence_value_ok <key> <value>
 _dms_evidence_value_ok() {
   local k="$1" v="$2"
   case "$k" in
-    DMS_DRILL_EVIDENCE_CONTRACT) [ "$v" = 5 ] ;;
+    DMS_DRILL_EVIDENCE_CONTRACT) [ "$v" = 5 ] || [ "$v" = 6 ] ;;
     DMS_DRILL_EVIDENCE_STORE_ID) [[ "$v" =~ ^[0-9a-f]{32}$ ]] ;;
     DMS_DRILL_EVIDENCE_OPERATOR) [[ "$v" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] ;;
     DMS_DRILL_EVIDENCE_DIGEST_SOURCE) [ "$v" = expected-sha256 ] || [ "$v" = none ] ;;
     # R6A-4, R6C-4: as long as the longest list the orchestrator can build (the lists are checked against their
-    # fixed patterns by the policy).
-    DMS_DRILL_EVIDENCE_EXPECTED | DMS_DRILL_EVIDENCE_GUEST_ASSERTED) [[ "$v" =~ ^[A-Za-z0-9_.:,=-]{1,600}$ ]] ;;
+    # fixed patterns by the policy). Contract 6 (IF-37): 1024; a contract-5 record is held to 600 by the policy.
+    DMS_DRILL_EVIDENCE_EXPECTED | DMS_DRILL_EVIDENCE_GUEST_ASSERTED) [[ "$v" =~ ^[A-Za-z0-9_.:,=-]{1,1024}$ ]] ;;
     DMS_DRILL_EVIDENCE_SEQ) [[ "$v" =~ ^[0-9]{6}$ ]] ;;
     DMS_DRILL_EVIDENCE_PREV_SHA256) [ "$v" = genesis ] || [[ "$v" =~ ^[0-9a-f]{64}$ ]] ;;
     DMS_DRILL_EVIDENCE_RUN_ID) [[ "$v" =~ ^dmsdrill-[0-9a-f]{12}$ ]] ;;
@@ -118,6 +133,7 @@ dms_evidence_request_policy() {
 _dms_evidence_policy_core() {
   local -n R="${1:?array}"
   local host="${2:?host}" images=" ${3:?images} " now="${4:?now}" started completed hv exp guest e g kind k stage
+  local contract hvfacts exp_re guest_re form=""
   kind="${R[DMS_DRILL_EVIDENCE_DECISION]%%:*}"
   if [ "$host" != - ]; then [ "${R[DMS_DRILL_EVIDENCE_DRILL_HOST]:-}" = "$host" ] || { echo "evidence: DRILL_HOST is not this signer's host"; return 1; }; fi
   [ "${R[DMS_DRILL_EVIDENCE_LIMITS]:-}" = "$DMS_DRILL_EVIDENCE_LIMITS_D6" ] || { echo "evidence: LIMITS are not the D6 limits"; return 1; }
@@ -129,6 +145,15 @@ _dms_evidence_policy_core() {
       || { echo "evidence: the drill times are out of order or not recent (STARTED_AT <= COMPLETED_AT <= now, within 2 hours)"; return 1; }
   fi
   hv="${R[DMS_DRILL_EVIDENCE_HOST_VERIFIED]:-}"; exp="${R[DMS_DRILL_EVIDENCE_EXPECTED]:-}"; guest="${R[DMS_DRILL_EVIDENCE_GUEST_ASSERTED]:-}"
+  # A request carries no contract: the signer writes the current one. A published record names its own.
+  contract="${R[DMS_DRILL_EVIDENCE_CONTRACT]:-$DMS_DRILL_EVIDENCE_CONTRACT_CURRENT}"
+  if [ "$contract" = 5 ]; then
+    [ "${#exp}" -le "$DMS_DRILL_EVIDENCE_LIST_MAX_5" ] && [ "${#guest}" -le "$DMS_DRILL_EVIDENCE_LIST_MAX_5" ] || { echo "evidence: a contract-5 list is longer than ${DMS_DRILL_EVIDENCE_LIST_MAX_5} characters"; return 1; }
+    hvfacts="$DMS_DRILL_EVIDENCE_HOST_VERIFIED_FACTS_5"; exp_re="$DMS_DRILL_EVIDENCE_EXPECTED_RE_5"; guest_re="$DMS_DRILL_EVIDENCE_GUEST_RE_5"
+  else
+    hvfacts="$DMS_DRILL_EVIDENCE_HOST_VERIFIED_FACTS"; exp_re="$DMS_DRILL_EVIDENCE_EXPECTED_RE"; guest_re="$DMS_DRILL_EVIDENCE_GUEST_RE"
+    form="$(dms_evidence_fact_form "${R[DMS_DRILL_EVIDENCE_DECISION]}")" || { echo "evidence: ${R[DMS_DRILL_EVIDENCE_DECISION]} has no fact form in evidence contract 6"; return 1; }
+  fi
   if [ "${R[DMS_DRILL_EVIDENCE_BACKUP_SHA256]}" = none ]; then
     [ "${R[DMS_DRILL_EVIDENCE_DIGEST_SOURCE]}" = none ] || { echo "evidence: DIGEST_SOURCE names a source for an unknown digest"; return 1; }
   else
@@ -144,7 +169,12 @@ _dms_evidence_policy_core() {
     [ "$hv" = none ] || { echo "evidence: a ${kind} record claims host-verified facts"; return 1; }
     [ "$guest" = none ] || { echo "evidence: a ${kind} record carries guest facts"; return 1; }
     if [ "$kind" = STARTED ]; then [ "$exp" = none ] || { echo "evidence: a STARTED record carries an expectation"; return 1; }; fi
-    [ "$exp" = none ] || [[ "$exp" =~ $DMS_DRILL_EVIDENCE_EXPECTED_RE ]] || { echo "evidence: EXPECTED is not none or the fixed key list"; return 1; }
+    if [ "$contract" = 5 ]; then
+      [ "$exp" = none ] || [[ "$exp" =~ $exp_re ]] || { echo "evidence: EXPECTED is not none or the fixed key list"; return 1; }
+    else
+      # Contract 6 (v19 §8.9 part 3, 68bj #32): exactly the one fact form of this outcome kind and stage.
+      _dms_evidence_fact_form_check R "$form" || return 1
+    fi
     if [ "$images" != " - " ]; then
       [ "${R[DMS_DRILL_EVIDENCE_IMAGE_SHA256]}" = none ] || [[ "$images" == *" ${R[DMS_DRILL_EVIDENCE_IMAGE_SHA256]} "* ]] \
         || { echo "evidence: IMAGE_SHA256 is not a drill image pinned in the signer's configuration"; return 1; }
@@ -160,11 +190,15 @@ _dms_evidence_policy_core() {
   if [ "$images" != " - " ]; then
     [[ "$images" == *" ${R[DMS_DRILL_EVIDENCE_IMAGE_SHA256]} "* ]] || { echo "evidence: IMAGE_SHA256 is not a drill image pinned in the signer's configuration"; return 1; }
   fi
-  [ "$hv" = "$DMS_DRILL_EVIDENCE_HOST_VERIFIED_FACTS" ] || { echo "evidence: HOST_VERIFIED is not the fixed fact list"; return 1; }
-  [[ "$exp" =~ $DMS_DRILL_EVIDENCE_EXPECTED_RE ]] || { echo "evidence: EXPECTED is not the fixed key list"; return 1; }
+  [ "$hv" = "$hvfacts" ] || { echo "evidence: HOST_VERIFIED is not the fixed fact list"; return 1; }
+  if [ "$contract" = 5 ]; then
+    [[ "$exp" =~ $exp_re ]] || { echo "evidence: EXPECTED is not the fixed key list"; return 1; }
+  else
+    _dms_evidence_fact_form_check R "$form" || return 1
+  fi
   # R6C-4: a FAIL may assert nothing (the VM ran, its output could not be read).
   if [ "$kind" = FAIL ] && [ "$guest" = none ]; then return 0; fi
-  [[ "$guest" =~ $DMS_DRILL_EVIDENCE_GUEST_RE ]] || { echo "evidence: GUEST_ASSERTED is not the fixed key list"; return 1; }
+  [[ "$guest" =~ $guest_re ]] || { echo "evidence: GUEST_ASSERTED is not the fixed key list"; return 1; }
   [ "$kind" = GO ] || return 0
   [ "$(_dms_evidence_field "$guest" restore)" = ok ] || { echo "evidence: a GO without restore=ok"; return 1; }
   for e in tables per_table_digest catalog_shape; do
@@ -177,6 +211,135 @@ _dms_evidence_policy_core() {
   # F3: a GO only for the restore environment of the signed contract, as the guest applied and observed it.
   [[ "$(_dms_evidence_field "$guest" env)" =~ ^[0-9a-f]{64}$ ]] && [ "$(_dms_evidence_field "$guest" env)" = "$(_dms_evidence_field "$exp" env)" ] \
     || { echo "evidence: a GO whose restore environment differs from the signed environment contract"; return 1; }
+  [ "$contract" = 5 ] && return 0
+  # Contract 6 (Pack 67b §3.4, E-3): the public schema's owner and the default privileges the guest restored equal the
+  # host's model, and the DEFAULT-ACL-only and grant-only roles own nothing.
+  for e in schema_owner_sha256 default_acl; do
+    g="$(_dms_evidence_field "$guest" "$e")"
+    [[ "$g" =~ ^[0-9a-f]{64}$ ]] && [ "$g" = "$(_dms_evidence_field "$exp" "$e")" ] || { echo "evidence: a GO whose guest ${e} differs from the expected one"; return 1; }
+  done
+  [ "$(_dms_evidence_field "$guest" defacl_only_owned)" = 0 ] || { echo "evidence: a GO in which a DEFAULT_ACL_ONLY role owns an object"; return 1; }
+  [ "$(_dms_evidence_field "$guest" grant_only_owned)" = 0 ] || { echo "evidence: a GO in which a GRANT_ONLY role owns an object"; return 1; }
+}
+
+# dms_evidence_fact_form <decision>
+# Evidence contract 6 (OD-R6-2 v19 §8.9 part 3, "Absent facts"; owner decision #32, 68bj): the ONE form the three TOC
+# facts take in a record of this outcome kind and stage, by the stage's position against the single collection point
+# (the start of archive_size). Prints one of:
+#   none                 STARTED: no fact field
+#   NOT_REACHED:<stage>  REFUSED or ABORTED at a recorded stage before archive_size
+#   UNAVAILABLE:<stage>  ABORTED at archive_size; REFUSED or ABORTED at input_disk; the signer's unclosed closures
+#   values:no            REFUSED at archive_size (the D6 refusal): the three values, d6_fits=no
+#   values:yes           ABORTED at vm, REFUSED at vm_launch, ABORTED at vm_no_status, GO, FAIL: the values, d6_fits=yes
+# and returns 1 for any other pair (a stage never recorded, or a kind that stage never records): no form, so no record.
+dms_evidence_fact_form() {
+  local decision="${1:?decision}" kind stage
+  kind="${decision%%:*}"
+  case "$kind" in
+    STARTED) [ "$decision" = STARTED ] && echo none && return 0; return 1 ;;
+    GO) [ "$decision" = GO ] && echo values:yes && return 0; return 1 ;;
+    FAIL) echo values:yes; return 0 ;;
+    REFUSED | ABORTED) stage="${decision#*:}" ;;
+    *) return 1 ;;
+  esac
+  [[ "$DMS_DRILL_EVIDENCE_STAGES" == *" ${stage} "* ]] || return 1
+  case "$stage" in
+    lock | start | configuration_values | limits | pg_client | work_dir | manifest | manifest_revoked | env_contract \
+      | env_compatibility | image_properties | backup_source | backup_integrity | archive_inspection | archive_toc \
+      | archive_extensions | archive_counts | archive_p5) echo "NOT_REACHED:${stage}" ;;
+    archive_size) if [ "$kind" = REFUSED ]; then echo values:no; else echo UNAVAILABLE:archive_size; fi ;;
+    input_disk) echo UNAVAILABLE:input_disk ;;
+    vm | vm_no_status) [ "$kind" = ABORTED ] || return 1; echo values:yes ;;
+    vm_launch) [ "$kind" = REFUSED ] || return 1; echo values:yes ;;
+    unclosed | unclosed_after_boot) [ "$kind" = ABORTED ] || return 1; echo "UNAVAILABLE:${stage}" ;;
+    *) return 1 ;;
+  esac
+}
+
+# dms_evidence_marker_list <marker> — the marker-only EXPECTED list (IF-24): one marker for each of the three facts.
+dms_evidence_marker_list() {
+  local m="${1:?marker}"
+  printf 'toc_listing=%s,owner_set=%s,data_size=%s' "$m" "$m" "$m"
+}
+
+# dms_evidence_d6_working_mib <archive bytes> <uncompressed data bytes> — the D6 working space (restore-drill-vm.sh:
+# the larger of 8 x the archive and 4 x the data, in MiB, plus 256).
+dms_evidence_d6_working_mib() {
+  local b="${1:?archive bytes}" d="${2:?data bytes}" basis
+  basis=$((b * 8 > d * 4 ? b * 8 : d * 4))
+  echo $((basis / 1048576 + 256))
+}
+
+# _dms_evidence_fact_form_check <assoc array name> <form> — a contract-6 record's EXPECTED against its one form: the
+# exact marker list (its stage the record's own), or the full value list whose facts are consistent with each other and
+# with the record: toc_owners=equal exactly when toc_owners_missing=0; d6_working_mib recomputed from BACKUP_BYTES and
+# data_bytes; d6_fits the verdict of that number and the one the form requires. A value where a marker is due, a marker
+# where a value is due, a missing fact or any other d6_fits is refused.
+_dms_evidence_fact_form_check() {
+  local -n F="${1:?array}"
+  local form="${2:?form}" exp="${F[DMS_DRILL_EVIDENCE_EXPECTED]:-}" missing owners data working fits want
+  case "$form" in
+    none) [ "$exp" = none ] || { echo "evidence: a STARTED record carries an expectation"; return 1; }; return 0 ;;
+    NOT_REACHED:* | UNAVAILABLE:*)
+      [ "$exp" = "$(dms_evidence_marker_list "$form")" ] || { echo "evidence: EXPECTED is not the marker list ${form} this outcome and stage require (contract 6)"; return 1; }
+      return 0 ;;
+  esac
+  [[ "$exp" =~ $DMS_DRILL_EVIDENCE_EXPECTED_RE ]] || { echo "evidence: EXPECTED is not the contract-6 value list this outcome and stage require (a marker, a missing or a malformed fact)"; return 1; }
+  [[ "${F[DMS_DRILL_EVIDENCE_BACKUP_SHA256]:-}" =~ ^[0-9a-f]{64}$ ]] && [ "${F[DMS_DRILL_EVIDENCE_BACKUP_BYTES]:-0}" -gt 0 ] \
+    || { echo "evidence: TOC facts without the verified archive they belong to"; return 1; }
+  owners="$(_dms_evidence_field "$exp" toc_owners)"; missing="$(_dms_evidence_field "$exp" toc_owners_missing)"
+  { [ "$owners" = equal ] && [ "$missing" = 0 ]; } || { [ "$owners" = subset ] && [ "$missing" -gt 0 ]; } \
+    || { echo "evidence: toc_owners=${owners} contradicts toc_owners_missing=${missing}"; return 1; }
+  data="$(_dms_evidence_field "$exp" data_bytes)"; working="$(_dms_evidence_field "$exp" d6_working_mib)"; fits="$(_dms_evidence_field "$exp" d6_fits)"
+  [ "$working" = "$(dms_evidence_d6_working_mib "${F[DMS_DRILL_EVIDENCE_BACKUP_BYTES]}" "$data")" ] || { echo "evidence: d6_working_mib is not the D6 working space of this archive and data size"; return 1; }
+  if [ "$working" -le "$DMS_DRILL_EVIDENCE_D6_TMPFS_MAX_MIB" ]; then want=yes; else want=no; fi
+  [ "$fits" = "$want" ] || { echo "evidence: d6_fits=${fits} is not the D6 verdict of d6_working_mib=${working}"; return 1; }
+  [ "$fits" = "${form#values:}" ] || { echo "evidence: d6_fits=${fits} where this outcome and stage require d6_fits=${form#values:}"; return 1; }
+}
+
+# dms_evidence_custody_facts <verified record file | ->
+# The RSM custody-log line for an R6-C2 run (v19 §8.2, §8.9 part 3; IF-10, IF-30), from a record the caller has already
+# verified (dms_evidence_verify_store), or `-` for a run that produced no outcome record. Pure: reads the record, prints
+# one line, changes nothing. The facts are copied as signed, or their markers; a marker is written as NOT_REACHED or
+# UNAVAILABLE with its stage. counts=no whenever any fact is a marker or toc_owners is not equal (a marker never
+# satisfies the custody rule). rsm_fields=yes only for a record past the staged copy's re-hash that carries values
+# (ABORTED:vm, REFUSED:vm_launch, ABORTED:vm_no_status, GO, FAIL); REFUSED:archive_size's values go to the custody log
+# only.
+dms_evidence_custody_facts() {
+  local rec="${1:?record or -}" k v dec seq run contract exp form m
+  if [ "$rec" = - ]; then
+    echo "custody signed_record=NOT_REACHED toc_listing=NOT_REACHED owner_set=NOT_REACHED data_size=NOT_REACHED rsm_fields=no counts=no"
+    return 0
+  fi
+  local -A F=()
+  while IFS= read -r v || [ -n "$v" ]; do
+    [[ "$v" =~ ^(DMS_DRILL_EVIDENCE_[A-Z0-9_]+)=(.*)$ ]] || { echo "custody: not an evidence record"; return 1; }
+    F[${BASH_REMATCH[1]}]="${BASH_REMATCH[2]}"
+  done < "$rec"
+  dec="${F[DMS_DRILL_EVIDENCE_DECISION]:-}"; seq="${F[DMS_DRILL_EVIDENCE_SEQ]:-}"; run="${F[DMS_DRILL_EVIDENCE_RUN_ID]:-}"
+  contract="${F[DMS_DRILL_EVIDENCE_CONTRACT]:-}"; exp="${F[DMS_DRILL_EVIDENCE_EXPECTED]:-}"
+  [[ "$seq" =~ ^[0-9]{6}$ ]] && [[ "$run" =~ ^dmsdrill-[0-9a-f]{12}$ ]] || { echo "custody: not an evidence record"; return 1; }
+  if [ "$contract" != 6 ]; then
+    echo "custody seq=${seq} run=${run} decision=${dec} contract=${contract} toc_facts=absent_before_contract_6 rsm_fields=no counts=no"
+    return 0
+  fi
+  [ "$dec" != STARTED ] || { echo "custody: a STARTED record is not an outcome"; return 1; }
+  form="$(dms_evidence_fact_form "$dec")" || { echo "custody: ${dec} has no fact form"; return 1; }
+  case "$form" in
+    NOT_REACHED:* | UNAVAILABLE:*)
+      [ "$exp" = "$(dms_evidence_marker_list "$form")" ] || { echo "custody: the record's facts are not its stage's markers"; return 1; }
+      m="${form%%:*}:${form#*:}"
+      echo "custody seq=${seq} run=${run} decision=${dec} toc_listing=${m} owner_set=${m} data_size=${m} rsm_fields=no counts=no"
+      return 0 ;;
+  esac
+  [[ "$exp" =~ $DMS_DRILL_EVIDENCE_EXPECTED_RE ]] || { echo "custody: the record's facts are malformed"; return 1; }
+  local counts=yes rsm=yes
+  [ "$(_dms_evidence_field "$exp" toc_owners)" = equal ] || counts=no
+  [ "$dec" != REFUSED:archive_size ] || rsm=no
+  printf 'custody seq=%s run=%s decision=%s toc_listing=%s pg_restore_version=%s owner_set=%s toc_owners_sha256=%s toc_owners_missing=%s data_size=%s d6_working_mib=%s d6_fits=%s rsm_fields=%s counts=%s\n' \
+    "$seq" "$run" "$dec" "$(_dms_evidence_field "$exp" toc_sha256)" "$(_dms_evidence_field "$exp" pg_restore_version)" \
+    "$(_dms_evidence_field "$exp" toc_owners)" "$(_dms_evidence_field "$exp" toc_owners_sha256)" "$(_dms_evidence_field "$exp" toc_owners_missing)" \
+    "$(_dms_evidence_field "$exp" data_bytes)" "$(_dms_evidence_field "$exp" d6_working_mib)" "$(_dms_evidence_field "$exp" d6_fits)" "$rsm" "$counts"
 }
 
 # dms_evidence_binding_check <store> <decision> <run id>
@@ -214,7 +377,7 @@ dms_evidence_binding_check() {
 dms_evidence_verify_store() {
   local store="${1:?store}" anchor="${2:?anchor}" headlog="${3:-}" witness="${4:-}" rootgo="${5:-0}" n=0 prev=genesis d f line k v signer keys last why storeid=""
   local -a shas=()
-  local open="" o_op="" o_host="" o_at="" o_inst="" dec
+  local open="" o_op="" o_host="" o_at="" o_inst="" dec c6=0
   local -A runs=()
   shopt -s nullglob
   local dirs=("$store"/[0-9][0-9][0-9][0-9][0-9][0-9])
@@ -244,6 +407,8 @@ dms_evidence_verify_store() {
     [ "$keys" = "$DMS_DRILL_EVIDENCE_KEYS" ] || { echo "FAIL $(basename "$d"): key set or order differs"; return 1; }
     # R6C-5: every record is re-checked for consistency, not only for its signature.
     why="$(_dms_evidence_policy_core seen - - -)" || { echo "FAIL $(basename "$d"): ${why#evidence: }"; return 1; }
+    # Contract 6 extends a contract-5 store; it is never followed by a contract-5 record (no downgrade).
+    if [ "${seen[DMS_DRILL_EVIDENCE_CONTRACT]}" = 6 ]; then c6=1; elif [ "$c6" = 1 ]; then echo "FAIL $(basename "$d"): a contract-5 record after a contract-6 record"; return 1; fi
     if [ -z "$storeid" ]; then storeid="${seen[DMS_DRILL_EVIDENCE_STORE_ID]}"; elif [ "$storeid" != "${seen[DMS_DRILL_EVIDENCE_STORE_ID]}" ]; then
       echo "FAIL $(basename "$d"): a record of another store (STORE_ID differs)"; return 1
     fi
@@ -319,7 +484,7 @@ dms_evidence_publish() {
   shopt -u nullglob
   seq="$(printf '%06d' $((10#$n + 1)))"
   rec="$(
-    printf 'DMS_DRILL_EVIDENCE_CONTRACT=5\nDMS_DRILL_EVIDENCE_SEQ=%s\nDMS_DRILL_EVIDENCE_PREV_SHA256=%s\n' "$seq" "$prev"
+    printf 'DMS_DRILL_EVIDENCE_CONTRACT=%s\nDMS_DRILL_EVIDENCE_SEQ=%s\nDMS_DRILL_EVIDENCE_PREV_SHA256=%s\n' "$DMS_DRILL_EVIDENCE_CONTRACT_CURRENT" "$seq" "$prev"
     printf 'DMS_DRILL_EVIDENCE_SIGNER=%s\nDMS_DRILL_EVIDENCE_CALLER=%s\nDMS_DRILL_EVIDENCE_INSTALL=%s\n' "$principal" "$caller" "$install"
     printf 'DMS_DRILL_EVIDENCE_STORE_ID=%s\n' "$storeid"
     printf 'DMS_DRILL_EVIDENCE_SIGNED_AT=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -337,7 +502,7 @@ dms_evidence_publish() {
     _dms_evidence_value_ok "${v%%=*}" "${v#*=}" || { rm -rf -- "$stage"; echo "evidence: invalid value for ${v%%=*}"; return 1; }
     keys="${keys}${keys:+ }${v%%=*}"
   done < "${stage}/record"
-  [ "$keys" = "$DMS_DRILL_EVIDENCE_KEYS" ] || { rm -rf -- "$stage"; echo "evidence: the record's key set differs from contract 5"; return 1; }
+  [ "$keys" = "$DMS_DRILL_EVIDENCE_KEYS" ] || { rm -rf -- "$stage"; echo "evidence: the record's key set differs from contract ${DMS_DRILL_EVIDENCE_CONTRACT_CURRENT}"; return 1; }
   # P5-5: the record, its signature and the staging directory reach the disk before the rename publishes them.
   if ! ssh-keygen -Y sign -f "$key" -n "$DMS_DRILL_EVIDENCE_NAMESPACE" "${stage}/record" > /dev/null 2>&1 \
     || ! ssh-keygen -Y verify -f "$anchor" -I "$principal" -n "$DMS_DRILL_EVIDENCE_NAMESPACE" -s "${stage}/record.sig" < "${stage}/record" > /dev/null 2>&1 \

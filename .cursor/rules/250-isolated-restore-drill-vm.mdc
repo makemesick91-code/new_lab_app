@@ -1,5 +1,5 @@
 ---
-description: R6-B6 isolated restore drill (finding A-1; owner directive "R6-B6 ISOLATED RESTORE DRILL", D1–D10, 2026-11-25) — a backup is replayed for a drill only in a disposable VM on an isolated drill host, never on the production kernel; inside the VM in a systemd system unit under DynamicUser, as a non-superuser role, with psql restricted mode and the load guard; role names from a signed, revocable manifest; a pg_dump 16 custom-format archive validated by its TOC (types, schema, owners, extension allowlist); GO only from host-checkable facts including a per-table row digest; evidence signed by a separate signer account, atomic and hash-chained. The in-place superuser replay is retired.
+description: R6-B6 isolated restore drill (finding A-1; owner directive "R6-B6 ISOLATED RESTORE DRILL", D1–D10, 2026-11-25) — a backup is replayed for a drill only in a disposable VM on an isolated drill host, never on the production kernel; inside the VM in a systemd system unit under DynamicUser, as a non-superuser role, with psql restricted mode and the load guard; role names from a signed, revocable manifest; a pg_dump 16 custom-format archive validated by its TOC (types, schema, owners, extension allowlist, and bounded public-schema ownership and default-privilege entries); every full-drill GO and FAIL record carries the archive's TOC facts; GO only from host-checkable facts including a per-table row digest; evidence signed by a separate signer account, atomic and hash-chained. The in-place superuser replay is retired.
 globs: scripts/restore-drill-vm.sh, scripts/restore-drill-vm-guest.sh, scripts/restore-drill-evidence-signer.sh, scripts/lib/restore-archive.sh, scripts/restore-drill-vm-image.sh, scripts/restore-drill-sandbox-inner.sh, scripts/lib/restore-sandbox.sh, scripts/lib/restore-vm.sh, scripts/lib/restore-manifest.sh, scripts/lib/restore-evidence.sh, scripts/rollout-restore-drill.sh, deploy/restore-drill-vm/**
 alwaysApply: false
 ---
@@ -29,11 +29,15 @@ replaced it with isolation (design: `docs/architecture/r6-b6-isolated-restore-dr
    - the inner script attests the effective profile before it reads any input.
 5. **The replay identity:**
    - the restore role is NOSUPERUSER (D4); the bootstrap superuser becomes NOLOGIN before the first byte of the
-     backup is read;
+     backup is read. No statement runs as any superuser after that point. Every manifest role, including one that is
+     a superuser in production, is a plain NOLOGIN role in the guest;
    - psql restricted mode is load-bearing and is never retired (D5); the load guard stays as defense in depth.
 6. **D3:** role names come only from a manifest signed with `ssh-keygen -Y sign -n dms-restore-role-manifest`,
    verified against the drill host's root-owned trust anchor. D-Q6-a and P5 are decided against that manifest, never
    against a live production cluster.
+   - Manifest contract 3 adds `DEFAULT_ACL_ONLY_ROLES`, roles that may own default-privilege entries and nothing else,
+     and `GRANT_ONLY_ROLES`, roles that receive privileges and own nothing (the runtime after R6 may be one; the R6
+     owner never is). The two lists are disjoint subsets of `ROLES`. Under contract 2 both are empty.
 7. **The backup is a pg_dump 16 custom-format archive (PR-6), never plain SQL.**
    - The host reads it only through a pinned `pg_restore`, inside a hardened per-user unit (`dms_archive_inspect`).
    - Its TOC must pass `dms_archive_toc_validate`:
@@ -41,7 +45,12 @@ replaced it with isolation (design: `docs/architecture/r6-b6-isolated-restore-dr
      - owners from the manifest;
      - plain lowercase names;
      - extensions from `DMS_DRILL_EXTENSION_ALLOWLIST` (PR-8; enforced again after the restore and by pruning the
-       image).
+       image);
+     - at most one `SCHEMA - public <owner>` entry, its owner the runtime before R6 and the R6 owner after;
+       `DEFAULT ACL` entries only for TABLES or SEQUENCES, schema none or `public`, owner from the manifest, matched by
+       the whole line and by full type name (P4P-7); their grantees and privileges parsed from their text on the host
+       against an allowlist (TABLES: SELECT, INSERT, UPDATE, DELETE; SEQUENCES: USAGE, SELECT, UPDATE), never WITH
+       GRANT OPTION, never PUBLIC, never REVOKE; no entry of any kind owned by a role of `GRANT_ONLY_ROLES`.
    - The guest restores section by section (pre-data, the guard, data, post-data). Never add a text heuristic over
      COPY data.
    - The inspection unit refuses, and never truncates, a TOC or count list above its limit (P4P-2). It hides the
@@ -52,6 +61,10 @@ replaced it with isolation (design: `docs/architecture/r6-b6-isolated-restore-dr
      and its remaining ACLs are restored only after every table, row, index and constraint exists. Anything evaluated
      before then that names a dump function fails with 42883. Never move a FUNCTION entry earlier. The post-restore
      checks (call count, catalog shape) are defence in depth, not the boundary.
+   - **The archive's SCHEMA and DEFAULT ACL entries are never restored from their text.** The restore role sets the
+     public schema's owner before pre-data and re-creates the default privileges after the ACL phase, by statements
+     the drill composes from the host-parsed fields only. No archive-derived SQL text runs as a superuser, and no
+     statement at all runs as one after NOLOGIN.
    - `pg_database_owner` may own only the public schema's ACL or comment (P4P-3).
 8. **GO** needs every host-checkable fact:
    - VM exit 0; the echoed run id and payload digest;
@@ -62,7 +75,8 @@ replaced it with isolation (design: `docs/architecture/r6-b6-isolated-restore-dr
      longer resolve; no extension outside the allowlist;
    - no user function ran during the restore (`track_functions=all`, flushed per section) (P4P-1);
    - the guest's per-table digest, table count and catalog shape equal to those the host computed from the archive
-     (PR-5, P4P-1).
+     (PR-5, P4P-1), and the guest's public-schema owner and default-privilege digest equal to those the host parsed,
+     and the DEFAULT-ACL-only and grant-only roles owning nothing.
 9. **D10, VR-4, PR-9, evidence:**
    - Records are signed by a SEPARATE signer account reached only through one sudoers rule. The operator, and
      therefore QEMU, never holds the key, the store or the head log.
@@ -72,7 +86,17 @@ replaced it with isolation (design: `docs/architecture/r6-b6-isolated-restore-dr
    - Each record keeps `HOST_VERIFIED` apart from `GUEST_ASSERTED` (VR-1): a GO is never stronger than the guest's
      integrity.
    - The signer signs only a request consistent with itself (`dms_evidence_request_policy`): its own host, a pinned
-     image digest, the D6 limits and the fixed fact list. A GO also needs equal digests, shapes and tables.
+     image digest, the D6 limits and the fixed fact list of its outcome kind (evidence contract 6). A GO also needs
+     equal digests, shapes, tables, schema owner and default privileges. Every GO and FAIL, and a refusal at the D6
+     sizing, carries the TOC listing's sha256 (computed under TZ=UTC and LC_ALL=C, with the `pg_restore` version), the
+     TOC owner set's equality result against the owning roles (`ROLES` minus `GRANT_ONLY_ROLES`) and the uncompressed
+     data size with its D6 verdict.
+   - **A fact a drill did not collect is marked, never omitted, inferred or fabricated** (owner directive 2026-11-30
+     §8). The three facts are collected together at the start of `archive_size`. A REFUSED or ABORTED record before
+     that stage carries `NOT_REACHED:<stage>`; `ABORTED:archive_size` and every `input_disk` record carry
+     `UNAVAILABLE:<stage>`; the signer's `ABORTED:unclosed` and `ABORTED:unclosed_after_boot` carry
+     `UNAVAILABLE:<that stage>`; the STARTED record carries none. GO, FAIL and `REFUSED:archive_size` carry values
+     only. The signer and the verifier refuse any other form. A marker never satisfies an acceptance or custody rule.
    - The signer refuses to run under a file-size limit, or from code, a key or a head-log directory that another
      identity can change. It uses `/bin/bash` by absolute path.
    - The sudoers rule must not allow SETENV.
@@ -173,3 +197,36 @@ with these permanent limitations; never report it without them:
 - Production operational readiness remains NO-GO.
 
 Reopen R6-B6 only for a new material finding that invalidates this acceptance.
+
+## R6-B6-REOPEN-1 (owner decision D-10, 2026-12-06) — PENDING REACCEPTANCE
+R6-B6 was reopened under this rule by the owner's signed decision D-10 (2026-12-06 19:36 WITA; record sha256
+`bebff919…4b4e`, scope annex sha256 `21bc298c…4be9`, subject to the owner's directive of 2026-11-30 §8) for finding H-1
+(the released drill refused an archive of production's recorded shape: SCHEMA public ownership and DEFAULT ACL entries)
+and V7-M1/V6-M2 (no released code established the archive's TOC listing hash, owner-set equality and data size). The
+A-1 closure above is kept verbatim as history. The amendments to #5, #6, #7, #8 and #9 that name this reopening's
+contracts (manifest contract 3, evidence contract 6, the markers) take effect only with the owner's reacceptance.
+- **Scope, nothing else:** the archive-check change of OD-H1 option (a) (#6, #7, #8) and the TOC evidence of OD-TOC
+  option (i) (#9), with no inspection-only mode, no new execution mode and no new outcome kind. One implementation
+  cycle, one pair of independent adversarial reviews (Linux/systemd/VM; PostgreSQL restore security), one run of the
+  real-isolation gates on `validation/r6-b6-real-isolation` only, required CI on the exact SHA.
+- **Preserved without exception:** archive integrity, the TOC allowlist (widened only as in #7), the per-table row
+  digest, the extension allowlist, trusted-copy enforcement, digest verification, TOCTOU protection, privileged
+  restore isolation (VM, DynamicUser, non-superuser replay, psql restricted mode, QEMU identity, no network), the D6
+  limits, signed, witnessed and hash-chained evidence, the restore order (P5-1), P4P-3 and D-Q6-a.
+- **Archive-crafting fixtures (owner decision Q5):** only the same-length DEFAULT ACL canary the scope requires, a
+  statement text that must never run. A TABLE-entry text generator (G-5) only if both reviewers establish that it is
+  necessary within the approved scope. No other generator.
+- **Residual (owner decision Q7):** the signer's INSTALL code digest covers the drill install's `pg_restore`, not the
+  supervisor's binary that produces the listing. `pg_restore_version` is taken from the supervisor's inspection unit.
+  This waives no binary-identity, archive-integrity or isolation invariant; if it keeps one from being demonstrated,
+  work stops for a separate owner decision. Never claim a verification that was not performed.
+- **Synthetic data and authorised isolated environments only.** No production archive is decrypted, inspected or
+  restored under this reopening. A production archive is drilled only as R6-C2, under A22 and an explicit owner order;
+  its TOC facts are established at the first R6-C2 run (RES-19 stays a declared residual until then).
+- **R6-C2 stays required and is never waived. R6-D stays BLOCKED** and does not depend on a drill host. Clinical
+  disaster recovery and Full Operational Readiness stay NO-GO. Until reacceptance, R6-B6 is withdrawn from the SPN4
+  engineering numerator (one item; the denominator stays 14).
+- **Reacceptance needs all of:** the changes with their adversarial regression tests; both reviews with no open HIGH;
+  the real-isolation gates green on the exact final SHA; required CI green on that SHA (the Full Suite reported NOT RUN
+  if deferred); the merge approved by the owner; and the owner's dated reacceptance decision, which re-attaches the
+  A-1 permanent limitations above, the reopening's residuals and the Q7 residual. Never report it without them.

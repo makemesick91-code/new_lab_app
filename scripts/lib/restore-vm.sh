@@ -4,7 +4,7 @@
 #
 # The drill VM has NO network device. The host hands it one read-only raw disk (the input) and one small raw disk (the
 # output); no filesystem is needed on either, so the host builds them without privileges:
-#   input   4096-byte header (text, NUL-padded), then the payload (the custom-format archive, PR-6) ENCRYPTED with
+#   input   DMS_VM_HEADER_BYTES-byte header (16384; text, NUL-padded), then the payload (the custom-format archive, PR-6) ENCRYPTED with
 #           AES-256-CTR under a fresh per-run key carried in the header, padded to 512 bytes. The encryption is not for
 #           secrecy (the key travels with it): it makes every byte the guest kernel, udev or libblkid could probe on
 #           the disk unpredictable, so dump content can never be shaped into a superblock or partition table (VR-6)
@@ -22,10 +22,13 @@ if [ -n "${DMS_RESTORE_VM_LOADED:-}" ]; then
 fi
 DMS_RESTORE_VM_LOADED=1
 
-DMS_VM_HEADER_BYTES=4096
+# R6-B6-REOPEN-1 (IF-20, 68k drift D-8): 64 role names and up to 32 default-privilege tuples no longer fit 4096 bytes.
+DMS_VM_HEADER_BYTES=16384
 DMS_VM_OUTPUT_BYTES=65536
 DMS_VM_OUTPUT_READ_BYTES=8192
-DMS_VM_INPUT_KEYS="run_id payload_bytes payload_sha256 payload_key payload_iv roles runtime_role extension_allowlist locale env_pins tmpfs_mib memory_mib tasks timeout_seconds"
+# R6-B6-REOPEN-1 (Pack 67b §3.2 "Inputs to the guest"; IF-19): the public schema's owner, the parsed default-privilege
+# tuples and the two contract-3 role lists, all from the host's validated TOC, parsed statements and verified manifest.
+DMS_VM_INPUT_KEYS="run_id payload_bytes payload_sha256 payload_key payload_iv roles runtime_role extension_allowlist locale env_pins tmpfs_mib memory_mib tasks timeout_seconds schema_owner default_acls defacl_only_roles grant_only_roles"
 DMS_VM_INPUT_SERIAL=dmsdrill-input
 DMS_VM_OUTPUT_SERIAL=dmsdrill-output
 # shellcheck disable=SC2034  # read by the guest agent
@@ -48,8 +51,26 @@ _dms_vm_input_value_ok() {
     # F3: the contract's pinned restore-session settings, all sixteen, or none.
     env_pins) [[ "$2" =~ ^(none|[A-Za-z_]{1,40}=[A-Za-z0-9_.,/@\ :+-]{1,64}(\;[A-Za-z_]{1,40}=[A-Za-z0-9_.,/@\ :+-]{1,64}){15})$ ]] ;;
     tmpfs_mib | memory_mib | tasks | timeout_seconds) [[ "$2" =~ ^[1-9][0-9]{0,6}$ ]] ;;
+    schema_owner) [[ "$2" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] ;;
+    # owner:schema:type:grantee:privs, type r (TABLES, privileges a r w d in that order) or S (SEQUENCES, r w U).
+    default_acls) [ "$2" = none ] || dms_vm_default_acls_ok "$2" ;;
+    defacl_only_roles | grant_only_roles) [[ "$2" =~ ^(none|[a-z_][a-z0-9_]{0,62}(\ [a-z_][a-z0-9_]{0,62}){0,63})$ ]] ;;
     *) return 1 ;;
   esac
+}
+
+# dms_vm_default_acls_ok <tuples> — up to 32 space-separated canonical tuples owner:schema:type:grantee:privs (schema
+# - or public; type r with a non-empty, ordered subset of arwd, or S with one of rwU; plain role names). The guest
+# re-checks the same grammar before it composes any statement from it.
+dms_vm_default_acls_ok() {
+  local t n=0
+  [[ "${1:-}" =~ ^[a-zA-Z0-9_:\ -]+$ ]] && [[ "$1" != *"  "* ]] && [ "${1# }" = "$1" ] && [ "${1% }" = "$1" ] || return 1
+  for t in $1; do
+    n=$((n + 1))
+    [ "$n" -le 32 ] || return 1
+    [[ "$t" =~ ^[a-z_][a-z0-9_]{0,62}:(-|public):r:[a-z_][a-z0-9_]{0,62}:a?r?w?d?$ ]] || [[ "$t" =~ ^[a-z_][a-z0-9_]{0,62}:(-|public):S:[a-z_][a-z0-9_]{0,62}:r?w?U?$ ]] || return 1
+    [ "${t##*:}" != "" ] || return 1
+  done
 }
 
 # dms_vm_input_build <input image> <plaintext payload file> <assoc array name with every DMS_VM_INPUT_KEYS key>

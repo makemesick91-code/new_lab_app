@@ -79,16 +79,27 @@ RECORDABLE=0; RECORDED=0; RUN_ID=""; STAGE=arguments
 STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 EXPECTED_SHA256=""; MANIFEST=""; BACKUP_FILE=""; BACKUP_BYTES=0; MANIFEST_SHA=""; IMAGE_SHA=""
 EXPECT_TABLES=""; EXPECT_ROWS=""; EXPECT_DIGEST=""; EXPECT_SHAPE=""; VM_RAN=0
+# Evidence contract 6 (R6-B6-REOPEN-1): the three TOC facts and the expected fidelity facts, collected together at the
+# start of archive_size (TOC_FACTS); empty until then, and never inferred.
+DATA_BYTES=""; TOC_FACTS=""; EXPECT_SCHEMA_OWNER=""; EXPECT_DEFAULT_ACL=""
 ENV_CONTRACT=""; ENV_SHA=""; EXPECT_ENV=""; ENV_PINS=""
 declare -A DMS_VM_OUTPUT=()
 # The request for the separate signer (VR-4, D10). VR-1: what the host verified is kept apart from what the guest
 # asserted. A refused or aborted drill carries `none` wherever a fact was never established.
 evidence_request() { # <decision>
-  local decision="$1" kind="${1%%:*}" hv exp guest dg ge
+  local decision="$1" kind="${1%%:*}" hv exp guest dg ge form f v
   [ "$kind" = GO ] || [ "$kind" = FAIL ] && hv="$DMS_DRILL_EVIDENCE_HOST_VERIFIED_FACTS" || hv=none
+  # Evidence contract 6 (OD-R6-2 v19 §8.9 part 3; owner decision #32): EXPECTED takes exactly the one form of this
+  # outcome and stage: none (STARTED), one NOT_REACHED/UNAVAILABLE marker per fact, or the collected values. A value
+  # that was not collected is never filled in: the record is then refused by the signer, not invented.
   exp=none
-  [ -n "$EXPECT_SHAPE" ] && [ -n "$ENV_SHA" ] && [ -n "$EXPECT_ENV" ] \
-    && exp="tables=${EXPECT_TABLES},rows=${EXPECT_ROWS},per_table_digest=${EXPECT_DIGEST},catalog_shape=${EXPECT_SHAPE},env_contract=${ENV_SHA},env=${EXPECT_ENV}"
+  form="$(dms_evidence_fact_form "$decision")" || form=none
+  case "$form" in
+    NOT_REACHED:* | UNAVAILABLE:*) exp="$(dms_evidence_marker_list "$form")" ;;
+    values:*)
+      [ -n "$EXPECT_SHAPE" ] && [ -n "$ENV_SHA" ] && [ -n "$EXPECT_ENV" ] && [ -n "$TOC_FACTS" ] \
+        && exp="tables=${EXPECT_TABLES},rows=${EXPECT_ROWS},per_table_digest=${EXPECT_DIGEST},catalog_shape=${EXPECT_SHAPE},env_contract=${ENV_SHA},env=${EXPECT_ENV},${TOC_FACTS}" ;;
+  esac
   guest=none
   if [ "$VM_RAN" = 1 ]; then
     dg="${DMS_VM_OUTPUT[sandbox_table_digest]:-none}"
@@ -107,6 +118,16 @@ evidence_request() { # <decision>
     ge="${DMS_VM_OUTPUT[sandbox_env_digest]:-none}"
     [[ "$ge" =~ ^([0-9a-f]{64}|none)$ ]] || ge=invalid
     guest="${guest},env=${ge}"
+    # Evidence contract 6 (Pack 67b §3.4): the guest's fidelity facts, as it asserts them (none when not reported).
+    for f in schema_owner_sha256 default_acl; do
+      v="${DMS_VM_OUTPUT[sandbox_${f}]:-none}"
+      [[ "$v" =~ ^([0-9a-f]{64}|none)$ ]] || v=invalid
+      guest="${guest},${f}=${v}"
+    done
+    for f in defacl_only_owned grant_only_owned; do
+      v="$(printf '%s' "${DMS_VM_OUTPUT[sandbox_${f}]:-none}" | tr -cd '0-9a-z' | head -c 12)"
+      guest="${guest},${f}=${v:-none}"
+    done
   fi
   printf 'DMS_DRILL_EVIDENCE_RUN_ID=%s\n' "$RUN_ID"
   printf 'DMS_DRILL_EVIDENCE_OPERATOR=%s\n' "${DMS_DRILL_OPERATOR:-$(id -un)}"
@@ -366,9 +387,26 @@ mkdir -m 0700 -- "$WORK/inspect" || refuse "cannot create the inspection directo
 INSPECT_UNIT="dmsinspect-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
 why="$(dms_archive_inspect "$STAGED" "$WORK/inspect" "${C[DMS_DRILL_PG_BINDIR]}" "$INSPECT_UNIT" "$SUP")" || refuse "${why} (a pg_dump 16 custom-format archive is required, PR-6)"
 INSPECT_UNIT=""
+# R6-B6-REOPEN-1 (v19 §8.9 part 3, the reorder): every input of the three TOC facts is produced and checked at the
+# stage that produces it, so their collection at the start of archive_size cannot fail there. The inspection's
+# version line (the pg_restore that made the listing) and its uncompressed data size are checked here.
+dms_archive_pg_restore_version "$WORK/inspect" > "$WORK/inspect/version.why" || refuse "$(head -c 300 "$WORK/inspect/version.why")"
+DATA_BYTES="$(cat -- "$WORK/inspect/bytes.txt" 2> /dev/null)"
+[[ "$DATA_BYTES" =~ ^[0-9]{1,15}$ ]] || { DATA_BYTES=""; refuse "the archive's uncompressed data size is unknown"; }
 STAGE=archive_toc
-why="$(dms_archive_toc_validate "$WORK/inspect/toc.txt" "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_ROLES]}" "$EXTENSIONS")" || refuse "$why"
-dms_archive_toc_validate "$WORK/inspect/toc.txt" "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_ROLES]}" "$EXTENSIONS" > /dev/null
+# The five manifest facts (manifest contract 3, D-5): every refusal of the bounded SCHEMA / DEFAULT ACL grammar and of
+# the grant-only and DEFAULT-ACL-only roles applies (R-T1…R-T20). Called in this shell: its results are globals.
+dms_archive_toc_validate "$WORK/inspect/toc.txt" "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_ROLES]}" "$EXTENSIONS" "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_RUNTIME_ROLE]}" "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_R6_OWNER_ROLE]}" "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES]}" "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES]}" "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_CONTRACT]}" > "$WORK/inspect/toc.why" \
+  || refuse "$(head -c 300 "$WORK/inspect/toc.why")"
+# Each DEFAULT ACL entry's own text, parsed (never executed) against the statement grammar (S-1…S-12).
+dms_archive_defacl_parse "$WORK/inspect" "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_ROLES]}" "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES]}" > "$WORK/inspect/defacl.why" \
+  || refuse "$(head -c 300 "$WORK/inspect/defacl.why")"
+# The catalog shape is checked at the stage that produces it (moved from archive_size, v19 §8.9 part 3).
+[[ "$DMS_ARCHIVE_SHAPE" =~ ^[0-9]{1,9}(:[0-9]{1,9}){6}$ ]] || refuse "the archive's catalog shape could not be computed"
+# R6-B6-REOPEN-1 (review 68mm I-1, 68mu N-2): the archive's SCHEMA public and DEFAULT ACL entries are excluded from every
+# restore list and hard-refused by the guest itself (restore-drill-sandbox-inner.sh, partition_toc, exit 23); their
+# effect is re-created there as the restore role from the parsed fields sent in the input header below, and the four
+# fidelity facts decide GO (decision, below).
 STAGE=archive_extensions
 # R6-B8 review MEDIUM-1: every extension the archive creates is named in the signed environment contract, whose versions
 # were matched to the image above (env_compatibility); an extension the contract does not name would restore unverified.
@@ -382,18 +420,28 @@ if [ "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_R6_OWNER_ROLE]}" != none ] && [ -n "
   refuse "the archive makes the runtime role an owner after R6 (P5)"
 fi
 STAGE=archive_size
-DATA_BYTES="$(cat -- "$WORK/inspect/bytes.txt" 2> /dev/null)"
-[[ "$DATA_BYTES" =~ ^[0-9]{1,15}$ ]] || refuse "the archive's uncompressed data size is unknown"
-# Phase 3 (decompression limit): the working space is sized from the larger of the compressed archive and the
-# UNCOMPRESSED data the host counted, so a small, very compressible archive is refused here, never run out of space.
-SIZE_BASIS=$(( BACKUP_BYTES * 8 > DATA_BYTES * 4 ? BACKUP_BYTES * 8 : DATA_BYTES * 4 ))
-TMPFS_MIB=$(( SIZE_BASIS / 1048576 + 256 ))
-[ "$TMPFS_MIB" -le "$TMPFS_MAX_MIB" ] || refuse "the archive needs about ${TMPFS_MIB} MiB of working space (${DATA_BYTES} bytes of data), above the pilot limit ${TMPFS_MAX_MIB} MiB (D6)"
+# The single collection point (v19 §8.9 part 3): the expectations, then the three TOC facts, all from inputs checked
+# at earlier stages, before the D6 verdict, so a D6 refusal carries them (d6_fits=no). A signal here is recorded as
+# ABORTED:archive_size, whose facts are UNAVAILABLE.
 EXPECT_TABLES="${#DMS_ARCHIVE_DATA_TABLES[@]}"
 EXPECT_DIGEST="$(dms_archive_digest "$WORK/inspect/counts.txt")"
 EXPECT_ROWS="$(awk -F'\t' '{ s += $2 } END { print s + 0 }' "$WORK/inspect/counts.txt")"
 EXPECT_SHAPE="$DMS_ARCHIVE_SHAPE"
-[[ "$EXPECT_SHAPE" =~ ^[0-9]{1,9}(:[0-9]{1,9}){6}$ ]] || { EXPECT_SHAPE=""; refuse "the archive's catalog shape could not be computed"; }
+# Phase 3 (decompression limit): the working space is sized from the larger of the compressed archive and the
+# UNCOMPRESSED data the host counted, so a small, very compressible archive is refused here, never run out of space.
+SIZE_BASIS=$(( BACKUP_BYTES * 8 > DATA_BYTES * 4 ? BACKUP_BYTES * 8 : DATA_BYTES * 4 ))
+TMPFS_MIB=$(( SIZE_BASIS / 1048576 + 256 ))
+if [ "$TMPFS_MIB" -le "$TMPFS_MAX_MIB" ]; then D6_FITS=yes; else D6_FITS=no; fi
+# (1) the sha256 of the validated listing, made under TZ=UTC and LC_ALL=C by the pg_restore whose version is recorded;
+# (2) the owner set against the owning roles (ROLES minus GRANT_ONLY_ROLES); (3) the data size and its D6 verdict.
+TOC_SHA="$(sha256sum < "$WORK/inspect/toc.txt" | cut -d' ' -f1)"
+OWNER_SET="$(dms_archive_owner_set_result "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_ROLES]}" "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES]}" | paste -sd, -)"
+EXPECT_SCHEMA_OWNER="$(dms_archive_schema_owner_sha256)"
+EXPECT_DEFAULT_ACL="$(dms_archive_defacl_digest)"
+TOC_FACTS="toc_sha256=${TOC_SHA},pg_restore_version=${DMS_ARCHIVE_PG_RESTORE_VERSION},${OWNER_SET},data_bytes=${DATA_BYTES},d6_working_mib=${TMPFS_MIB},d6_fits=${D6_FITS},schema_owner_sha256=${EXPECT_SCHEMA_OWNER},default_acl=${EXPECT_DEFAULT_ACL},defacl_only_owned=0,grant_only_owned=0"
+[[ "$TOC_FACTS" =~ ^toc_sha256=[0-9a-f]{64},pg_restore_version=16\.[0-9]{1,3},toc_owners=(equal|subset),toc_owners_sha256=[0-9a-f]{64},toc_owners_missing=[0-9]{1,3},data_bytes=[0-9]+,d6_working_mib=[0-9]+,d6_fits=(yes|no),schema_owner_sha256=[0-9a-f]{64},default_acl=[0-9a-f]{64},defacl_only_owned=0,grant_only_owned=0$ ]] \
+  || { TOC_FACTS=""; refuse "the archive's TOC facts could not be established"; }
+[ "$D6_FITS" = yes ] || refuse "the archive needs about ${TMPFS_MIB} MiB of working space (${DATA_BYTES} bytes of data), above the pilot limit ${TMPFS_MAX_MIB} MiB (D6)"
 
 # --- The input disk (encrypted), then the VM under the QEMU identity (D1, Phase 3) ----------------------------------
 STAGE=input_disk
@@ -411,7 +459,9 @@ declare -A IN=([run_id]="$RUN_ID" [payload_bytes]="$PAYLOAD_BYTES" [payload_sha2
   [roles]="${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_ROLES]}" [runtime_role]="${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_RUNTIME_ROLE]}"
   [extension_allowlist]="${DMS_ARCHIVE_EXTENSIONS:-none}"
   [locale]="${DMS_ENV_CONTRACT[DMS_ENV_DATCOLLATE]}" [env_pins]="$ENV_PINS" [tmpfs_mib]="$TMPFS_MIB"
-  [memory_mib]="$UNIT_MEMORY_MIB" [tasks]="$TASKS" [timeout_seconds]="$UNIT_TIMEOUT")
+  [memory_mib]="$UNIT_MEMORY_MIB" [tasks]="$TASKS" [timeout_seconds]="$UNIT_TIMEOUT"
+  [schema_owner]="$DMS_ARCHIVE_SCHEMA_OWNER" [default_acls]="${DMS_ARCHIVE_DEFACL_TUPLES[*]:-none}"
+  [defacl_only_roles]="${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES]}" [grant_only_roles]="${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES]}")
 dms_vm_input_build "$WORK/input.raw" "$WORK/payload" IN || refuse "cannot build the input disk"
 rm -f -- "$WORK/payload"
 STAGE=vm
@@ -457,6 +507,12 @@ if [ "$(stat -c %s -- "$WORK/output.raw" 2> /dev/null)" = "$DMS_VM_OUTPUT_BYTES"
   if [ "$DECISION" = GO ] && [ "$IMAGE_SHA" != "${DMS_IMAGE_PROPERTIES[DMS_IMAGE_SHA256]}" ]; then DECISION="FAIL:image_properties_mismatch"; fi
   # D1: the VM had no network interface but loopback (the guest kernel's own view).
   if [ "$DECISION" = GO ] && [ "${DMS_VM_OUTPUT[vm_net_ifaces]:-}" != lo ]; then DECISION="FAIL:vm_has_network_interface"; fi
+  # Evidence contract 6 (Pack 67b §3.4, G-4): the public schema's owner and the default privileges the guest restored
+  # equal the host's model, and the DEFAULT-ACL-only and grant-only roles own nothing; each its own FAIL reason.
+  if [ "$DECISION" = GO ] && [ "${DMS_VM_OUTPUT[sandbox_schema_owner_sha256]:-x}" != "$EXPECT_SCHEMA_OWNER" ]; then DECISION="FAIL:schema_owner_mismatch"; fi
+  if [ "$DECISION" = GO ] && [ "${DMS_VM_OUTPUT[sandbox_default_acl]:-x}" != "$EXPECT_DEFAULT_ACL" ]; then DECISION="FAIL:default_acl_mismatch"; fi
+  if [ "$DECISION" = GO ] && [ "${DMS_VM_OUTPUT[sandbox_defacl_only_owned]:-x}" != 0 ]; then DECISION="FAIL:defacl_only_owned_objects"; fi
+  if [ "$DECISION" = GO ] && [ "${DMS_VM_OUTPUT[sandbox_grant_only_owned]:-x}" != 0 ]; then DECISION="FAIL:grant_only_owned_objects"; fi
   # P5 from the restored catalog (PR-3): after R6, no object may be owned by the runtime role.
   if [ "$DECISION" = GO ] && [ "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_R6_OWNER_ROLE]}" != none ] \
     && [ "${DMS_VM_OUTPUT[sandbox_runtime_owned_objects]:-x}" != 0 ]; then DECISION="FAIL:p5_runtime_owned_objects"; fi

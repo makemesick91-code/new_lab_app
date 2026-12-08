@@ -51,7 +51,8 @@ const RDVM_BUILD = <<<'SH'
     printf 'SELECT 1;\n' > "$T/payload"
     declare -A IN=([run_id]=dmsdrill-0123456789ab [payload_bytes]=$(stat -c %s "$T/payload") [payload_sha256]=$(sha256sum "$T/payload" | cut -d' ' -f1)
       [payload_key]=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef [payload_iv]=00112233445566778899aabbccddeeff
-      [roles]="app_runtime dms_owner" [runtime_role]=app_runtime [extension_allowlist]=none [locale]=C.UTF-8 [env_pins]=none [tmpfs_mib]=1024 [memory_mib]=1536 [tasks]=64 [timeout_seconds]=1500)
+      [roles]="app_runtime dms_owner" [runtime_role]=app_runtime [extension_allowlist]=none [locale]=C.UTF-8 [env_pins]=none [tmpfs_mib]=1024 [memory_mib]=1536 [tasks]=64 [timeout_seconds]=1500
+      [schema_owner]=pg_database_owner [default_acls]=none [defacl_only_roles]=none [grant_only_roles]=none)
     dms_vm_input_build "$T/input.raw" "$T/payload" IN || exit 9
 
     SH;
@@ -65,7 +66,8 @@ it('builds an input disk without privileges and parses it back exactly (D1)', fu
         ->and($run['out'])->toContain("run_id=dmsdrill-0123456789ab\npayload_bytes=10\n")
         ->and($run['out'])->toContain('roles=app_runtime dms_owner')
         // The payload round-trips through AES-256-CTR, and the plaintext never appears on the disk (VR-6).
-        ->and($run['out'])->toContain("SELECT 1;\n\n4608\n0");
+        // R6-B6-REOPEN-1 (IF-20): a 16384-byte header, then the payload padded to 512 bytes
+        ->and($run['out'])->toContain("SELECT 1;\n\n16896\n0");
 });
 
 it('refuses an input header that is malformed, incomplete or carries an unknown or unsafe value', function (string $mutation) {
@@ -80,11 +82,58 @@ it('refuses an input header that is malformed, incomplete or carries an unknown 
     'injected role' => ['sed -i "s/^roles=app_runtime dms_owner$/roles=app_runtime x;y/" "$T/input.raw"'],
     'unknown key' => ['sed -i "s/^locale=/lokale=/" "$T/input.raw"'],
     'duplicate key' => ['sed -i "s/^locale=C.UTF-8$/run_id=dmsdrill-0123456789ab/" "$T/input.raw"'],
+    // R6-B6-REOPEN-1 (G-6): the four re-creation keys keep strict grammars on the host too
+    'quoted schema owner' => ['sed -i "s/^schema_owner=pg_database_owner$/schema_owner=a\"b/" "$T/input.raw"'],
+    'tuple with an unknown privilege letter' => ['sed -i "s/^default_acls=none$/default_acls=dms_owner:-:r:app_runtime:x/" "$T/input.raw"'],
+    'tuple with privileges out of order' => ['sed -i "s/^default_acls=none$/default_acls=dms_owner:-:r:app_runtime:ra/" "$T/input.raw"'],
+    'tuple of an unknown object type' => ['sed -i "s/^default_acls=none$/default_acls=dms_owner:-:f:app_runtime:X/" "$T/input.raw"'],
+    'tuple with an empty privilege set' => ['sed -i "s/^default_acls=none$/default_acls=dms_owner:-:S:app_runtime:/" "$T/input.raw"'],
+    'role list with a quote' => ['sed -i "s/^grant_only_roles=none$/grant_only_roles=app\x27runtime/" "$T/input.raw"'],
 ]);
+
+it('bounds the transport\'s default-privilege value at exactly 32 tuples: 32 distinct tuples parse, a 33rd is refused (68ni LOW-1, M7)', function (int $n, int $exit) {
+    $dir = rdvmDir();
+    $acls = implode(' ', array_map(fn (int $i): string => sprintf('o%02d:public:r:g%02d:arwd', $i, $i), range(1, $n)));
+    $run = rdvmSh(RDVM_BUILD.'sed -i "s/^default_acls=none$/default_acls=$ACLS/" "$T/input.raw"; dms_vm_default_acls_ok "$ACLS"; echo "ok=$?"; dms_vm_input_parse "$T/input.raw"; echo "parse=$?"', ['T' => $dir, 'ACLS' => $acls]);
+    (new Process(['rm', '-rf', '--', $dir]))->run();
+
+    expect($run['out'])->toBe("ok={$exit}\nparse={$exit}", $run['err']);
+})->with(['32 tuples (the boundary)' => [32, 0], '33 tuples' => [33, 1]]);
+
+it('round-trips the input header at its maximum sizes: 64 roles of 63 characters, 32 tuples, both role lists, 16 pins and 16 extensions (68k R2; 68nc LOW-7)', function () {
+    $dir = rdvmDir();
+    $run = rdvmSh(<<<'SH'
+        . "$LIB/restore-vm.sh"
+        n() { printf '%s%062d' "$1" "$2"; }
+        roles=""; for i in $(seq 1 64); do roles+="${roles:+ }$(n r "$i")"; done
+        donly=""; gonly=""; for i in $(seq 1 32); do donly+="${donly:+ }$(n r "$i")"; gonly+="${gonly:+ }$(n r $((i + 32)))"; done
+        acls=""; for i in $(seq 1 16); do acls+="${acls:+ }$(n r "$i"):public:r:$(n r $((i + 32))):arwd $(n r "$i"):public:S:$(n r $((i + 32))):rwU"; done
+        exts=""; for i in $(seq 1 16); do exts+="${exts:+ }$(n e "$i")"; done
+        pins=""; for p in TimeZone DateStyle IntervalStyle array_nulls lc_monetary lc_numeric lc_time extra_float_digits bytea_output xmlbinary xmloption standard_conforming_strings quote_all_identifiers default_text_search_config timezone_abbreviations transform_null_equals; do pins+="${pins:+;}${p}=$(printf 'v%063d' 0)"; done
+        printf 'SELECT 1;\n' > "$T/payload"
+        declare -A IN=([run_id]=dmsdrill-0123456789ab [payload_bytes]=10 [payload_sha256]=$(sha256sum "$T/payload" | cut -d' ' -f1)
+          [payload_key]=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef [payload_iv]=00112233445566778899aabbccddeeff
+          [roles]="$roles" [runtime_role]="$(n r 64)" [extension_allowlist]="$exts" [locale]=C.UTF-8 [env_pins]="$pins" [tmpfs_mib]=1024 [memory_mib]=1536 [tasks]=64 [timeout_seconds]=1500
+          [schema_owner]="$(n r 1)" [default_acls]="$acls" [defacl_only_roles]="$donly" [grant_only_roles]="$gonly")
+        dms_vm_input_build "$T/input.raw" "$T/payload" IN || { echo "build=refused"; exit 9; }
+        body="$(head -c "$DMS_VM_HEADER_BYTES" "$T/input.raw" | tr -d '\0')"
+        echo "header_bytes=${#body} cap=$DMS_VM_HEADER_BYTES"
+        dms_vm_input_parse "$T/input.raw" || { echo "parse=refused"; exit 8; }
+        same=1; for k in $DMS_VM_INPUT_KEYS; do [ "${DMS_VM_INPUT[$k]}" = "${IN[$k]}" ] || { same=0; echo "differs=$k"; }; done
+        echo "roundtrip=$same"
+        SH, ['T' => $dir, 'LIB' => base_path('scripts/lib')]);
+    (new Process(['rm', '-rf', '--', $dir]))->run();
+    preg_match('/header_bytes=(\d+) cap=(\d+)/', $run['out'], $m);
+
+    expect($run['exit'])->toBe(0, $run['out'].$run['err'])
+        ->and($run['out'])->toContain('roundtrip=1')
+        ->and((int) ($m[1] ?? 0))->toBeGreaterThan(12000)
+        ->and((int) ($m[1] ?? PHP_INT_MAX))->toBeLessThan((int) ($m[2] ?? 0));
+});
 
 it('makes the guest refuse a payload whose digest differs, before it starts any unit', function () {
     $dir = rdvmDir();
-    $run = rdvmSh(RDVM_BUILD.'printf X | dd of="$T/input.raw" bs=1 seek=4097 conv=notrunc status=none; head -c 65536 /dev/zero > "$T/output.raw"; bash "$G" "$T/input.raw" "$T/output.raw" user; echo "guest=$?"; dms_vm_output_parse "$T/output.raw" && echo "stage=${DMS_VM_OUTPUT[guest_stage]} run=${DMS_VM_OUTPUT[run_id]}"', [
+    $run = rdvmSh(RDVM_BUILD.'printf X | dd of="$T/input.raw" bs=1 seek=$((DMS_VM_HEADER_BYTES + 1)) conv=notrunc status=none; head -c 65536 /dev/zero > "$T/output.raw"; bash "$G" "$T/input.raw" "$T/output.raw" user; echo "guest=$?"; dms_vm_output_parse "$T/output.raw" && echo "stage=${DMS_VM_OUTPUT[guest_stage]} run=${DMS_VM_OUTPUT[run_id]}"', [
         'T' => $dir, 'G' => base_path('scripts/restore-drill-vm-guest.sh'),
     ]);
     (new Process(['rm', '-rf', '--', $dir]))->run();
@@ -505,8 +554,10 @@ it('refuses, before any VM, an archive extension the signed contract does not na
         ->and($orch)->not->toContain('[extension_allowlist]="${EXTENSIONS:-none}"')
         ->and($gate)->toContain('--manifest "$INBOX/manifest" "$INBOX/pgstat.dump")"; cp "$OUT/last.txt" "$OUT/V24.txt"')
         ->and($gate)->toContain("has V24 'which the signed environment contract does not name' && ! has V24 'VM boot' && recorded V24")
-        ->and($gate)->toContain('[ "$starts" = 17 ] && [ "$NREC" = 34 ]')
-        ->and(substr_count($gate, 'clean_after V2'))->toBe(4);
+        // R6-B6-REOPEN-1 T8: V25, V26 and V28 add three drills (17 -> 20 starts, 34 -> 40 records) and two clean_after V2x;
+        // the final remediation (68pp) adds F-7, V27 and V29 (20 -> 23 starts, 40 -> 46 records) and two more clean_after V2x
+        ->and($gate)->toContain('[ "$starts" = 23 ] && [ "$NREC" = 46 ]')
+        ->and(substr_count($gate, 'clean_after V2'))->toBe(8);
 });
 
 it('records a refusal at every orchestrator stage: each stage the orchestrator sets is one the signer accepts (CI run 21)', function () {
@@ -710,4 +761,301 @@ it('starts the QEMU unit\'s exact properties under systemd, with no socket, no i
         ->and($run->getOutput())->toContain('SOCKET_REFUSED errno=1')
         ->and($run->getOutput())->toContain('IOURING_DENIED errno=1')
         ->and($run->getOutput())->toContain('RUNLOCK_REFUSED errno=30');
+});
+
+it('never accepts a contract-3 manifest unless the TOC validation receives all five manifest facts (R6-B6-REOPEN-1, review 68mm M-3)', function () {
+    $code = (string) file_get_contents(base_path('scripts/restore-drill-vm.sh'));
+    preg_match_all('/^\S*.*?dms_archive_toc_validate ("\$WORK\/inspect\/toc\.txt".*?)(?:\)"| >| \|\||$)/m', $code, $calls);
+    $refusesContract3 = str_contains($code, '[ "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_CONTRACT]}" = 2 ] || refuse');
+    $argCounts = array_map(fn (string $args): int => preg_match_all('/"[^"]*"|\S+/', trim($args)), $calls[1]);
+
+    expect($calls[1])->not->toBeEmpty();
+    foreach ($argCounts as $n) {
+        // the three released arguments refuse contract 3 before the archive is read; eight carry its restrictions
+        expect($n === 8 || ($n === 3 && $refusesContract3))->toBeTrue("a validator call with {$n} arguments while contract 3 is ".($refusesContract3 ? 'refused' : 'accepted'));
+    }
+    if ($refusesContract3) {
+        expect(strpos($code, '[ "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_CONTRACT]}" = 2 ] || refuse'))->toBeLessThan(strpos($code, 'STAGE=archive_inspection'));
+    }
+});
+
+it('gives every stage the orchestrator records a fact form of evidence contract 6 (MK-9; v19 §8.9 part 3 stage map)', function () {
+    $orch = (string) file_get_contents(base_path('scripts/restore-drill-vm.sh'));
+    preg_match_all('/\bSTAGE=([a-z0-9_]+)/', $orch, $set);
+    $missing = [];
+    foreach (array_unique($set[1]) as $stage) {
+        if (in_array($stage, ['arguments', 'production_host', 'configuration', 'decision'], true)) {
+            continue; // never recorded (before RECORDABLE=1), or GO/FAIL
+        }
+        $r = new Process(['bash', '-c', '. "$LIB/restore-evidence.sh"; dms_evidence_fact_form "REFUSED:$S" || dms_evidence_fact_form "ABORTED:$S"'], null, ['LIB' => base_path('scripts/lib'), 'S' => $stage, 'PATH' => getenv('PATH')]);
+        $r->run();
+        if ($r->getExitCode() !== 0) {
+            $missing[] = $stage;
+        }
+    }
+
+    expect($missing)->toBe([]);
+});
+
+it('collects the three TOC facts once, at the start of archive_size, from inputs checked earlier, before the D6 verdict (T6; v19 §8.9 part 3 reorder)', function () {
+    $o = (string) file_get_contents(base_path('scripts/restore-drill-vm.sh'));
+    $pos = fn (string $needle): int => (int) strpos($o, $needle);
+
+    // the version line and the data size are checked at archive_inspection, the shape at archive_toc
+    expect($pos('dms_archive_pg_restore_version "$WORK/inspect"'))->toBeGreaterThan($pos('STAGE=archive_inspection'))->toBeLessThan($pos('STAGE=archive_toc'))
+        ->and($pos('refuse "the archive\'s uncompressed data size is unknown"'))->toBeGreaterThan($pos('STAGE=archive_inspection'))->toBeLessThan($pos('STAGE=archive_toc'))
+        ->and($pos('refuse "the archive\'s catalog shape could not be computed"'))->toBeGreaterThan($pos('STAGE=archive_toc'))->toBeLessThan($pos('STAGE=archive_extensions'))
+        ->and($pos('dms_archive_defacl_parse "$WORK/inspect"'))->toBeGreaterThan($pos('STAGE=archive_toc'))->toBeLessThan($pos('STAGE=archive_extensions'))
+        // the expectations and the facts after STAGE=archive_size, the D6 refusal after them, the input disk after that
+        ->and($pos('EXPECT_TABLES="${#DMS_ARCHIVE_DATA_TABLES[@]}"'))->toBeGreaterThan($pos('STAGE=archive_size'))
+        ->and($pos('TOC_SHA="$(sha256sum < "$WORK/inspect/toc.txt"'))->toBeGreaterThan($pos('STAGE=archive_size'))
+        ->and($pos('TOC_FACTS="toc_sha256=${TOC_SHA}'))->toBeLessThan($pos('[ "$D6_FITS" = yes ] || refuse'))
+        ->and($pos('[ "$D6_FITS" = yes ] || refuse'))->toBeLessThan($pos('STAGE=input_disk'))
+        ->and(substr_count($o, 'STAGE=archive_size'))->toBe(1)
+        // the facts never come from anything but the checked inputs: the owner-set result against ROLES minus GRANT_ONLY
+        ->and($o)->toContain('OWNER_SET="$(dms_archive_owner_set_result "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_ROLES]}" "${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES]}"')
+        ->and($o)->toContain('pg_restore_version=${DMS_ARCHIVE_PG_RESTORE_VERSION}')
+        // G-4 at the host decision: four distinct FAIL reasons
+        ->and($o)->toContain('DECISION="FAIL:schema_owner_mismatch"')
+        ->and($o)->toContain('DECISION="FAIL:default_acl_mismatch"')
+        ->and($o)->toContain('DECISION="FAIL:defacl_only_owned_objects"')
+        ->and($o)->toContain('DECISION="FAIL:grant_only_owned_objects"');
+});
+
+it('sends the guest the schema owner, the parsed tuples and both role lists, and no longer refuses these entries on the host, because the guest excludes them and re-creates their effect (T7; 67b §3.2; 68mu N-2)', function () {
+    $o = (string) file_get_contents(base_path('scripts/restore-drill-vm.sh'));
+    $inner = (string) file_get_contents(base_path('scripts/restore-drill-sandbox-inner.sh'));
+
+    expect($o)->not->toContain('which this drill\'s guest cannot yet exclude and re-create')
+        ->and($o)->not->toContain('if [ "${#DMS_ARCHIVE_DEFACL_ENTRIES[@]}" != 0 ] || [ "$DMS_ARCHIVE_SCHEMA_OWNER" != pg_database_owner ]; then')
+        ->and($o)->toContain('[schema_owner]="$DMS_ARCHIVE_SCHEMA_OWNER" [default_acls]="${DMS_ARCHIVE_DEFACL_TUPLES[*]:-none}"')
+        ->and($o)->toContain('[defacl_only_roles]="${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_DEFAULT_ACL_ONLY_ROLES]}" [grant_only_roles]="${DMS_ROLE_MANIFEST[DMS_ROLE_MANIFEST_GRANT_ONLY_ROLES]}"')
+        // the guard's replacement: the partition is the only path from the TOC to any restore list, before any restore
+        ->and(substr_count($inner, 'partition_toc "$R/toc.full" "$R"'))->toBe(1)
+        ->and(strpos($inner, 'partition_toc "$R/toc.full" "$R"'))->toBeLessThan(strpos($inner, 'restore_part pre_data "$R/list.schema" pre-data'))
+        ->and(substr_count($inner, '> "$R/list.'))->toBe(0)
+        // and GO needs the four fidelity facts
+        ->and($o)->toContain('DECISION="FAIL:schema_owner_mismatch"')
+        ->and($o)->toContain('DECISION="FAIL:default_acl_mismatch"')
+        ->and($inner)->toContain('emit "schema_owner_sha256=$sowner"')
+        ->and($inner)->toContain('emit "default_acl=$dacl"');
+});
+
+/**
+ * Runs the guest's own partition_toc (extracted from restore-drill-sandbox-inner.sh, the code the unit runs) over a TOC
+ * listing with the given header values; prints the four lists, or the refusal stage and exit code. $firstLayer=false
+ * neutralises the hard refusal of other SCHEMA/DEFAULT ACL forms, so the defence-in-depth check is tested on its own.
+ */
+function rdvmPartition(string $listing, string $schemaOwner, string $defaultAcls, string $exts = 'none', bool $firstLayer = true): array
+{
+    $inner = (string) file_get_contents(base_path('scripts/restore-drill-sandbox-inner.sh'));
+    $start = strpos($inner, "re_schema_public='");
+    $end = strpos($inner, 'partition_toc "$R/toc.full" "$R"');
+    // 68nc LOW-4: a missing marker must stop the test, never run another slice of the script.
+    expect($start)->toBeInt()->and($end)->toBeInt()->and($end)->toBeGreaterThan($start);
+    $code = substr($inner, $start, $end - $start);
+    if (! $firstLayer) {
+        expect(substr_count($code, 'fail schema_or_default_acl_entry 23'))->toBe(1);
+        $code = str_replace('fail schema_or_default_acl_entry 23', ':', $code);
+    }
+    $dir = sys_get_temp_dir().'/rdvp-'.bin2hex(random_bytes(6));
+    mkdir($dir, 0700);
+    file_put_contents("{$dir}/toc", $listing);
+    $script = 'fail() { echo "refused stage=$1 exit=$2"; exit "$2"; }; EXTS="$X"; SCHEMA_OWNER="$SO"; declare -A WANT_DEFACL=(); '
+        .'for t in $DA; do [ "$t" = none ] && continue; IFS=: read -r o sc ty _ _ <<< "$t"; WANT_DEFACL["$o:$sc:$ty"]=1; done; '
+        .$code."\n".'partition_toc "$D/toc" "$D" && for f in schema functions triggers acls; do sed "s/^/$f|/" "$D/list.$f"; done';
+    $r = new Process(['bash', '-c', $script], null, ['D' => $dir, 'X' => $exts, 'SO' => $schemaOwner, 'DA' => $defaultAcls, 'PATH' => getenv('PATH')]);
+    $r->run();
+    (new Process(['rm', '-rf', '--', $dir]))->run();
+
+    return ['exit' => (int) $r->getExitCode(), 'out' => trim($r->getOutput())];
+}
+
+it('excludes the archive\'s SCHEMA public and DEFAULT ACL entries from every restore list in the guest, the canary\'s included (68mu N-2 (1); SU-4 (b) at list level)', function (string $fixture, string $owner, string $acls) {
+    $listing = (string) file_get_contents(base_path("tests/Fixtures/restore-drill/{$fixture}.".(is_file(base_path("tests/Fixtures/restore-drill/{$fixture}.listing")) ? 'listing' : 'toc')));
+    $run = rdvmPartition($listing, $owner, $acls);
+    $entries = count(array_filter(explode("\n", $listing), fn (string $l): bool => (bool) preg_match('/^\d+; /', $l)));
+    $listed = count(array_filter(explode("\n", $run['out']), fn (string $l): bool => (bool) preg_match('/^[a-z]+\|\d+; /', $l)));
+
+    expect($run['exit'])->toBe(0, $run['out'])
+        ->and($run['out'])->not->toMatch('/\|\d+; \d+ \d+ (SCHEMA |DEFAULT ACL)/')
+        ->and($run['out'])->toContain('schema|')
+        // every other entry still reaches exactly one list
+        ->and($listed)->toBe($entries - (int) preg_match_all('/^\d+; \d+ \d+ (SCHEMA |DEFAULT ACL)/m', $listing));
+})->with([
+    'preshape' => ['preshape', 'app_runtime', 'fixture_su:-:S:app_runtime:rwU fixture_su:-:r:app_runtime:arwd'],
+    'preshape-in' => ['preshape-in', 'app_runtime', 'fixture_su:public:S:app_runtime:rwU fixture_su:public:r:app_runtime:arwd'],
+    'postshape' => ['postshape', 'dms_owner', 'dms_owner:public:S:app_runtime:rwU dms_owner:public:r:app_runtime:arwd'],
+    'the same-length canary (its text is in the excluded entry)' => ['defacl-canary', 'app_runtime', 'fixture_su:-:S:app_runtime:rwU fixture_su:-:r:app_runtime:arwd'],
+    'clean (nothing to exclude)' => ['clean', 'pg_database_owner', 'none'],
+]);
+
+it('hard-refuses in the guest, with its own exit code 23, any SCHEMA or DEFAULT ACL line it would otherwise replay, a repeated dump id, and an excluded set that is not the host\'s (68mu N-2 (2); G-3)', function (callable $mutate, string $owner, string $acls, string $stage) {
+    $listing = $mutate((string) file_get_contents(base_path('tests/Fixtures/restore-drill/preshape.listing')));
+    $run = rdvmPartition($listing, $owner, $acls);
+
+    expect($run['exit'])->toBe(23, $run['out'])
+        ->and($run['out'])->toBe("refused stage={$stage} exit=23");
+})->with(function () {
+    $acls = 'fixture_su:-:S:app_runtime:rwU fixture_su:-:r:app_runtime:arwd';
+    $add = fn (string $line) => fn (string $t): string => $t.$line."\n";
+    $id = fn (string $t): string => $t;
+
+    return [
+        'a second SCHEMA public line' => [$add('6; 2615 2201 SCHEMA - public app_runtime'), 'app_runtime', $acls, 'schema_entry_twice'],
+        'a SCHEMA line for another schema' => [$add('6; 2615 2201 SCHEMA - other app_runtime'), 'app_runtime', $acls, 'schema_or_default_acl_entry'],
+        'a spoofed SCHEMA tag' => [$add('6; 2615 2201 SCHEMA - public x app_runtime'), 'app_runtime', $acls, 'schema_or_default_acl_entry'],
+        'a DEFAULT ACL for FUNCTIONS' => [$add('2045; 826 16390 DEFAULT ACL - DEFAULT PRIVILEGES FOR FUNCTIONS fixture_su'), 'app_runtime', $acls, 'schema_or_default_acl_entry'],
+        'a DEFAULT ACL with another catalog id' => [$add('2045; 0 0 DEFAULT ACL - DEFAULT PRIVILEGES FOR TABLES app_runtime'), 'app_runtime', $acls, 'schema_or_default_acl_entry'],
+        'a second DEFAULT ACL for the same owner, schema and type' => [$add('2045; 826 16390 DEFAULT ACL - DEFAULT PRIVILEGES FOR TABLES fixture_su'), 'app_runtime', $acls, 'default_acl_entry_twice'],
+        'a COMMENT re-using a DEFAULT ACL entry\'s dump id' => [$add('2043; 0 0 COMMENT public TABLE items app_runtime'), 'app_runtime', $acls, 'toc_duplicate_dump_id'],
+        'the header names no schema owner' => [$id, 'pg_database_owner', $acls, 'exclusion_mismatch'],
+        'the header names another schema owner' => [$id, 'dms_owner', $acls, 'exclusion_mismatch'],
+        'the header lacks a default-privilege entry' => [$id, 'app_runtime', 'fixture_su:-:r:app_runtime:arwd', 'exclusion_mismatch'],
+        'the header has one the archive lacks' => [$id, 'app_runtime', $acls.' fixture_su:public:r:app_runtime:r', 'exclusion_mismatch'],
+    ];
+});
+
+it('refuses, as its own defence-in-depth layer, any SCHEMA or DEFAULT ACL line found in a restore list even when the first refusal is bypassed (68nc LOW-3)', function (string $line) {
+    $listing = (string) file_get_contents(base_path('tests/Fixtures/restore-drill/preshape.listing')).$line."\n";
+    $run = rdvmPartition($listing, 'app_runtime', 'fixture_su:-:S:app_runtime:rwU fixture_su:-:r:app_runtime:arwd', 'none', false);
+
+    expect($run['exit'])->toBe(23, $run['out'])
+        ->and($run['out'])->toBe('refused stage=restore_list_holds_excluded_entry exit=23');
+})->with([
+    'a SCHEMA line for another schema' => ['6; 2615 2201 SCHEMA - other app_runtime'],
+    'a DEFAULT ACL for FUNCTIONS' => ['2045; 826 16390 DEFAULT ACL - DEFAULT PRIVILEGES FOR FUNCTIONS fixture_su'],
+]);
+
+/** Runs the orchestrator's own evidence_request (extracted from the script) with the given globals, then the signer's policy. */
+function rdvmEvidence(string $decision, string $globals): array
+{
+    $o = (string) file_get_contents(base_path('scripts/restore-drill-vm.sh'));
+    preg_match('/^evidence_request\(\) \{.*?^\}$/ms', $o, $fn);
+    $script = '. "$LIB/restore-evidence.sh"; declare -A DMS_VM_OUTPUT=() DMS_ROLE_MANIFEST=([DMS_ROLE_MANIFEST_ID]=manifest-0001); '
+        .'RUN_ID=dmsdrill-0123456789ab; STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; DMS_DRILL_OPERATOR=drillop; '
+        .'EXPECTED_SHA256='.str_repeat('a', 64).'; BACKUP_BYTES=4304; MANIFEST_SHA='.str_repeat('a', 64).'; IMAGE_SHA='.str_repeat('a', 64).'; '
+        .'EXPECT_TABLES=""; EXPECT_ROWS=""; EXPECT_DIGEST=""; EXPECT_SHAPE=""; ENV_SHA=""; EXPECT_ENV=""; TOC_FACTS=""; VM_RAN=0; '
+        .($globals === '' ? ':' : $globals).'; '.$fn[0]."\n".'evidence_request "$D" > "$Q"; grep -E "^DMS_DRILL_EVIDENCE_(EXPECTED|GUEST_ASSERTED)=" "$Q"; '
+        .'dms_evidence_request_parse "$Q" || exit 1; dms_evidence_request_policy "$(hostname | tr -cd "A-Za-z0-9._-" | head -c 64)" '.str_repeat('a', 64).' "$(date -u +%s)" && echo ALLOWED';
+    $q = tempnam(sys_get_temp_dir(), 'rdvq');
+    $r = new Process(['bash', '-c', $script], null, ['LIB' => base_path('scripts/lib'), 'D' => $decision, 'Q' => $q, 'PATH' => getenv('PATH')]);
+    $r->run();
+    @unlink($q);
+
+    return ['exit' => (int) $r->getExitCode(), 'out' => trim($r->getOutput()).trim($r->getErrorOutput())];
+}
+
+const RDVM_COLLECTED = 'EXPECT_TABLES=2; EXPECT_ROWS=6; EXPECT_DIGEST=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; EXPECT_SHAPE=1:2:0:2:0:0:1; ENV_SHA=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc; EXPECT_ENV=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+
+function rdvmTocFacts(string $data = '64', string $working = '256', string $fits = 'yes'): string
+{
+    return 'TOC_FACTS="toc_sha256='.str_repeat('1', 64).',pg_restore_version=16.15,toc_owners=equal,toc_owners_sha256='.str_repeat('2', 64).',toc_owners_missing=0,data_bytes='.$data.',d6_working_mib='.$working.',d6_fits='.$fits.',schema_owner_sha256='.str_repeat('3', 64).',default_acl='.str_repeat('4', 64).',defacl_only_owned=0,grant_only_owned=0"';
+}
+
+it('builds every record in the one fact form its outcome and stage require, which the signer accepts (T6; MK-1, MK-2, MK-2b, F-5)', function (string $decision, string $globals, string $expected) {
+    $run = rdvmEvidence($decision, $globals);
+
+    expect($run['out'])->toContain('ALLOWED')
+        ->and($run['out'])->toContain('DMS_DRILL_EVIDENCE_EXPECTED='.$expected);
+})->with([
+    'STARTED' => ['STARTED', '', "none\n"],
+    'a refusal before the collection point' => ['REFUSED:archive_toc', RDVM_COLLECTED, "toc_listing=NOT_REACHED:archive_toc,owner_set=NOT_REACHED:archive_toc,data_size=NOT_REACHED:archive_toc\n"],
+    'an abort during the collection, even with the facts already computed' => ['ABORTED:archive_size', RDVM_COLLECTED.'; '.rdvmTocFacts(), "toc_listing=UNAVAILABLE:archive_size,owner_set=UNAVAILABLE:archive_size,data_size=UNAVAILABLE:archive_size\n"],
+    'the D6 refusal carries the values with d6_fits=no' => ['REFUSED:archive_size', RDVM_COLLECTED.'; '.rdvmTocFacts('210000000', '1057', 'no'), 'tables=2,rows=6,per_table_digest='],
+    'a refusal at the input disk' => ['REFUSED:input_disk', RDVM_COLLECTED.'; '.rdvmTocFacts(), "toc_listing=UNAVAILABLE:input_disk,owner_set=UNAVAILABLE:input_disk,data_size=UNAVAILABLE:input_disk\n"],
+    'an abort in the VM carries the values' => ['ABORTED:vm', RDVM_COLLECTED.'; '.rdvmTocFacts(), 'tables=2,rows=6,per_table_digest='],
+    'a FAIL from a VM that asserted nothing' => ['FAIL:vm_output_unreadable', RDVM_COLLECTED.'; '.rdvmTocFacts(), 'tables=2,rows=6,per_table_digest='],
+    'a FAIL whose guest reported no fidelity facts (the guest of T7 does not yet)' => ['FAIL:schema_owner_mismatch', RDVM_COLLECTED.'; '.rdvmTocFacts().'; VM_RAN=1; DMS_VM_OUTPUT=([sandbox_replay]=ok [sandbox_base_table_count]=2 [sandbox_table_digest]='.str_repeat('a', 64).' [sandbox_catalog_shape]=1:2:0:2:0:0:1 [sandbox_user_code_reachable]=0 [sandbox_user_code_executed]=0 [sandbox_fidelity_trg_con_fn_idx]=0:2:1:0 [vm_net_ifaces]=lo [sandbox_env_digest]='.str_repeat('e', 64).')', 'tables=2,rows=6,per_table_digest='],
+    'a GO whose guest reported equal fidelity facts' => ['GO', RDVM_COLLECTED.'; '.rdvmTocFacts().'; VM_RAN=1; DMS_VM_OUTPUT=([sandbox_replay]=ok [sandbox_base_table_count]=2 [sandbox_table_digest]='.str_repeat('a', 64).' [sandbox_catalog_shape]=1:2:0:2:0:0:1 [sandbox_user_code_reachable]=0 [sandbox_user_code_executed]=0 [sandbox_fidelity_trg_con_fn_idx]=0:2:1:0 [vm_net_ifaces]=lo [sandbox_env_digest]='.str_repeat('e', 64).' [sandbox_schema_owner_sha256]='.str_repeat('3', 64).' [sandbox_default_acl]='.str_repeat('4', 64).' [sandbox_defacl_only_owned]=0 [sandbox_grant_only_owned]=0)', 'tables=2,rows=6,per_table_digest='],
+]);
+
+it('never invents a fact: a record whose values were not collected is refused by the signer, not filled in (T6; owner decision #32)', function () {
+    $noFacts = rdvmEvidence('ABORTED:vm', RDVM_COLLECTED);
+    $goWithoutFidelity = rdvmEvidence('GO', RDVM_COLLECTED.'; '.rdvmTocFacts().'; VM_RAN=1; DMS_VM_OUTPUT=([sandbox_replay]=ok [sandbox_base_table_count]=2 [sandbox_table_digest]='.str_repeat('a', 64).' [sandbox_catalog_shape]=1:2:0:2:0:0:1 [sandbox_user_code_reachable]=0 [sandbox_user_code_executed]=0 [sandbox_fidelity_trg_con_fn_idx]=0:2:1:0 [vm_net_ifaces]=lo [sandbox_env_digest]='.str_repeat('e', 64).')');
+
+    expect($noFacts['out'])->toContain('DMS_DRILL_EVIDENCE_EXPECTED=none')->not->toContain('ALLOWED')
+        ->and($noFacts['out'])->toContain('is not the contract-6 value list')
+        ->and($goWithoutFidelity['out'])->toContain('schema_owner_sha256=none')->not->toContain('ALLOWED')
+        ->and($goWithoutFidelity['out'])->toContain('a GO whose guest schema_owner_sha256 differs');
+});
+
+it('keeps the D6 tmpfs limit the orchestrator applies equal to the one the evidence signer checks (68mu N-3)', function () {
+    $o = (string) file_get_contents(base_path('scripts/restore-drill-vm.sh'));
+    $e = (string) file_get_contents(base_path('scripts/lib/restore-evidence.sh'));
+
+    expect(preg_match_all('/(?:^|[; ])TMPFS_MAX_MIB=(\d+)/m', $o, $om))->toBe(1)
+        ->and(preg_match_all('/^DMS_DRILL_EVIDENCE_D6_TMPFS_MAX_MIB=(\d+)$/m', $e, $em))->toBe(1)
+        ->and($om[1][0])->toBe($em[1][0]);
+});
+
+it('decides the real-sandbox gate\'s drills like the orchestrator: dms_vm_decide with 7 arguments, then contract 6\'s four fidelity conditions in order, and runs S-preshape, S-postshape and S-canary (R6-B6-REOPEN-1 T8)', function () {
+    $gate = (string) file_get_contents(base_path('deploy/restore-drill-vm/ci/real-sandbox-gate.sh'));
+    $orch = (string) file_get_contents(base_path('scripts/restore-drill-vm.sh'));
+    $order = ['FAIL:schema_owner_mismatch', 'FAIL:default_acl_mismatch', 'FAIL:defacl_only_owned_objects', 'FAIL:grant_only_owned_objects'];
+    $pos = fn (string $hay) => array_map(fn (string $r) => strpos($hay, $r), $order);
+
+    expect($gate)->toContain('dec="$(dms_vm_decide 0 "$run" "$ps" "$ed" "$et" "$es" "")"')
+        ->and($gate)->not->toContain('dms_vm_decide 0 "$run" "$ps" "$ed" "$et" "$es")"')
+        ->and($pos($gate))->each->toBeInt()
+        ->and($pos($gate))->toBe(array_values(array_filter($pos($gate))))
+        ->and($pos($gate)[0])->toBeLessThan($pos($gate)[1])->and($pos($gate)[1])->toBeLessThan($pos($gate)[2])->and($pos($gate)[2])->toBeLessThan($pos($gate)[3])
+        ->and($pos($orch))->each->toBeInt()
+        ->and($gate)->toContain('[schema_owner]="$so" [default_acls]="$da" [defacl_only_roles]="$G_DO" [grant_only_roles]="$G_GO"')
+        ->and($gate)->toContain('d="$(drill S-preshape "$FX/preshape.dump")"')
+        ->and($gate)->toContain('d="$(drill S-postshape "$FX/postshape.dump")"')
+        ->and($gate)->toContain('d="$(drill S-canary "$FX/defacl-canary.dump" none 256 300 "$FX/preshape.dump")"')
+        // T9 (68ot LOW-B): G5b passes only on the signer's own reason, never on any refusal.
+        ->and($gate)->toContain('[ "${r#*refused}" != "$r" ] && [ "${r#*per_table_digest differs}" != "$r" ]');
+});
+
+it('expects the vm-boot gate to check contract 6 in V1-complete and to run V25 (preshape GO), V26 (postshape GO) and V28 (refused before any VM) under contract-3 manifests (R6-B6-REOPEN-1 T8)', function () {
+    $gate = (string) file_get_contents(base_path('deploy/restore-drill-vm/ci/vm-boot-gate.sh'));
+
+    expect($gate)->toContain('[ "$(dig "$exp" schema_owner_sha256)" = "$(dig "$gst" schema_owner_sha256)" ] && [ "$(dig "$exp" default_acl)" = "$(dig "$gst" default_acl)" ]')
+        ->and($gate)->toContain('manifest "$W/manifest-preshape" ci-manifest-0007 "$W/env-contract" "app_runtime fixture_su" none fixture_su none')
+        ->and($gate)->toContain('manifest "$W/manifest-postshape" ci-manifest-0008 "$W/env-contract" "app_runtime dms_owner" dms_owner none app_runtime')
+        ->and($gate)->toContain("has V25 '^Decision: GO ' && recorded V25 && [ \"\$(gofacts V25)\" = 0 ]")
+        ->and($gate)->toContain("has V26 '^Decision: GO ' && recorded V26 && [ \"\$(gofacts V26)\" = 0 ]")
+        ->and($gate)->toContain("[ \"\$rc\" = 2 ] && has V28 '^REFUSED: ' && ! has V28 'VM boot' && recorded V28");
+});
+
+it('expects the vm-boot gate to assert the evidence markers of V2, V10 and V11 and to run F-7, V27 (oversize, D6) and V29 (grant-only GO) (R6-B6-REOPEN-1, 68pp)', function () {
+    $gate = (string) file_get_contents(base_path('deploy/restore-drill-vm/ci/vm-boot-gate.sh'));
+    $pos = function (string $needle) use ($gate): int {
+        $at = strpos($gate, $needle);
+        expect($at)->not->toBeFalse($needle);
+
+        return (int) $at;
+    };
+
+    // The record of each drill is the one its own transcript names, never the newest one in the store (68nn LOW-3).
+    expect($gate)->toContain('recof() { local n; n="$(sed -n \'s/^Evidence: RECORD \([0-9]\{6\}\) [0-9a-f]\{64\} witnessed.*/\1/p\' "$OUT/$1.txt" | tail -n 1)"; [ -n "$n" ] && sudo cat "/var/lib/dmsdrill-signer/store/${n}/record"; }')
+        ->and($gate)->toContain('local r e g; r="$(recof "$1")" || { echo 1; return; }')
+        ->and($gate)->not->toContain('ls -d /var/lib/dmsdrill-signer/store/[0-9]* | tail -n 1')
+        // markers: REFUSED at the stage, the three facts NOT_REACHED there, nothing asserted by a guest
+        ->and($gate)->toContain('[ "$(fld "$r" DECISION)" = "REFUSED:$2" ] && [ "$(fld "$r" EXPECTED)" = "toc_listing=NOT_REACHED:$2,owner_set=NOT_REACHED:$2,data_size=NOT_REACHED:$2" ]')
+        // values: the signer's own contract-6 pattern and the D6 verdict
+        ->and($gate)->toContain('[[ "$2" =~ $DMS_DRILL_EVIDENCE_EXPECTED_RE ]]')
+        ->and($gate)->toContain('recorded V2 && [ "$(markers V2 backup_integrity)" = 0 ]')
+        ->and($gate)->toContain('recorded V10 && [ "$(markers V10 archive_toc)" = 0 ]')
+        ->and($gate)->toContain('recorded V11 && [ "$(values V11 ABORTED:vm yes)" = 0 ]')
+        // F-7: the genuine digest, a copy with one byte changed; refused at backup_integrity with no facts
+        ->and($gate)->toContain('--manifest "$INBOX/manifest" "$INBOX/clean-tampered.dump")"; cp "$OUT/last.txt" "$OUT/F-7.txt"')
+        ->and($gate)->toContain('[ "$(sha "$W/clean-tampered.dump")" != "$(sha "$W/clean.dump")" ] && has F-7 \'DIGEST MISMATCH\' && ! has F-7 \'VM boot\' && recorded F-7 && [ "$(markers F-7 backup_integrity)" = 0 ]')
+        // V29: grant-only login, GO with toc_owners=equal and none missing
+        ->and($gate)->toContain('manifest "$W/manifest-grantee" ci-manifest-0009 "$W/env-contract" "app_runtime fixture_su app_reader" none fixture_su app_reader')
+        ->and($gate)->toContain('[ "$(gofacts V29)" = 0 ] && [ "$(dig "$g29" toc_owners)" = equal ] && [ "$(dig "$g29" toc_owners_missing)" = 0 ]')
+        // V27: generated within the inspection limit, refused at archive_size with d6_fits=no, no QEMU ever seen
+        ->and($gate)->toContain('if oversize && [ "$(stat -c %s "$W/oversize-d6.dump")" -le $((128 * 1024 * 1024)) ]; then OVERSIZE=ok; else OVERSIZE=failed; : > "$W/oversize-d6.dump"; fi')
+        ->and($gate)->toContain("-c \"INSERT INTO bulk SELECT g, repeat('x', 1000) FROM generate_series(1, 230000) g\"")
+        ->and($gate)->toContain('[ "$OVERSIZE" = ok ] && [ "$rc" = 2 ] && has V27 \'above the pilot limit\' && ! has V27 \'VM boot\' && recorded V27 && [ ! -s "$OUT/V27-qemu-sampler.txt" ]')
+        ->and($gate)->toContain('[ "$(values V27 REFUSED:archive_size no)" = 0 ] && [ "$(fld "$r27" GUEST_ASSERTED)" = none ] && [ "$(fld "$r27" BACKUP_SHA256)" = "$(sha "$W/oversize-d6.dump")" ]')
+        // the sampler's predicate, the generator's dump and its cleanup on every path
+        ->and($gate)->toContain('pgrep -u "$QEU" > /dev/null 2>&1 || [ -n "$(systemctl list-units --all --state=active,activating --plain --no-legend \'dmsqemu*\' 2> /dev/null)" ]; } && echo "qemu seen')
+        ->and($gate)->toContain('"$pg/pg_dump" -h "$s" -p 55433 -U app_runtime -d rd_oversize -Fc -f "$W/oversize-d6.dump"')
+        ->and($gate)->toContain('trap \'"$pg/pg_ctl" -s -D "$d" -m fast stop > /dev/null 2>&1; rm -rf -- "$d" "$s"; trap - RETURN\' RETURN')
+        // the sampler is started before the drill and stopped after it
+        ->and($pos('S27=$!'))->toBeLessThan($pos('"$INBOX/oversize-d6.dump")"; cp "$OUT/last.txt" "$OUT/V27.txt"'))
+        ->and($pos('"$INBOX/oversize-d6.dump")"; cp "$OUT/last.txt" "$OUT/V27.txt"'))->toBeLessThan($pos('kill "$S27"'));
 });
