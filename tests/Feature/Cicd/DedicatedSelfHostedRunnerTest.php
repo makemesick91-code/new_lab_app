@@ -242,6 +242,15 @@ it('never lets a skipped critical-gate variant silently skip a downstream gate',
     expect($dependents)->not->toBeEmpty();
 
     foreach ($dependents as $name => $job) {
+        // OD-MG-AGG-1: the aggregate merge gate runs `if: always()` and judges the critical
+        // pair itself (exactly one success, the other skipped) in scripts/ci/aggregate-merge-gate.sh,
+        // which tests/Feature/Cicd/AggregateMergeGateTest.php pins. A stricter verdict than this check.
+        if ($name === 'nsf_merge_gate') {
+            expect(trim((string) ($job['if'] ?? '')))->toBe('always()');
+
+            continue;
+        }
+
         $needs = (array) ($job['needs'] ?? []);
         $condition = ' '.preg_replace('/\s+/', ' ', (string) ($job['if'] ?? '')).' ';
 

@@ -283,3 +283,11 @@ so this assertion can never turn a red gate green.
 Note the Critical Gate does **not** require frontend build artifacts
 (`tests/TestCase.php` calls `withoutVite()`); do not add a build step to chase a
 missing file without proving the consumer first.
+
+## NSF Merge Gate: making it a required check (OD-MG-AGG-1)
+
+Add `NSF Merge Gate` as a required status check only as a separate, owner-approved step. Bind it to the exact name
+**and** to the GitHub Actions app (`app_id` 15368), and keep "require branches to be up to date" on. A name-only
+binding can be satisfied by a different workflow that declares the same name. The judge
+(`scripts/ci/aggregate-merge-gate.sh`) is pinned in the CI governance register; a PR can still edit script and pin
+together, so branch protection plus review of `scripts/ci/` and workflow diffs remain the barrier.
