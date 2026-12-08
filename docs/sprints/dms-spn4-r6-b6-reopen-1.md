@@ -12,9 +12,9 @@ kb_updated: 2026-12-08
 | Status | **IMPLEMENTATION COMPLETE LOCALLY (T1–T9) — NOT PUSHED, NOT REACCEPTED.** Rule 250's amendments are pending the owner's reacceptance |
 | Owner decision | D-10, signed by the owner 2026-12-06 19:36 WITA, subject to the owner's directive of 2026-11-30 §8 (NOT REACHED / UNAVAILABLE markers), made binding by D-14 (2026-12-06 20:55 WITA). Record sha256 `bebff9197a438881d4049fb8a0a872afb9d492b18762b85374a29c152c474b4e`; scope annex sha256 `21bc298c62fc28ff8e5bb57798c42270e65ecb71c66c073e822b690b6fc34be9` (restricted evidence pack) |
 | Start decisions | Q5 (canary-only crafting generator), Q7 (signer `pg_restore` digest attribution recorded as a residual), Q8 (one non-force push for one gate run); start instruction effective 2026-12-06 22:38 WITA |
-| Base at cut | `50dc098443a8ea4c0ac0fc30d7f4cea020132663` (the remote base has since moved; re-checked at T10) |
-| Branch / PR | `feature/r6-b6-reopen-1` / not opened (T10, owner Q8) |
-| Final code SHA | recorded at T10 on the exact pushed SHA |
+| Base at cut | `50dc098443a8ea4c0ac0fc30d7f4cea020132663`; rebased at T10 onto `ece1dd8eca2a9cc5f169be5516bfc8607a48896c` |
+| Branch / PR | `feature/r6-b6-reopen-1` / opened at T10 against the base branch (owner approval 2026-12-08); not merged |
+| Final code SHA | the exact pushed head of this branch at T10 (a commit cannot name its own SHA; recorded in the restricted evidence pack with the T10 gate run) |
 | Validation head that ran the gates | `2c147cefa0544056ac2dca4165bd39f08c8b8f1a` on `validation/r6-b6-reopen-1-t8` (= T8 head `4dae0e50` + the validation-only gate workflow + `s-unit-env-gate.sh` + the gate's contract-6 fix) |
 | Foundation-First category | BACKUP / RESTORE / MONITORING / CI-CD GATES · SECURITY FIX |
 | BK-2 | SKIPPED (rule 232; never a gate) |
@@ -105,8 +105,12 @@ Every other criterion stays as recorded in the register; nothing not run is PASS
 - RES-19: the pinned archive's TOC facts are established only at the first R6-C2 run.
 - SU-2's negative path (superuser after lock → exit 30) is proven on a real PostgreSQL 16 log and by unit tests, not
   through a full drill. S-canary is not part of the VM gate. G0 identity separation is not provable on a CI runner.
-- LOW-A (open owner decision): the image's source commit is bound only by the CI job log, not by image properties or
-  signed evidence. Adding a key would touch the frozen key list (Q7 key freeze); not implemented without the owner.
+- LOW-A (DEFERRED at T10; the owner allowed it only if verifiable, low-cost and in scope): the image's source commit is
+  bound only by the CI job log, not by image properties or signed evidence. Not implemented because (a) the image
+  properties parser accepts an exact, required key set (`DMS_IMAGE_PROPERTY_KEYS`), so a new key refuses every existing
+  properties file unless it is made optional; (b) a commit string is a claim of the build context (the image build need not
+  run in a git checkout), not a fact of the image, whose bytes are already bound by `DMS_IMAGE_SHA256`; (c) carrying it
+  into signed evidence would change evidence contract 6 and rule 250's amendment text, which is fixed for reacceptance.
 
 ## 9. What this unit does NOT do
 
