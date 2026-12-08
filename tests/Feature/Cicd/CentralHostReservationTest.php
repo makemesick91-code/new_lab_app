@@ -191,7 +191,7 @@ it('validates reserve arguments: expiry window, real instants, full SHAs, creato
     expect($r->exitCode())->toBe(2)->and(glob($c['store'].'/*.reservation'))->toBe([]);
 })->with([
     'past' => [chrReserveArgs('rel-a', gmdate('Ymd-His', time() - 60))],
-    'more than 72h' => [chrReserveArgs('rel-a', gmdate('Ymd-His', time() + 259200 + 120))],
+    'more than 72h' => [fn () => chrReserveArgs('rel-a', gmdate('Ymd-His', time() + 259200 + 120))],
     'impossible date' => [chrReserveArgs('rel-a', '20270230-000000')],
     'iso form' => [chrReserveArgs('rel-a', '2027-01-01T00:00:00Z')],
     'short sha' => [chrReserveArgs('rel-a', null, 'bfc99abb')],
