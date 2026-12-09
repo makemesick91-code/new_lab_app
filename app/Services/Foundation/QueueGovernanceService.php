@@ -209,6 +209,11 @@ class QueueGovernanceService
     public const HOST_WORKER_SANCTION_OWNER_SANCTIONED = 'owner_sanctioned';
 
     /**
+     * Shape of an owner decision reference, e.g. OD-PROD-QUEUE-WORKER-1.
+     */
+    public const DECISION_REF_PATTERN = '/\AOD-[A-Z0-9-]+\z/';
+
+    /**
      * OD-QUEUE-LONG-RUNNING-WORKER-KEY-1 (Option C) — QUEUE-GOV-HOST-WORKER-SANCTION.
      *
      * Fail-closed validation of queue_runtime.host_worker_sanction. It reads
@@ -224,11 +229,12 @@ class QueueGovernanceService
         $id = 'QUEUE-GOV-HOST-WORKER-SANCTION';
         $runtime = (array) ($config['queue_runtime'] ?? []);
 
-        // A missing block means no sanction has been recorded: the same as
-        // status 'none'. A present-but-malformed block is not given that
-        // benefit of the doubt.
+        // The canonical config always carries this block. An ABSENT block is
+        // not read as "no worker": deleting it would otherwise switch the
+        // record (and the combined-decision tightening) off while a real
+        // worker still runs. Only an explicit status 'none' means no worker.
         if (! array_key_exists('host_worker_sanction', $runtime)) {
-            return $this->pass($id, 'No host worker sanction recorded (status none).');
+            return $this->fail($id, 'queue_runtime.host_worker_sanction is missing; declare status "none" explicitly when no host worker is sanctioned.');
         }
 
         $sanction = $runtime['host_worker_sanction'];
@@ -251,6 +257,8 @@ class QueueGovernanceService
         $decisionRef = $sanction['decision_ref'] ?? null;
         if (! is_string($decisionRef) || trim($decisionRef) === '') {
             $problems[] = 'decision_ref is missing';
+        } elseif (preg_match(self::DECISION_REF_PATTERN, $decisionRef) !== 1) {
+            $problems[] = 'decision_ref must be an owner decision reference (OD-...)';
         }
 
         if (($sanction['restart_after_deploy'] ?? null) !== 'manual_owner_step') {
@@ -300,15 +308,14 @@ class QueueGovernanceService
         $status = isset($sanction['status']) && is_string($sanction['status']) ? $sanction['status'] : null;
 
         return [
-            'status' => $status ?? (array_key_exists('host_worker_sanction', (array) ($config['queue_runtime'] ?? [])) ? null : self::HOST_WORKER_SANCTION_NONE),
+            'status' => $status,
             'decision_ref' => is_string($sanction['decision_ref'] ?? null) ? $sanction['decision_ref'] : null,
             'unit_file' => is_string($sanction['unit_file'] ?? null) ? $sanction['unit_file'] : null,
             'restart_after_deploy' => is_string($sanction['restart_after_deploy'] ?? null) ? $sanction['restart_after_deploy'] : null,
-            // Any recorded status other than "none" — including a malformed
-            // one — counts as active, so a broken record cannot switch the
+            // Only an explicit status "none" is inactive. An absent block or a
+            // malformed status counts as active, so neither can switch the
             // combined decision's blocking-WATCH tightening off.
-            'active' => $status !== self::HOST_WORKER_SANCTION_NONE
-                && array_key_exists('host_worker_sanction', (array) ($config['queue_runtime'] ?? [])),
+            'active' => $status !== self::HOST_WORKER_SANCTION_NONE,
         ];
     }
 

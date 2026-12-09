@@ -67,8 +67,11 @@ return [
          * operator-run host queue worker. Governance data only: it starts,
          * stops and installs nothing, and is read by no host. Checked by
          * QUEUE-GOV-HOST-WORKER-SANCTION, which fails closed:
+         *  - block absent             -> FAIL (only an explicit 'none' means
+         *                                no worker; the block must stay here);
          *  - status 'none'            -> PASS (no host worker sanctioned);
-         *  - status 'owner_sanctioned' -> PASS only with a decision_ref, the
+         *  - status 'owner_sanctioned' -> PASS only with a decision_ref of the
+         *    form OD-[A-Z0-9-]+, the
          *    repository-tracked worker unit (the same file the ENT-5
          *    producer/consumer contract enforces), restart_after_deploy =
          *    manual_owner_step, the deploy never starting a worker, and

@@ -132,16 +132,40 @@ it('passes status none as not sanctioned and reports the sanction inactive', fun
         ->and($report['summary']['decision'])->toBe('GO');
 });
 
-it('treats a missing sanction block as status none', function () {
+it('fails an absent sanction block and reports it active', function () {
     $runtime = config('queue_governance.queue_runtime');
     unset($runtime['host_worker_sanction']);
     config(['queue_governance.queue_runtime' => $runtime]);
 
     $report = app(QueueGovernanceService::class)->collect();
 
-    expect(hostWorkerSanctionCheck($report)['status'])->toBe('passed')
-        ->and($report['host_worker_sanction']['status'])->toBe('none')
-        ->and($report['host_worker_sanction']['active'])->toBeFalse();
+    expect(hostWorkerSanctionCheck($report)['status'])->toBe('failed')
+        ->and(hostWorkerSanctionCheck($report)['message'])->toContain('host_worker_sanction is missing')
+        ->and($report['host_worker_sanction']['status'])->toBeNull()
+        ->and($report['host_worker_sanction']['active'])->toBeTrue()
+        ->and($report['summary']['decision'])->toBe('FAIL');
+});
+
+it('fails a decision_ref that is not an owner decision reference', function (string $ref) {
+    $check = hostWorkerSanctionCheck(sanctionReport(['decision_ref' => $ref]));
+
+    expect($check['status'])->toBe('failed')
+        ->and($check['message'])->toContain('owner decision reference');
+})->with([
+    ['x'],
+    ['OD-'],
+    ['od-prod-queue-worker-1'],
+    ['OD-PROD QUEUE'],
+    [' OD-PROD-QUEUE-WORKER-1'],
+    ['OD-PROD-QUEUE-WORKER-1 '],
+    ["OD-PROD-QUEUE-WORKER-1\n"],
+    ['PROD-QUEUE-WORKER-1'],
+    ['OD_PROD_QUEUE_WORKER_1'],
+    ['OD-PROD-QUEUE-WORKER-1; drop'],
+]);
+
+it('accepts a well-formed owner decision reference', function () {
+    expect(hostWorkerSanctionCheck(sanctionReport(['decision_ref' => 'OD-A1-B2']))['status'])->toBe('passed');
 });
 
 it('fails an owner-sanctioned record with no decision_ref', function (mixed $ref) {

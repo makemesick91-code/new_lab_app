@@ -151,6 +151,7 @@ it('keeps a queue governance WATCH non-blocking when no host worker is sanctione
 
     expect($summary['queue_governance']['decision'])->toBe('WATCH')
         ->and($summary['summary']['combined_reason'])->not->toContain('owner-sanctioned host worker')
+        ->and($summary['summary']['combined_blocking_watch_count'])->toBe(0)
         ->and($summary['summary']['combined_decision'])->not->toBe('FAIL');
 });
 
