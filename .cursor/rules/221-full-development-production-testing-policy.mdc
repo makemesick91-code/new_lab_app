@@ -51,8 +51,9 @@ development-resumption record, and the "synthetic data belongs in tests" clause 
     need no separate per-deploy owner instruction. Destructive database changes, irreversible migrations,
     doctor-device enforcement changes, significant security changes, and the first deploy on a new host need a
     specific owner approval.
-15. Queue worker, scheduler and KTP cleanup timer stay OFF until each is enabled on its own after review, backup check
-    and monitoring. BK-2 and db-backup stay ON.
+15. Each background service is enabled on its own after review, backup check and monitoring; never all at once. The
+    queue worker is running under OD-PROD-QUEUE-WORKER-1 (owner decision, 2026-12-09); boot enablement is owner
+    action (ii). The scheduler and the KTP cleanup timer stay OFF. BK-2 and db-backup stay ON.
 16. RME revision outcomes are RME REVISION GO / PARTIAL GO / NO-GO under the policy's eight criteria. The programme
     closes with `DMS_RME_FINAL_DEVELOPMENT_AND_PRODUCTION_VERIFICATION_REPORT.md`.
 17. **No GO, verification result or policy reopens the clinics.** Reopening is a separate owner decision. Laravel

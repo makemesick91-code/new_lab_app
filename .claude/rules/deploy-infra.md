@@ -275,7 +275,7 @@ current behaviour. A mismatch is implementation drift: report it.
 
 - Production is Biznet `DaengtisiaMS` (Ubuntu 24.04, PostgreSQL 16.15 local). The app runs as `daengtisiams` on the
   PHP 8.3 pool; PHP 8.3 is the only PHP installed and the default `www` pool is retired, so there is no co-tenant.
-  The queue worker unit is installed but disabled (reopening condition C5); the db-backup and BK-2 timers are
+  The queue worker unit is now running (OD-PROD-QUEUE-WORKER-1; was off, C5); the db-backup and BK-2 timers are
   enabled; the installed db-backup units differ from `deploy/systemd/` (owner decision). The first Biznet deploy ran
   on 2026-11-04 (`6f22beb7`, deploy `20261104-151042`, 0 migrations); Node 22 and npm 10 are installed outside the OS
   package manager, so their security updates are manual. Later deploys follow

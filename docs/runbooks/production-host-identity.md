@@ -302,6 +302,18 @@ commit a release approval record merged on the base branch approves. The runner 
    403). The deploy's own loopback smoke reporting `404` is D6, not a result.
 7. **Confirm nothing else moved:** the queue worker, the scheduler and the KTP cleanup timer keep their owner-set state
    (the deploy restarts only `php8.3-fpm` and reloads only `nginx`), and the backup timers stay enabled.
+   **While the queue worker runs** (OD-PROD-QUEUE-WORKER-1, owner decision 2026-12-09; boot enablement is owner
+   action (ii)), the running worker keeps executing the previous release's code until its hourly recycle. After every
+   deploy, signal a graceful restart and verify it, and record the time and the new MainPID:
+   ```bash
+   ssh -t daengtisiams-biznet-prod 'cd /var/www/asia-dental-lab-v2 && sudo -u daengtisiams php artisan queue:restart'
+   ssh -t daengtisiams-biznet-prod 'sleep 15; systemctl show --no-pager -p ActiveState,MainPID,NRestarts daengtisiams-queue-worker.service'
+   # expect: ActiveState=active, a new MainPID, NRestarts +1 (one clean recycle)
+   ```
+   This is an operator step after the deploy, never part of it: the deploy and rollback programs still never start,
+   stop, enable or restart the worker. Never substitute `systemctl restart` (it would start a stopped worker). A
+   worker that is not `active` afterwards, or an extra restart nobody recorded, is a stop criterion: stop it (and, if
+   it was enabled at boot, disable it) on the owner's decision, per `docs/runbooks/queue-worker-activation-runbook.md`.
 8. **GO tag** per CG-16 on `APPROVED_SHA` itself, after production verification; fetch tags explicitly first.
 
 **Rollback** is `ssh daengtisiams-biznet-prod 'cd /var/www/asia-dental-lab-v2 && sudo -n bash scripts/rollback-vps.sh <commit>'`,
