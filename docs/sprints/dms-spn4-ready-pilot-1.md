@@ -1014,8 +1014,13 @@ owner granted it temporarily to publish #696; the assistant never widens a token
   fixes, and monitoring. Durations are measured.
 - R6-C2: a full-data restore rehearsal, only on an explicit, specific owner order, with the owner's safeguards. No
   copy of production data is made for it.
-- Entry to R6-D: every R6-C scenario PASS, the provisioning SQL checksum recorded, and measured durations replacing
-  estimates.
+- Entry to R6-D: R6-C1 PASS (every R6-C1 scenario, OD-R6-2 v19 A20), the provisioning SQL checksum recorded, and
+  measured durations replacing estimates. R6-C2 is **not** an entry condition of R6-D (OD-R6-2 v19 §8.6 under OD-TOC
+  (i); owner decision S-3 option (b), 2026-12-09 21:51 WITA: "V19 §8.6 governs; R6-D may proceed before R6-C2",
+  registered as D-3-ORDER and distinct from the OD-UPD D-3 (b) package-hold decision). R6-C2 PASS remains mandatory
+  before SPN4 Pilot GO, Clinical Disaster Recovery GO, Full Operational Readiness, signing the re-issued post-split
+  RR-6/RR-7 contract and manifest, and releasing the pinned dump and archive (v19 §8.5), and is never waived. This
+  correction is documentation only: it authorises no production mutation, no R6-D execution step and no A27 run.
 
 **R6-D plan (not authorised).**
 - A maintenance window after a fresh, verified dump.
