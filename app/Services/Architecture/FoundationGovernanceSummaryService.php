@@ -265,6 +265,8 @@ class FoundationGovernanceSummaryService
                 'cache_governance_redis_runtime_enabled' => $cacheGovernance['redis_runtime_enabled'] ?? false,
                 'queue_governance_decision' => $queueGovernance['summary']['decision'] ?? 'UNKNOWN',
                 'queue_governance_long_running_worker_enabled' => $queueGovernance['long_running_worker_enabled'] ?? false,
+                'queue_governance_host_worker_sanction_status' => $queueGovernance['host_worker_sanction']['status'] ?? null,
+                'queue_governance_host_worker_sanction_active' => $queueGovernance['host_worker_sanction']['active'] ?? false,
                 'idempotency_decision' => $idempotencyAudit['summary']['decision'] ?? 'UNKNOWN',
                 'idempotency_total_records' => $idempotencyAudit['total_records'] ?? 0,
                 'outbox_decision' => $outboxAudit['summary']['decision'] ?? 'UNKNOWN',
@@ -358,6 +360,7 @@ class FoundationGovernanceSummaryService
                 'decision' => $queueGovernance['summary']['decision'] ?? 'UNKNOWN',
                 'queue_connection' => $queueGovernance['queue_connection'] ?? null,
                 'long_running_worker_enabled' => $queueGovernance['long_running_worker_enabled'] ?? false,
+                'host_worker_sanction' => $queueGovernance['host_worker_sanction'] ?? null,
                 'external_dispatch_enabled_flag' => $queueGovernance['external_dispatch_enabled_flag'] ?? false,
                 'idempotency_table_exists' => $queueGovernance['idempotency_table_exists'] ?? false,
                 'outbox_table_exists' => $queueGovernance['outbox_table_exists'] ?? false,
@@ -1186,16 +1189,26 @@ class FoundationGovernanceSummaryService
         }
 
         // QUEUE-1: WATCH on queue governance (e.g. persistence tables not yet
-        // migrated, worker probe not run) is non-blocking as long as the
-        // long-running worker stays disabled, which it always is in QUEUE-1.
-        $queueGovWatchBlocking = ($queueGovernance['summary']['decision'] ?? 'GO') === 'WATCH'
-            && ($queueGovernance['long_running_worker_enabled'] ?? false);
+        // migrated, worker probe not run) is non-blocking only while no worker
+        // consumes jobs. OD-QUEUE-LONG-RUNNING-WORKER-KEY-1 (Option C): an
+        // owner-sanctioned host worker DOES consume jobs, so while the
+        // sanction is active the WATCH is blocking, exactly as it is when the
+        // long-running worker key itself is enabled.
+        $queueGovWatch = ($queueGovernance['summary']['decision'] ?? 'GO') === 'WATCH';
 
-        if ($queueGovWatchBlocking) {
+        if ($queueGovWatch && ($queueGovernance['long_running_worker_enabled'] ?? false)) {
             return [
                 'decision' => 'WATCH',
                 'blocking_watch_count' => 1,
                 'reason' => 'QUEUE_GOVERNANCE WATCH while a long-running worker is enabled',
+            ];
+        }
+
+        if ($queueGovWatch && ($queueGovernance['host_worker_sanction']['active'] ?? false)) {
+            return [
+                'decision' => 'WATCH',
+                'blocking_watch_count' => 1,
+                'reason' => 'QUEUE_GOVERNANCE WATCH while an owner-sanctioned host worker is active',
             ];
         }
 

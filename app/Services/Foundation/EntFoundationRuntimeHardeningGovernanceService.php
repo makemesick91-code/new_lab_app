@@ -55,7 +55,7 @@ class EntFoundationRuntimeHardeningGovernanceService
             [
                 'id' => 'PEH-R005',
                 'title' => 'The worker is never started by the deploy script',
-                'description' => 'Consistent with ENT-5 (no_long_running_worker_started_by_deploy), the systemd unit is installed and enabled by an operator AFTER a successful deploy with green governance gates. The deploy signals a graceful queue:restart, it does not start or scale workers.',
+                'description' => 'Consistent with ENT-5 (no_long_running_worker_started_by_deploy), the systemd unit is installed and enabled by an operator AFTER a successful deploy with green governance gates. The deploy does not start, scale or restart workers; when an owner-sanctioned worker is running, a graceful php artisan queue:restart after the deploy is a manual owner step (OD-QUEUE-LONG-RUNNING-WORKER-KEY-1).',
             ],
             [
                 'id' => 'PEH-R006',

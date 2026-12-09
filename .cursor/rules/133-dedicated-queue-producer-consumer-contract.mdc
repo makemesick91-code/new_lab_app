@@ -87,3 +87,25 @@ which side was broken.
 - a test that exists but no required CI gate selects. Declare new queue-contract
   suites in `config/ci_runner.critical_gate_mandatory_suites` **and** ensure a
   filter token in every critical variant matches.
+
+## Host worker sanction (OD-QUEUE-LONG-RUNNING-WORKER-KEY-1, Option C)
+
+- `queue_runtime.long_running_worker_enabled` stays `false` and means only: the
+  application and the deploy never start a long-running worker. Never flip it to
+  record that an operator-run worker exists.
+- An operator-run host worker is recorded in `queue_runtime.host_worker_sanction`
+  and checked fail-closed by `QUEUE-GOV-HOST-WORKER-SANCTION`: `owner_sanctioned`
+  needs a decision ref, the same tracked unit file this contract enforces,
+  `restart_after_deploy = manual_owner_step`, deploy never starting a worker, and
+  external outbox dispatch off. Unknown status FAILS.
+- An absent `host_worker_sanction` block FAILS and counts as active; only an
+  explicit status `none` means no host worker. `decision_ref` must match
+  `OD-[A-Z0-9-]+`.
+- While the sanction is active, a queue-governance WATCH blocks the combined
+  foundation decision. This is a governance-report signal (a release-review stop
+  for the operator), not a deploy abort: the summary command exits 0 on WATCH and
+  the deploy script does not read the combined decision. Making it abort needs a
+  separate owner decision — do not wire it into the deploy on your own.
+- The record is governance data only — no host name, address, account or secret
+  (the repository is public). `queue:restart` after a deploy stays a manual owner
+  step; never add it to the deploy script.

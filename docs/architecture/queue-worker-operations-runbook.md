@@ -9,11 +9,22 @@ tidak ada yang diotomasi oleh kode aplikasi, scheduler, atau deploy script
 
 - Koneksi queue pilot: `database` (tabel `jobs`), failed job: `database-uuids`
   (tabel `failed_jobs`). Keduanya sudah termigrasi.
-- **Belum ada long-running worker yang dinyalakan di VPS** — belum ada job
-  `ShouldQueue` di aplikasi. Status ENT-5: *governance-ready dan worker-ready,
-  bukan forced worker rollout*. Worker dinyalakan lewat supervisor hanya saat
-  modul pertama yang benar-benar mem-dispatch job masuk.
-- Deploy (`scripts/deploy-vps.sh`) tidak boleh menyalakan worker.
+- *(Diperbarui — OD-QUEUE-LONG-RUNNING-WORKER-KEY-1, Opsi C.)* Aplikasi kini
+  mem-dispatch job nyata ke queue khusus (render PDF legacy RME/odontogram, job
+  SATUSEHAT), dan ENT5-Q009 mewajibkan unit worker yang mengonsumsinya. Worker
+  host yang berjalan atas keputusan owner OD-PROD-QUEUE-WORKER-1 dicatat di
+  `queue_governance.queue_runtime.host_worker_sanction` dan diperiksa
+  fail-closed oleh `QUEUE-GOV-HOST-WORKER-SANCTION`. Kalimat lama "belum ada
+  long-running worker / belum ada job `ShouldQueue`" sudah tidak berlaku.
+- Postur ENT-5 tetap *governance-ready dan worker-ready*: worker hanya
+  diaktifkan operator lewat unit systemd yang di-track repo, bukan oleh deploy.
+- `long_running_worker_enabled` tetap `false` dan artinya dipersempit: aplikasi
+  dan deploy **tidak pernah** menyalakan long-running worker.
+- Deploy (`scripts/deploy-vps.sh`) tidak boleh menyalakan, menskalakan, atau
+  me-restart worker. Selama worker yang disahkan owner berjalan,
+  `php artisan queue:restart` setelah deploy adalah **langkah manual owner**.
+- Selama sanksi aktif, WATCH pada queue governance bersifat **blocking** di
+  keputusan gabungan foundation.
 
 ## Menjalankan worker (sesuai standar ENT5-Q003)
 

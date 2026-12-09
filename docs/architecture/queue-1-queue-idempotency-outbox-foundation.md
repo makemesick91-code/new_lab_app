@@ -42,6 +42,41 @@ Future sprints that want to run a worker must add an explicit worker-readiness
 sprint that flips `queue_runtime.long_running_worker_enabled` to `true` with its own
 governance review.
 
+**Update — OD-QUEUE-LONG-RUNNING-WORKER-KEY-1 (Option C).** The key was **not**
+flipped. Its meaning is narrowed to: *the application and the deploy never start a
+long-running queue worker*. It does not describe whether an operator-run host worker
+exists. A host worker running under the owner decision OD-PROD-QUEUE-WORKER-1 is
+recorded in `queue_runtime.host_worker_sanction` (status `owner_sanctioned`, the
+decision reference, the repository-tracked worker unit, restart after deploy =
+manual owner step) and checked fail-closed by `QUEUE-GOV-HOST-WORKER-SANCTION`:
+
+- block absent → FAIL (the block must stay in the config; only an explicit
+  status `none` means no host worker);
+- status `none` → PASS, no host worker sanctioned;
+- status `owner_sanctioned` → PASS only with a `decision_ref` matching
+  `OD-[A-Z0-9-]+`, the unit
+  file equal to the ENT-5 producer/consumer contract's tracked unit and present in
+  the repository, `restart_after_deploy = manual_owner_step`, the deploy never
+  starting a worker (`ent5_retry_failed_job.worker.started_by_deploy = false` and
+  global rule `no_long_running_worker_started_by_deploy = true`), and external
+  outbox dispatch disabled (config and feature flag);
+- any other status → FAIL.
+
+`QUEUE-GOV-NO-LONG-RUNNING-WORKER` is unchanged. While the sanction is active, a
+queue-governance WATCH is **blocking** in the combined foundation decision, because
+a worker is consuming jobs. That blocking WATCH is a **governance-report signal**: it sets
+`combined_decision = WATCH` with a blocking count in the foundation summary and its
+evidence artifact, and the operator treats it as a release-review stop. The deploy
+does **not** currently abort on it — `architecture:foundation-governance-summary`
+exits 0 on WATCH and `scripts/deploy-vps.sh` does not read the combined decision.
+Making the deploy abort on it would need a separate owner decision. (The
+sanction check itself FAILing does abort the deploy, because
+`foundation:queue-governance-check` exits non-zero on FAIL.) The record is governance data only: it is read by no
+host, starts nothing, and must never carry a host name, address, account or secret
+(the repository is public). A production release of this change needs its own
+signed approval, production queue-governance evidence GO, and a post-deploy
+`php artisan queue:restart` as a manual owner step.
+
 ## 4. Idempotency key policy
 
 - Every reservation is scoped (`queue_job` / `outbox_event` / `api_request_future`)

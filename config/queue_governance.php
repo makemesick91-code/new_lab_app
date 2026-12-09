@@ -22,7 +22,7 @@ return [
         'status' => 'implemented',
         'owner' => 'Foundation',
         'decision' => 'readiness_governance_only',
-        'production_worker_policy' => 'no_long_running_worker_in_queue_1',
+        'production_worker_policy' => 'no_long_running_worker_started_by_application_or_deploy',
     ],
 
     'global_rules' => [
@@ -53,7 +53,41 @@ return [
         ],
         'worker_readiness_only' => true,
         'worker_probe_allowed' => 'once_only',
+
+        // OD-QUEUE-LONG-RUNNING-WORKER-KEY-1 (Option C) — narrowed meaning:
+        // "the application and the deploy never start a long-running queue
+        // worker". It does NOT describe whether an operator-run host worker
+        // exists; that fact is recorded, fail-closed, in host_worker_sanction
+        // below. Checked by QUEUE-GOV-NO-LONG-RUNNING-WORKER (unchanged): any
+        // value other than false, including a missing key, FAILS.
         'long_running_worker_enabled' => false,
+
+        /*
+         * OD-QUEUE-LONG-RUNNING-WORKER-KEY-1 (Option C) — owner sanction for an
+         * operator-run host queue worker. Governance data only: it starts,
+         * stops and installs nothing, and is read by no host. Checked by
+         * QUEUE-GOV-HOST-WORKER-SANCTION, which fails closed:
+         *  - block absent             -> FAIL (only an explicit 'none' means
+         *                                no worker; the block must stay here);
+         *  - status 'none'            -> PASS (no host worker sanctioned);
+         *  - status 'owner_sanctioned' -> PASS only with a decision_ref of the
+         *    form OD-[A-Z0-9-]+, the
+         *    repository-tracked worker unit (the same file the ENT-5
+         *    producer/consumer contract enforces), restart_after_deploy =
+         *    manual_owner_step, the deploy never starting a worker, and
+         *    external outbox dispatch disabled;
+         *  - any other status          -> FAIL.
+         * While the sanction is active a queue-governance WATCH is BLOCKING in
+         * the combined foundation decision (FoundationGovernanceSummaryService).
+         * Never put a host name, address, account or secret in this block —
+         * the repository is public.
+         */
+        'host_worker_sanction' => [
+            'status' => 'owner_sanctioned',
+            'decision_ref' => 'OD-PROD-QUEUE-WORKER-1',
+            'unit_file' => 'deploy/systemd/daengtisiams-queue-worker.service',
+            'restart_after_deploy' => 'manual_owner_step',
+        ],
     ],
 
     'idempotency' => [
@@ -120,7 +154,8 @@ return [
     'go_criteria' => [
         'queue_governance config complete',
         'allowed queue connections are readiness-only (sync/database)',
-        'no long-running worker enabled',
+        'no long-running worker started by the application or deploy',
+        'any operator-run host worker carries a complete, fail-closed owner sanction record',
         'no external outbox dispatch enabled',
         'idempotency raw key storage banned',
         'outbox denied event categories documented and not allowed',
@@ -178,12 +213,13 @@ return [
     ],
 
     'watch_criteria' => [
-        'worker readiness probe not run / no worker configured (non-blocking while worker stays disabled)',
+        'worker readiness probe not run / no worker configured (non-blocking only while no host worker is owner-sanctioned; blocking in the combined decision while host_worker_sanction is active)',
         'idempotency/outbox tables not yet migrated on this environment',
     ],
 
     'no_go_criteria' => [
-        'long-running worker enabled',
+        'long-running worker started by the application or deploy',
+        'host worker running without a complete owner sanction record',
         'redis/sqs/external broker production runtime enabled',
         'external outbox dispatch enabled without governance GO',
         'raw idempotency key stored',

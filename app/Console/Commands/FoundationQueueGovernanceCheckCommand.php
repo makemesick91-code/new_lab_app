@@ -43,7 +43,9 @@ class FoundationQueueGovernanceCheckCommand extends Command
         $this->info('Foundation Queue Governance Check (QUEUE-1)');
         $this->line('Generated: '.($report['generated_at'] ?? ''));
         $this->line('Queue connection: '.($report['queue_connection'] ?? 'n/a'));
-        $this->line('Long-running worker enabled: '.(($report['long_running_worker_enabled'] ?? false) ? 'yes' : 'no'));
+        $this->line('Long-running worker started by application/deploy: '.(($report['long_running_worker_enabled'] ?? false) ? 'yes' : 'no'));
+        $this->line('Host worker sanction: '.(($report['host_worker_sanction']['status'] ?? null) ?? 'invalid')
+            .(($report['host_worker_sanction']['decision_ref'] ?? null) ? ' ('.$report['host_worker_sanction']['decision_ref'].')' : ''));
         $this->line('External dispatch flag enabled: '.(($report['external_dispatch_enabled_flag'] ?? false) ? 'yes' : 'no'));
         $this->line('Idempotency table exists: '.(($report['idempotency_table_exists'] ?? false) ? 'yes' : 'no'));
         $this->line('Outbox table exists: '.(($report['outbox_table_exists'] ?? false) ? 'yes' : 'no'));
