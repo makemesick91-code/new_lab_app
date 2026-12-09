@@ -3,7 +3,9 @@
 use App\Services\Architecture\FoundationGovernanceSummaryService;
 use App\Services\Architecture\FoundationRoadmapService;
 use App\Services\Foundation\ReleaseEvidenceService;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Schema;
 
 uses()->group('Architecture', 'Queue1', 'FoundationGovernance');
 
@@ -105,4 +107,55 @@ it('no queue worker process is started by tests', function () {
         $contents = file_get_contents($file);
         expect($contents)->not->toContain('queue:work')->not->toContain('queue:listen');
     }
+});
+
+/*
+ * OD-QUEUE-LONG-RUNNING-WORKER-KEY-1 (Option C): while an owner-sanctioned host
+ * worker is active, a queue-governance WATCH is blocking in the combined
+ * foundation decision. The WATCH is induced by a real governance input (the
+ * outbox persistence table absent), not by stubbing the service.
+ */
+function queue1SummaryWithOutboxTableMissing(): array
+{
+    Schema::drop('sys_outbox_events');
+
+    return app(FoundationGovernanceSummaryService::class)->collect();
+}
+
+it('publishes the host worker sanction in the foundation summary', function () {
+    $summary = app(FoundationGovernanceSummaryService::class)->collect();
+
+    expect($summary['queue_governance']['host_worker_sanction'])->toMatchArray([
+        'status' => 'owner_sanctioned',
+        'decision_ref' => 'OD-PROD-QUEUE-WORKER-1',
+        'active' => true,
+    ])
+        ->and($summary['summary']['queue_governance_host_worker_sanction_status'])->toBe('owner_sanctioned')
+        ->and($summary['summary']['queue_governance_host_worker_sanction_active'])->toBeTrue()
+        ->and($summary['queue_governance']['long_running_worker_enabled'])->toBeFalse();
+});
+
+it('makes a queue governance WATCH blocking while the host worker sanction is active', function () {
+    $summary = queue1SummaryWithOutboxTableMissing();
+
+    expect($summary['queue_governance']['decision'])->toBe('WATCH')
+        ->and($summary['summary']['combined_decision'])->toBe('WATCH')
+        ->and($summary['summary']['combined_blocking_watch_count'])->toBe(1)
+        ->and($summary['summary']['combined_reason'])
+        ->toBe('QUEUE_GOVERNANCE WATCH while an owner-sanctioned host worker is active');
+});
+
+it('keeps a queue governance WATCH non-blocking when no host worker is sanctioned', function () {
+    config(['queue_governance.queue_runtime.host_worker_sanction' => ['status' => 'none']]);
+    $summary = queue1SummaryWithOutboxTableMissing();
+
+    expect($summary['queue_governance']['decision'])->toBe('WATCH')
+        ->and($summary['summary']['combined_reason'])->not->toContain('owner-sanctioned host worker')
+        ->and($summary['summary']['combined_decision'])->not->toBe('FAIL');
+});
+
+it('summary command prints the host worker sanction', function () {
+    Artisan::call('architecture:foundation-governance-summary');
+
+    expect(Artisan::output())->toContain('host worker sanction: owner_sanctioned');
 });

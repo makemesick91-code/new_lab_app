@@ -152,9 +152,10 @@ class ArchitectureFoundationGovernanceSummaryCommand extends Command
         $this->newLine();
         $queueGovernance = $report['queue_governance'] ?? [];
         $this->line(sprintf(
-            'QUEUE_GOVERNANCE: %s — worker: %s, external dispatch flag: %s',
+            'QUEUE_GOVERNANCE: %s — worker: %s, host worker sanction: %s, external dispatch flag: %s',
             $queueGovernance['decision'] ?? 'UNKNOWN',
             ($queueGovernance['long_running_worker_enabled'] ?? false) ? 'enabled' : 'disabled',
+            ($queueGovernance['host_worker_sanction']['status'] ?? null) ?? 'invalid',
             ($queueGovernance['external_dispatch_enabled_flag'] ?? false) ? 'enabled' : 'disabled',
         ));
 

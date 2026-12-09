@@ -19,6 +19,11 @@ use Throwable;
  *            (non-blocking while the worker/runtime stay disabled).
  *  - FAIL  : config incomplete, external dispatch enabled, long-running
  *            worker enabled, or a denied category is allowed.
+ *
+ * long_running_worker_enabled means "the application and the deploy never
+ * start a long-running worker" (OD-QUEUE-LONG-RUNNING-WORKER-KEY-1, Option C).
+ * An operator-run host worker is a separate, fail-closed sanction record
+ * (QUEUE-GOV-HOST-WORKER-SANCTION).
  */
 class QueueGovernanceService
 {
@@ -75,6 +80,8 @@ class QueueGovernanceService
         $checks[] = ($runtime['long_running_worker_enabled'] ?? true) === false
             ? $this->pass('QUEUE-GOV-NO-LONG-RUNNING-WORKER', 'Long-running worker is disabled by governance.')
             : $this->fail('QUEUE-GOV-NO-LONG-RUNNING-WORKER', 'long_running_worker_enabled must be false in QUEUE-1.');
+
+        $checks[] = $this->hostWorkerSanctionCheck($config);
 
         $currentConnection = strtolower((string) config('queue.default'));
         $checks[] = in_array($currentConnection, ['sync', 'database'], true)
@@ -166,6 +173,7 @@ class QueueGovernanceService
             'worker_probe_requested' => $includeWorkerProbe,
             'worker_probe' => $workerProbe,
             'long_running_worker_enabled' => (bool) ($config['queue_runtime']['long_running_worker_enabled'] ?? false),
+            'host_worker_sanction' => $this->hostWorkerSanctionSummary($config),
             'external_dispatch_enabled_flag' => app(FeatureFlagService::class)->enabled('foundation.queue.external_dispatch_enabled'),
             'idempotency_table_exists' => Schema::hasTable('sys_idempotency_keys'),
             'outbox_table_exists' => Schema::hasTable('sys_outbox_events'),
@@ -190,6 +198,117 @@ class QueueGovernanceService
                 'errors' => $errors,
             ],
             'privacy' => ['privacy_safe' => true, 'row_level_data' => false],
+        ];
+    }
+
+    /**
+     * Statuses a host_worker_sanction record may carry. Anything else FAILS.
+     */
+    public const HOST_WORKER_SANCTION_NONE = 'none';
+
+    public const HOST_WORKER_SANCTION_OWNER_SANCTIONED = 'owner_sanctioned';
+
+    /**
+     * OD-QUEUE-LONG-RUNNING-WORKER-KEY-1 (Option C) — QUEUE-GOV-HOST-WORKER-SANCTION.
+     *
+     * Fail-closed validation of queue_runtime.host_worker_sanction. It reads
+     * configuration and the repository tree only; it never inspects or
+     * touches a host, process or systemd unit, and it never relaxes
+     * QUEUE-GOV-NO-LONG-RUNNING-WORKER, which stays a separate check.
+     *
+     * @param  array<string, mixed>  $config
+     * @return array{check_id: string, status: string, blocking: bool, message: string}
+     */
+    private function hostWorkerSanctionCheck(array $config): array
+    {
+        $id = 'QUEUE-GOV-HOST-WORKER-SANCTION';
+        $runtime = (array) ($config['queue_runtime'] ?? []);
+
+        // A missing block means no sanction has been recorded: the same as
+        // status 'none'. A present-but-malformed block is not given that
+        // benefit of the doubt.
+        if (! array_key_exists('host_worker_sanction', $runtime)) {
+            return $this->pass($id, 'No host worker sanction recorded (status none).');
+        }
+
+        $sanction = $runtime['host_worker_sanction'];
+        if (! is_array($sanction)) {
+            return $this->fail($id, 'host_worker_sanction must be an array.');
+        }
+
+        $status = $sanction['status'] ?? null;
+
+        if ($status === self::HOST_WORKER_SANCTION_NONE) {
+            return $this->pass($id, 'No host worker is owner-sanctioned (status none).');
+        }
+
+        if ($status !== self::HOST_WORKER_SANCTION_OWNER_SANCTIONED) {
+            return $this->fail($id, 'host_worker_sanction.status must be "none" or "owner_sanctioned".');
+        }
+
+        $problems = [];
+
+        $decisionRef = $sanction['decision_ref'] ?? null;
+        if (! is_string($decisionRef) || trim($decisionRef) === '') {
+            $problems[] = 'decision_ref is missing';
+        }
+
+        if (($sanction['restart_after_deploy'] ?? null) !== 'manual_owner_step') {
+            $problems[] = 'restart_after_deploy must be manual_owner_step';
+        }
+
+        $unitFile = $sanction['unit_file'] ?? null;
+        $contractUnit = config('queue_governance.ent5_retry_failed_job.producer_consumer_contract.worker_unit_file');
+        if (! is_string($unitFile) || $unitFile === '') {
+            $problems[] = 'unit_file is missing';
+        } elseif (str_starts_with($unitFile, '/') || str_contains($unitFile, '..')) {
+            $problems[] = 'unit_file must be a repository-relative path';
+        } elseif ($unitFile !== $contractUnit) {
+            $problems[] = 'unit_file must be the worker unit the ENT-5 producer/consumer contract enforces';
+        } elseif (! is_file(base_path($unitFile))) {
+            $problems[] = 'unit_file is not tracked in the repository';
+        }
+
+        if ((config('queue_governance.ent5_retry_failed_job.worker.started_by_deploy') ?? true) !== false) {
+            $problems[] = 'the deploy must never start a worker (ent5 worker.started_by_deploy)';
+        }
+
+        if ((($config['global_rules'] ?? [])['no_long_running_worker_started_by_deploy'] ?? false) !== true) {
+            $problems[] = 'global rule no_long_running_worker_started_by_deploy must be true';
+        }
+
+        $outbox = (array) ($config['outbox'] ?? []);
+        if (($outbox['external_dispatch_enabled'] ?? true) !== false
+            || (($config['ent6_idempotency_outbox'] ?? [])['external_dispatch_enabled'] ?? true) !== false
+            || app(FeatureFlagService::class)->enabled('foundation.queue.external_dispatch_enabled')) {
+            $problems[] = 'external outbox dispatch must stay disabled';
+        }
+
+        return $problems === []
+            ? $this->pass($id, 'Host queue worker is owner-sanctioned ('.$decisionRef.') with a complete, fail-closed record.')
+            : $this->fail($id, 'Incomplete host worker sanction: '.implode('; ', $problems).'.');
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @return array{status: string|null, decision_ref: string|null, unit_file: string|null, restart_after_deploy: string|null, active: bool}
+     */
+    private function hostWorkerSanctionSummary(array $config): array
+    {
+        $sanction = ($config['queue_runtime'] ?? [])['host_worker_sanction'] ?? null;
+        $sanction = is_array($sanction) ? $sanction : [];
+        $status = isset($sanction['status']) && is_string($sanction['status']) ? $sanction['status'] : null;
+
+        return [
+            'status' => $status ?? (array_key_exists('host_worker_sanction', (array) ($config['queue_runtime'] ?? [])) ? null : self::HOST_WORKER_SANCTION_NONE),
+            'decision_ref' => is_string($sanction['decision_ref'] ?? null) ? $sanction['decision_ref'] : null,
+            'unit_file' => is_string($sanction['unit_file'] ?? null) ? $sanction['unit_file'] : null,
+            'restart_after_deploy' => is_string($sanction['restart_after_deploy'] ?? null) ? $sanction['restart_after_deploy'] : null,
+            // Any recorded status other than "none" — including a malformed
+            // one — counts as active, so a broken record cannot switch the
+            // combined decision's blocking-WATCH tightening off.
+            'active' => $status !== self::HOST_WORKER_SANCTION_NONE
+                && array_key_exists('host_worker_sanction', (array) ($config['queue_runtime'] ?? [])),
         ];
     }
 
