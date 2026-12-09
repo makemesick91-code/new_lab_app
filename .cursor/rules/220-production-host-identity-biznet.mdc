@@ -61,8 +61,12 @@ alwaysApply: false
    guide's §6 readiness checklist closed; it ran on 2026-11-04 (deploy `20261104-151042`, commit `6f22beb7`). Every
    later deploy follows the guide's §6b under the owner's current release governance.
 13. The deploy and rollback programs restart only `php8.3-fpm` and reload only `nginx`. They never enable, start or
-   restart the queue worker, a backup timer or any other `daengtisiams-*` unit. Those are owner-controlled; the
-   worker is intentionally off on Biznet.
+   restart the queue worker, a backup timer or any other `daengtisiams-*` unit. Those are owner-controlled. The
+   worker was off on Biznet until OD-PROD-QUEUE-WORKER-1 (owner decision, 2026-12-09): it is now running under that
+   decision, started once by the owner's action (i); boot enablement is owner action (ii) and is never a deploy step.
+   While the worker runs, every deploy is followed by `php artisan queue:restart` (run by the operator, never by
+   the deploy) and a check that the unit is `active` with a new MainPID (`docs/runbooks/production-host-identity.md`
+   §6b step 7). Stopping or disabling it is likewise an owner action.
 13a. Before their first mutation, the deploy and the rollback run `dms_production_host_preflight` from the snapshot:
    positive host identity from `deploy/production-host.conf`, refusal of any frozen hostname or address, root, and
    the full toolchain. A refusal means nothing was backed up, checked out or migrated. Never add an environment

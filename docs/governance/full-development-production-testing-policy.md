@@ -171,10 +171,14 @@ base-branch tip that passed review and the required CI. Confirm it from the host
 pins the tip at launch. Ordinary deploys need no separate per-deploy owner instruction. Two things still do: the
 high-risk changes listed above, and the first deploy on a new host (CG-15).
 
-**Background services.** The queue worker, the Laravel scheduler and the KTP cleanup timer are OFF. The db-backup and
-BK-2 backup timers are ON. Turning on any one service needs a dependency review, a security review, an operational
-impact assessment, a backup check, controlled activation and monitoring afterwards. Never enable them all at once, and
-never weaken the independent backups.
+**Background services.** The Laravel scheduler and the KTP cleanup timer are OFF. The db-backup and BK-2 backup timers
+are ON. The queue worker is running under OD-PROD-QUEUE-WORKER-1 (owner decision, 2026-12-09), which went through this
+section's process on its own: started once by owner action (i) and watched; boot enablement is owner action (ii).
+While it runs, every deploy is followed by `php artisan queue:restart` and a check for a new MainPID
+(`docs/runbooks/production-host-identity.md` §6b step 7); the deploy itself never starts, stops, enables or restarts
+it. Turning on any other service needs a dependency review, a security review, an operational impact assessment, a
+backup check, controlled activation and monitoring afterwards. Never enable them all at once, and never weaken the
+independent backups.
 
 ## 7. RME revision workflow and GO criteria
 
