@@ -238,6 +238,7 @@ it('detects the draft marker in lowercase or with a hyphen/en dash and NBSP', fu
     'lowercase' => ['[draf — menunggu persetujuan redaksi]'],
     'en dash' => ['[DRAF – menunggu persetujuan redaksi]'],
     'hyphen nbsp' => ["[DRAF\u{00A0}-\u{00A0}menunggu persetujuan redaksi]"],
+    'zero width' => ["[D\u{200B}RAF \u{2014} menunggu\u{200D} persetujuan redaksi]"],
 ]);
 
 it('detects a lowercase / en-dash fixture label on either side', function (string $label) {
@@ -253,6 +254,7 @@ it('detects a lowercase / en-dash fixture label on either side', function (strin
     'lowercase' => ['[fixture — bukan redaksi resmi]'],
     'en dash' => ['[FIXTURE – BUKAN REDAKSI RESMI]'],
     'nbsp' => ["[Bukan\u{00A0}Redaksi\u{00A0}Resmi]"],
+    'zero width' => ["[FIX\u{200B}TURE \u{2014} BU\u{200B}KAN RE\u{200C}DAKSI RESMI]"],
 ]);
 
 it('detects a fixture label present only in the wording file', function () {

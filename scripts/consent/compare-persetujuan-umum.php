@@ -183,6 +183,10 @@ function cpu_sort_key(string $k): string
 /** Folds case, dash variants and Unicode spaces so marker detection is not defeated by typography. */
 function cpu_fold(string $s): string
 {
+    // Format characters (zero-width space/joiner, BOM, bidi controls) are invisible and must not hide a
+    // draft marker or fixture label from detection. This folding is used for detection only; the
+    // byte-for-byte element comparison is unaffected, so such characters still prevent a match.
+    $s = preg_replace('/\p{Cf}+/u', '', $s);
     $s = preg_replace('/[\x{2010}-\x{2015}\x{2212}\x{FE58}\x{FE63}\x{FF0D}]/u', '-', $s);
     $s = preg_replace('/[\s\x{00A0}\x{2007}\x{202F}\x{FEFF}]+/u', ' ', $s);
 
