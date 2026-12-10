@@ -32,15 +32,36 @@
 |
 | Per-element result:
 |   MATCH                 byte-identical
-|   MATCH_WHITESPACE_ONLY differs only in whitespace (normalisation the config
-|                         header permits; still reported so a human sees it)
+|   MATCH_WHITESPACE_ONLY differs only in whitespace (incl. NBSP, tabs, padding);
+|                         NOT a verbatim match — needs explicit human acceptance
 |   DIFF                  substantive difference — must be resolved
 |   MISSING_IN_CONFIG     in the source, absent from the implementation
 |   MISSING_IN_SOURCE     in the implementation, absent from the source
 |
-| Exit codes: 0 every element MATCH/MATCH_WHITESPACE_ONLY and no blocker;
-|             1 any DIFF/MISSING, a draft marker, or a non-official source;
-|             2 usage or parse error.
+| Overall RESULT and exit code (strictly fail-closed; first rule that applies wins):
+|   NOT_MATCHING               exit 1  any DIFF/MISSING row, a draft marker, or a
+|                                      fixture/synthetic/non-official label on
+|                                      EITHER side
+|   INCOMPLETE_STRUCTURE       exit 4  either side lacks the minimum structure of
+|                                      the config contract: a title, at least one
+|                                      clause, a declaration, at least one signer
+|                                      label and a location (all non-empty)
+|   WHITESPACE_ONLY_DIFFERENCE exit 3  every row MATCH/MATCH_WHITESPACE_ONLY with at
+|                                      least one MATCH_WHITESPACE_ONLY
+|   VERBATIM_MATCH             exit 0  every row byte-identical MATCH, nothing else
+|   (usage or parse error)     exit 2
+|
+| Draft-marker and fixture-label detection is case-insensitive and tolerates
+| dash variants (hyphen, en/em dash, minus) and NBSP/other Unicode spaces.
+|
+| wording_status does NOT affect the result: a VERBATIM_MATCH is possible while
+| the template is still `pending`, because W1 (68sb) runs BEFORE owner approval.
+| WORDING_STATUS is printed and must be recorded in the W1 evidence; this tool
+| never changes it and never approves anything.
+|
+| SECURITY: --config=<path> is loaded with PHP `require`, i.e. EXECUTED. This is
+| an operator-only CLI; point --config only at a trusted repository config file
+| (default config/rme_consent.php). The wording file is only read as text.
 */
 
 const HEADER_PATTERN = '/^@@(TITLE|CLAUSE|DECLARATION|SIGNER_LABEL|LOCATION)(?:[ \t]+(\S+))?[ \t]*$/u';
@@ -159,6 +180,55 @@ function cpu_sort_key(string $k): string
     return sprintf('%d-%08d-%s', $rank[$kind] ?? 9, ctype_digit($arg) ? (int) $arg : 0, $arg);
 }
 
+/** Folds case, dash variants and Unicode spaces so marker detection is not defeated by typography. */
+function cpu_fold(string $s): string
+{
+    $s = preg_replace('/[\x{2010}-\x{2015}\x{2212}\x{FE58}\x{FE63}\x{FF0D}]/u', '-', $s);
+    $s = preg_replace('/[\s\x{00A0}\x{2007}\x{202F}\x{FEFF}]+/u', ' ', $s);
+
+    return mb_strtolower($s, 'UTF-8');
+}
+
+function cpu_has_draft_marker(string $text, string $draftMarker): bool
+{
+    $folded = cpu_fold($text);
+    if (trim($draftMarker) !== '' && str_contains($folded, cpu_fold($draftMarker))) {
+        return true;
+    }
+
+    return (bool) preg_match('/\[\s*draf\b/u', $folded);
+}
+
+function cpu_has_fixture_label(string $text): bool
+{
+    return (bool) preg_match('/fixture|bukan[ -]*redaksi[ -]*resmi|sintetis|bukan[ -]*teks[ -]*klinis/u', cpu_fold($text));
+}
+
+/** @return list<string> minimum structure of the config contract, checked on one side */
+function cpu_structure_issues(string $side, array $elements): array
+{
+    $present = fn (string $k): bool => isset($elements[$k]) && is_string($elements[$k]) && trim($elements[$k]) !== '';
+    $issues = [];
+    foreach (['title', 'declaration', 'location'] as $k) {
+        if (! $present($k)) {
+            $issues[] = "{$side} has no non-empty {$k}";
+        }
+    }
+    foreach (['clause.' => 'clause', 'signer_label.' => 'signer label'] as $prefix => $label) {
+        $keys = array_filter(array_keys($elements), fn ($k) => str_starts_with($k, $prefix));
+        if ($keys === []) {
+            $issues[] = "{$side} has no {$label}";
+        }
+        foreach ($keys as $k) {
+            if (! $present($k)) {
+                $issues[] = "{$side} {$k} is empty or not text";
+            }
+        }
+    }
+
+    return $issues;
+}
+
 /** @return array<string,mixed> */
 function cpu_compare(array $source, array $template, string $draftMarker): array
 {
@@ -169,7 +239,7 @@ function cpu_compare(array $source, array $template, string $draftMarker): array
     $rows = [];
     foreach ($keys as $k) {
         $src = $source[$k] ?? null;
-        $cfg = array_key_exists($k, $config) && $config[$k] !== null ? (string) $config[$k] : null;
+        $cfg = array_key_exists($k, $config) && is_string($config[$k]) ? $config[$k] : null;
         if ($src === null) {
             $status = 'MISSING_IN_SOURCE';
         } elseif ($cfg === null) {
@@ -190,23 +260,38 @@ function cpu_compare(array $source, array $template, string $draftMarker): array
     }
 
     $blockers = [];
-    foreach ($config as $k => $v) {
-        if (is_string($v) && $draftMarker !== '' && str_contains($v, $draftMarker)) {
-            $blockers[] = "implementation {$k} still carries the draft marker";
-        }
-    }
-    foreach ($source as $k => $v) {
-        if ($draftMarker !== '' && str_contains($v, $draftMarker)) {
-            $blockers[] = "source {$k} carries the draft marker";
-        }
-        if (preg_match('/FIXTURE|BUKAN REDAKSI RESMI|SINTETIS/u', $v)) {
-            $blockers[] = "source {$k} is labelled as a fixture/synthetic text — NOT the official wording";
+    foreach (['implementation' => $config, 'source' => $source] as $side => $elements) {
+        foreach ($elements as $k => $v) {
+            if (! is_string($v)) {
+                continue;
+            }
+            if (cpu_has_draft_marker($v, $draftMarker)) {
+                $blockers[] = "{$side} {$k} carries the draft marker";
+            }
+            if (cpu_has_fixture_label($v)) {
+                $blockers[] = "{$side} {$k} is labelled as a fixture/synthetic text — NOT the official wording";
+            }
         }
     }
     $blockers = array_values(array_unique($blockers));
 
-    $ok = $blockers === [] && $rows !== []
-        && array_reduce($rows, fn ($c, $r) => $c && in_array($r['status'], ['MATCH', 'MATCH_WHITESPACE_ONLY'], true), true);
+    $structureIssues = array_merge(
+        cpu_structure_issues('implementation', $config),
+        cpu_structure_issues('source', $source),
+    );
+
+    $statuses = array_column($rows, 'status');
+    $allMatchOrWs = $rows !== [] && array_diff($statuses, ['MATCH', 'MATCH_WHITESPACE_ONLY']) === [];
+
+    if ($blockers !== [] || ! $allMatchOrWs) {
+        $result = 'NOT_MATCHING';
+    } elseif ($structureIssues !== []) {
+        $result = 'INCOMPLETE_STRUCTURE';
+    } elseif (in_array('MATCH_WHITESPACE_ONLY', $statuses, true)) {
+        $result = 'WHITESPACE_ONLY_DIFFERENCE';
+    } else {
+        $result = 'VERBATIM_MATCH';
+    }
 
     return [
         'template_code' => $template['code'] ?? null,
@@ -214,7 +299,8 @@ function cpu_compare(array $source, array $template, string $draftMarker): array
         'wording_status' => $template['wording_status'] ?? null,
         'rows' => $rows,
         'blockers' => $blockers,
-        'result' => $ok ? 'VERBATIM_MATCH' : 'NOT_MATCHING',
+        'structure_issues' => $structureIssues,
+        'result' => $result,
     ];
 }
 
@@ -285,10 +371,18 @@ function cpu_main(array $argv): int
         foreach ($report['blockers'] as $b) {
             fwrite(STDOUT, "BLOCKER: {$b}\n");
         }
+        foreach ($report['structure_issues'] as $i) {
+            fwrite(STDOUT, "STRUCTURE: {$i}\n");
+        }
         fwrite(STDOUT, "RESULT={$report['result']} (evidence only — this is not an approval)\n");
     }
 
-    return $report['result'] === 'VERBATIM_MATCH' ? 0 : 1;
+    return match ($report['result']) {
+        'VERBATIM_MATCH' => 0,
+        'WHITESPACE_ONLY_DIFFERENCE' => 3,
+        'INCOMPLETE_STRUCTURE' => 4,
+        default => 1,
+    };
 }
 
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === realpath(__FILE__)) {
