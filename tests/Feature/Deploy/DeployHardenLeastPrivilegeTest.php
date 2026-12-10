@@ -124,12 +124,14 @@ function lpClassify(string $listing, int $isAdmin): array
 function lpOperatorCommands(): array
 {
     return [
-        LP_ENTRY.' ^(status|follow|trust-check|drift-check|sudo-policy-check|posture|reservation-status)$',
+        LP_ENTRY.' ^(status|follow|trust-check|drift-check|sudo-policy-check|posture)$',
         LP_ENTRY.' ^verify [0-9]{8}-[0-9]{6}$',
         LP_ENTRY.' ^start --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --approved-sha [0-9a-f]{40}$',
         // DMS-RELEASE-APPROVAL-DIRECT-1: store one owner-signed approval (stdin).
         LP_ENTRY.' ^submit-approval --release-id [a-z0-9][a-z0-9-][a-z0-9-]+$',
         LP_ENTRY.' ^check-approval --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --approved-sha [0-9a-f]{40}$',
+        // OD-MG-CENTRAL-HOST-1: a SEPARATE expression, never folded into the first one (append-only).
+        LP_ENTRY.' ^reservation-status$',
         // OD-MG-CENTRAL-HOST-1: the central release reservation; --creator is appended by the gateway.
         LP_ENTRY.' ^reservation-reserve --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --target-sha [0-9a-f]{40} --base-sha [0-9a-f]{40} --not-after [0-9]{8}-[0-9]{6} --creator [0-9a-f]{64}$',
         LP_ENTRY.' ^reservation-release --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ (--deploy-id [0-9]{8}-[0-9]{6}|--cancel-code (superseded|aborted|expired|install-verification|other) --reason-commit [0-9a-f]{64}) --creator [0-9a-f]{64}$',
@@ -455,6 +457,48 @@ it('classifies each account from sudo\'s own listing', function (string $user, a
     ];
 });
 
+/**
+ * The operator rule as it was rendered and installed before OD-MG-CENTRAL-HOST-1
+ * (the expression set at ece1dd8e). A deploy updates the classifier library but
+ * never re-renders the installed sudoers rule, so a host that has not been
+ * re-provisioned still carries exactly these lines.
+ */
+function lpPreviousOperatorCommands(): array
+{
+    return [
+        LP_ENTRY.' ^(status|follow|trust-check|drift-check|sudo-policy-check|posture)$',
+        LP_ENTRY.' ^verify [0-9]{8}-[0-9]{6}$',
+        LP_ENTRY.' ^start --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --approved-sha [0-9a-f]{40}$',
+        LP_ENTRY.' ^submit-approval --release-id [a-z0-9][a-z0-9-][a-z0-9-]+$',
+        LP_ENTRY.' ^check-approval --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --approved-sha [0-9a-f]{40}$',
+    ];
+}
+
+it('still classifies a previously rendered, not yet re-provisioned operator rule as OPERATOR', function () {
+    // 68rj §5: editing an expression in place turned the installed rule into
+    // SUDO_POLICY=VIOLATION after a deploy. Expressions are append-only.
+    $op = ['file' => '/etc/sudoers.d/20-dms-deploy-operator', 'runas' => 'root', 'options' => '!authenticate', 'commands' => lpPreviousOperatorCommands()];
+    [$exit, $verdict] = lpClassify(lpListing('op', [$op], LP_OP_DEFAULTS), 0);
+    expect($verdict)->toBe('OPERATOR')->and($exit)->toBe(0);
+
+    // Every previously rendered expression survives verbatim in the current set.
+    foreach (lpPreviousOperatorCommands() as $previous) {
+        expect(lpOperatorCommands())->toContain($previous);
+    }
+});
+
+it('still refuses a previously rendered rule that also carries anything broader', function (string $extra, string $verdict) {
+    $op = ['file' => '/etc/sudoers.d/20-dms-deploy-operator', 'runas' => 'root', 'options' => '!authenticate', 'commands' => [...lpPreviousOperatorCommands(), $extra]];
+    [$exit, $out] = lpClassify(lpListing('op', [$op], LP_OP_DEFAULTS), 0);
+    expect($out)->toStartWith($verdict)->and($exit)->toBe(1);
+})->with([
+    'the first expression widened in place' => [LP_ENTRY.' ^(status|follow|trust-check|drift-check|sudo-policy-check|posture|reservation-status)$', 'VIOLATION'],
+    'any arguments' => [LP_ENTRY, 'VIOLATION'],
+    'a wildcard expression' => [LP_ENTRY.' ^.*$', 'VIOLATION'],
+    'a shell' => ['/usr/bin/bash', 'VIOLATION [/usr/bin/bash] is not one of'],
+    'unrestricted' => ['ALL', 'VIOLATION unrestricted passwordless sudo'],
+]);
+
 it('renders an operator rule that parses, holds only the entrypoint and classifies as OPERATOR', function () {
     [$exit, $rule, $err] = lpBash(lpSource('scripts/lib/sudo-policy.sh').' dms_sudo_render_operator_rule opuser '.LP_ENTRY);
     expect($exit)->toBe(0, $err)
@@ -462,10 +506,10 @@ it('renders an operator rule that parses, holds only the entrypoint and classifi
         ->and($rule)->toContain('opuser ALL=(root) NOPASSWD: ')
         ->and($rule)->not->toContain('SETENV')
         ->and($rule)->not->toMatch('/NOPASSWD:\s*ALL/')
-        ->and(substr_count($rule, LP_ENTRY.' ^'))->toBe(7);
+        ->and(substr_count($rule, LP_ENTRY.' ^'))->toBe(8);
 
     preg_match_all('#'.preg_quote(LP_ENTRY, '#').' (\^[^\n]*\$)#', $rule, $m);
-    expect($m[1])->toHaveCount(7);
+    expect($m[1])->toHaveCount(8);
     $commands = array_map(fn ($expr) => LP_ENTRY.' '.$expr, $m[1]);
     expect($commands)->toBe(lpOperatorCommands());
     [, $verdict] = lpClassify(lpListing('opuser', [['file' => '/etc/sudoers.d/20-dms-deploy-operator', 'runas' => 'root', 'options' => '!authenticate', 'commands' => $commands]], LP_OP_DEFAULTS), 0);

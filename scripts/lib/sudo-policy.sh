@@ -73,13 +73,22 @@ _dms_sudo_has_option() {
 
 # The exact argument expressions the deploy operator may run the entrypoint
 # with — the single source for the rendered rule and for the classifier.
+#
+# APPEND-ONLY: an expression is never edited in place. The classifier accepts
+# an installed rule only when each of its expressions EQUALS one rendered here,
+# and a deploy updates this library without re-rendering the installed sudoers
+# rule. Editing an expression would therefore turn every host that has not yet
+# been re-provisioned into SUDO_POLICY=VIOLATION; appending one keeps the
+# installed rule a literal subset (OPERATOR, with a STALE entrypoint WATCH).
+# A new action gets its own expression, as reservation-status does below.
 dms_sudo_operator_expressions() {
   printf '%s\n' \
-    '^(status|follow|trust-check|drift-check|sudo-policy-check|posture|reservation-status)$' \
+    '^(status|follow|trust-check|drift-check|sudo-policy-check|posture)$' \
     '^verify [0-9]{8}-[0-9]{6}$' \
     '^start --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --approved-sha [0-9a-f]{40}$' \
     '^submit-approval --release-id [a-z0-9][a-z0-9-][a-z0-9-]+$' \
     '^check-approval --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --approved-sha [0-9a-f]{40}$' \
+    '^reservation-status$' \
     '^reservation-reserve --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ --target-sha [0-9a-f]{40} --base-sha [0-9a-f]{40} --not-after [0-9]{8}-[0-9]{6} --creator [0-9a-f]{64}$' \
     '^reservation-release --release-id [a-z0-9][a-z0-9-][a-z0-9-]+ (--deploy-id [0-9]{8}-[0-9]{6}|--cancel-code (superseded|aborted|expired|install-verification|other) --reason-commit [0-9a-f]{64}) --creator [0-9a-f]{64}$'
 }
