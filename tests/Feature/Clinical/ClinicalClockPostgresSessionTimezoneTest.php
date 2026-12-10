@@ -66,7 +66,7 @@ it('never sets the session time zone to the clinical zone', function () {
     // Asia/Makassar on the session would re-create the defect in reverse.
     foreach (config('database.connections') as $connection) {
         if (($connection['driver'] ?? null) === 'pgsql') {
-            expect($connection['timezone'])->not->toBe(app(ClinicalClock::class)->timezone());
+            expect($connection['timezone'] ?? null)->not->toBe(app(ClinicalClock::class)->timezone());
         }
     }
 });
