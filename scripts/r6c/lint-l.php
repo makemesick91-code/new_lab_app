@@ -31,6 +31,10 @@ try {
 } catch (InvalidArgumentException $e) {
     fwrite(STDERR, 'R6C LINT L: ERROR '.$e->getMessage()."\n");
     exit(2);
+} catch (Throwable $e) {
+    // Fail closed on anything else (review 68st L-2): exit 2, no stack trace, no statement text.
+    fwrite(STDERR, "R6C LINT L: ERROR internal error (context or artefact not processable).\n");
+    exit(2);
 }
 
 fwrite(STDOUT, 'R6C LINT L: variant '.$options['variant'].' sha256 '.hash('sha256', $sql)."\n");

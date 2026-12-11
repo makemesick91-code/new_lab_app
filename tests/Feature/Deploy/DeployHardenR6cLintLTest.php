@@ -22,6 +22,12 @@ const R6CL_PRE = "\nBEGIN\n  IF pg_catalog.current_setting('transaction_read_onl
 const R6CL_POST = "\nBEGIN\n  IF pg_catalog.current_setting('transaction_read_only') <> 'on' THEN RAISE EXCEPTION 'postcondition'; END IF;\nEND\n";
 const R6CL_GUARD = "\nBEGIN\n  IF EXISTS (SELECT 1 FROM pg_catalog.pg_shdepend d WHERE d.refobjid = 0) THEN RAISE EXCEPTION 'guard'; END IF;\nEND\n";
 
+/** The pinned T2 guard body for one role (§6.4: "for that role"; row 12 "its guard"). */
+function r6clGuard(string $role): string
+{
+    return "\nBEGIN\n  IF EXISTS (SELECT 1 FROM pg_catalog.pg_shdepend d WHERE d.refobjid = '{$role}'::pg_catalog.regrole) THEN RAISE EXCEPTION 'guard'; END IF;\nEND\n";
+}
+
 /** A synthetic IAR-0 / change-set context. */
 function r6clContext(array $override = []): array
 {
@@ -32,7 +38,13 @@ function r6clContext(array $override = []): array
         'assertion_bodies' => [
             'precondition' => [hash('sha256', R6CL_PRE)],
             'postcondition' => [hash('sha256', R6CL_POST)],
-            't2_guard' => [hash('sha256', R6CL_GUARD)],
+            't2_guard' => [hash('sha256', R6CL_GUARD), hash('sha256', r6clGuard('syn_owner')), hash('sha256', r6clGuard('syn_migrator'))],
+        ],
+        // each pinned T2 guard body maps to the one role it guards (L-1)
+        't2_guard_roles' => [
+            hash('sha256', R6CL_GUARD) => 'syn_runtime',
+            hash('sha256', r6clGuard('syn_owner')) => 'syn_owner',
+            hash('sha256', r6clGuard('syn_migrator')) => 'syn_migrator',
         ],
         'iar0' => [
             'objects' => [
@@ -149,9 +161,9 @@ function r6clInverseBody(): array
         'ALTER FUNCTION public.audit_guard() RESET search_path',
         'REVOKE "syn_owner" FROM "syn_migrator"',
         'GRANT "syn_reader" TO "syn_runtime" WITH INHERIT TRUE, SET TRUE, ADMIN FALSE',
-        r6clDo(R6CL_GUARD, 'guard_role'),
+        r6clDo(r6clGuard('syn_migrator'), 'guard_role'),
         'DROP ROLE "syn_migrator"',
-        r6clDo(R6CL_GUARD, 'guard_role'),
+        r6clDo(r6clGuard('syn_owner'), 'guard_role'),
         'DROP ROLE "syn_owner"',
     ];
 }
@@ -391,4 +403,128 @@ it('names the rule a finding breaks: row 3 for a later SET, transaction control,
     }
     $commented = str_replace("SET LOCAL search_path = pg_catalog, pg_temp;\n", "SET LOCAL search_path = pg_catalog, pg_temp;\n-- foundation:db-privilege-apply forward SQL\n", r6clFile([]));
     expect(implode("\n", r6clLint($commented, 'F')))->toContain('SQL comments are not allowed');
+});
+
+/*
+| Review 68st findings (H-1, M-1, M-2, L-1…L-5). Each negative case below was
+| accepted (or crashed) by the lint at 55070ef9.
+*/
+
+it('H-1: rejects ALTER FUNCTION … RESET all and any RESET row 9 does not need', function (string $statement, string $variant) {
+    $body = $variant === 'T' ? r6clInverseBody() : r6clForwardBody();
+    expect(r6clLint(r6clFile(array_merge($body, [$statement]), $variant), $variant))->not->toBe([]);
+})->with([
+    'RESET all in F' => ['ALTER FUNCTION public.calc(integer, text) RESET all', 'F'],
+    'RESET all in T' => ['ALTER FUNCTION public.calc(integer, text) RESET all', 'T'],
+    'RESET all on a guard in T' => ['ALTER FUNCTION public.audit_guard() RESET all', 'T'],
+    'RESET of a parameter IAR-0 does not name' => ['ALTER FUNCTION public.calc(integer, text) RESET search_path', 'T'],
+    'SET all' => ["ALTER FUNCTION public.calc(integer, text) SET all = 'x'", 'F'],
+]);
+
+it('H-1: rejects SET all even when a context claims a function setting named all', function () {
+    $context = ['iar0' => ['function_settings' => ['public.calc(integer, text)' => ['all' => "'x'"]]]];
+    expect(r6clLint(r6clFile(["ALTER FUNCTION public.calc(integer, text) SET all = 'x'"]), 'F', $context))->not->toBe([]);
+});
+
+it('M-1: rejects RESET of a guard function search_path in F', function () {
+    expect(r6clLint(r6clFile(array_merge(r6clForwardBody(), ['ALTER FUNCTION public.audit_guard() RESET search_path'])), 'F'))->not->toBe([])
+        // T may RESET it only where IAR-0 shows no search_path for the guard (restores IAR-0, A21 item 6)
+        ->and(r6clLint(r6clFile(r6clInverseBody(), 'T'), 'T', ['iar0' => ['function_settings' => ['public.audit_guard()' => ['search_path' => 'pg_catalog, pg_temp']]]]))->not->toBe([]);
+});
+
+it('M-2: subjects PUBLIC to the row 6 grantee constraint (change set or IAR-0)', function (string $statement, string $variant) {
+    $body = $variant === 'T' ? r6clInverseBody() : r6clForwardBody();
+    expect(r6clLint(r6clFile(array_merge($body, [$statement]), $variant), $variant))->not->toBe([]);
+})->with([
+    'table DML to PUBLIC in F' => ['GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public."patients" TO PUBLIC', 'F'],
+    'table DML to PUBLIC in T' => ['GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public."patients" TO PUBLIC', 'T'],
+    'CREATE on schema to PUBLIC' => ['GRANT CREATE ON SCHEMA public TO PUBLIC', 'F'],
+    'column grant to PUBLIC' => ['GRANT UPDATE ("status") ON TABLE public."patients" TO PUBLIC', 'F'],
+    'REVOKE FROM PUBLIC not named' => ['REVOKE CREATE ON SCHEMA public FROM PUBLIC', 'F'],
+]);
+
+it('M-2: accepts a row 6 PUBLIC form when the change set or IAR-0 names PUBLIC, and keeps row 16 PUBLIC', function () {
+    $named = ['change_set' => ['grantees' => [3 => 'PUBLIC']]];
+    expect(r6clLint(r6clFile(array_merge(r6clForwardBody(), ['REVOKE CREATE ON SCHEMA public FROM PUBLIC'])), 'F', $named))->toBe([])
+        ->and(r6clLint(r6clFile(array_merge(r6clInverseBody(), ['GRANT CREATE ON SCHEMA public TO PUBLIC']), 'T'), 'T', ['iar0' => ['grantees' => [2 => 'PUBLIC']]]))->toBe([])
+        // lower-case bare public is not the PUBLIC the context names
+        ->and(r6clLint(r6clFile(array_merge(r6clForwardBody(), ['REVOKE CREATE ON SCHEMA public FROM public'])), 'F', $named))->not->toBe([])
+        // row 16 lists PUBLIC with a database-only constraint
+        ->and(r6clLint(r6clFile(r6clForwardBody()), 'F'))->toBe([]);
+});
+
+it('L-1: ties each T2 guard to the role it guards', function () {
+    $swapped = r6clInverseBody();
+    [$swapped[8], $swapped[10]] = [$swapped[10], $swapped[8]];
+    $reused = r6clInverseBody();
+    $reused[10] = $reused[8];
+    expect(r6clLint(r6clFile($swapped, 'T'), 'T'))->not->toBe([])
+        ->and(r6clLint(r6clFile($reused, 'T'), 'T'))->not->toBe([]);
+});
+
+it('L-1: fails closed on a context whose T2 guard bodies are not each mapped to one role', function () {
+    $context = r6clContext();
+    unset($context['t2_guard_roles']);
+    expect(fn () => new R6cLintL($context))->toThrow(InvalidArgumentException::class);
+});
+
+it('L-2: rejects a malformed inner context with InvalidArgumentException and the CLI exits 2', function (array $mutate) {
+    $context = r6clContext();
+    foreach ($mutate as $path => $value) {
+        $ref = &$context;
+        foreach (explode('.', $path) as $key) {
+            $ref = &$ref[$key];
+        }
+        $ref = $value;
+        unset($ref);
+    }
+    expect(fn () => new R6cLintL($context))->toThrow(InvalidArgumentException::class);
+
+    $dir = sys_get_temp_dir().'/r6cl-'.bin2hex(random_bytes(5));
+    mkdir($dir, 0700);
+    try {
+        file_put_contents($dir.'/context.json', json_encode($context));
+        file_put_contents($dir.'/t.sql', r6clFile(r6clInverseBody(), 'T'));
+        $cli = escapeshellarg(PHP_BINARY).' '.escapeshellarg(base_path('scripts/r6c/lint-l.php'));
+        exec($cli.' --variant=T --context='.escapeshellarg($dir.'/context.json').' '.escapeshellarg($dir.'/t.sql').' 2>&1', $out, $code);
+        expect($code)->toBe(2)->and(implode("\n", $out))->not->toContain('Stack trace');
+    } finally {
+        array_map('unlink', glob($dir.'/*') ?: []);
+        rmdir($dir);
+    }
+})->with([
+    'objects.FUNCTION as a string' => [['iar0.objects.FUNCTION' => 'public.calc(integer, text)']],
+    'role_settings item as a string' => [['iar0.role_settings' => ['statement_timeout']]],
+    'default_acl entries item as a string' => [['iar0.default_acl.0.entries' => ['syn_runtime']]],
+    'default_acl schema as a number' => [['iar0.default_acl.0.schema' => 5]],
+]);
+
+it('L-3: compares string literals as written, not whitespace-normalised', function () {
+    $context = ['iar0' => ['role_settings' => [0 => ['value' => "'a, b'"]]]];
+    expect(r6clLint(r6clFile(["ALTER ROLE \"syn_runtime\" SET statement_timeout = 'a,  b'"]), 'F', $context))->not->toBe([])
+        ->and(r6clLint(r6clFile(["ALTER ROLE \"syn_runtime\" SET statement_timeout = 'a, b'"]), 'F', $context))->toBe([]);
+});
+
+it('L-4: rejects a pinned DO body that calls a dynamic-SQL, file or dblink function', function (string $call) {
+    $body = "\nBEGIN\n  PERFORM {$call};\nEND\n";
+    $sql = str_replace(r6clDo(R6CL_PRE), r6clDo($body), r6clFile(r6clForwardBody()));
+    expect(implode("\n", r6clLint($sql, 'F', ['assertion_bodies' => ['precondition' => [hash('sha256', $body)]]])))->toContain('a pinned DO body uses a forbidden word');
+})->with([
+    'query_to_xml' => ["pg_catalog.query_to_xml('select 1', true, false, '')"],
+    'cursor_to_xml' => ["pg_catalog.cursor_to_xml('c', 1, true, false, '')"],
+    'dblink_exec' => ["dblink_exec('x', 'y')"],
+    'dblink_connect' => ["dblink_connect('x')"],
+    'lo_from_bytea' => ["pg_catalog.lo_from_bytea(0, 'x')"],
+    'pg_file_write' => ["pg_file_write('x', 'y', false)"],
+    'pg_ls_dir' => ["pg_catalog.pg_ls_dir('.')"],
+    'pg_read_file' => ["pg_catalog.pg_read_file('x')"],
+    'pg_stat_file' => ["pg_catalog.pg_stat_file('x')"],
+]);
+
+it('L-5: rejects a routine signature with unbalanced argument text', function () {
+    $context = ['iar0' => ['objects' => ['FUNCTION' => [2 => 'public.calc(integer, text), public.audit_guard()']]]];
+    expect(r6clLint(r6clFile(['GRANT EXECUTE ON FUNCTION public.calc(integer, text), public.audit_guard() TO "syn_runtime"']), 'F', $context))->not->toBe([]);
+    // an unclosed parenthesis inside the argument text
+    $unclosed = ['iar0' => ['objects' => ['FUNCTION' => [2 => 'public.calc(integer, (text)']]]];
+    expect(r6clLint(r6clFile(['GRANT EXECUTE ON FUNCTION public.calc(integer, (text) TO "syn_runtime"']), 'F', $unclosed))->not->toBe([]);
 });

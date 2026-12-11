@@ -24,7 +24,7 @@ final class R6cLintL
 {
     public const VARIANTS = ['F', 'T', 'F-held', 'T-held'];
 
-    public const CONTEXT_SCHEMA = 'r6c-lint-context/1';
+    public const CONTEXT_SCHEMA = 'r6c-lint-context/2';
 
     /** A plain identifier, the form RuntimeGrantPlan::quote() accepts. */
     private const IDENT = '[a-z_][a-z0-9_]{0,62}';
@@ -86,7 +86,14 @@ final class R6cLintL
     ];
 
     /** Words a pinned DO body may never contain outside its string literals (row 4 defence in depth). */
-    private const DO_BODY_FORBIDDEN = ['EXECUTE', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'COPY', 'ALTER', 'CREATE', 'DROP', 'GRANT', 'REVOKE', 'CALL', 'LOAD', 'SET', 'RESET', 'SET_CONFIG', 'DBLINK', 'LO_IMPORT', 'LO_EXPORT', 'PG_READ_FILE', 'PG_READ_BINARY_FILE', 'PG_TERMINATE_BACKEND'];
+    private const DO_BODY_FORBIDDEN = ['EXECUTE', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'COPY', 'ALTER', 'CREATE', 'DROP', 'GRANT', 'REVOKE', 'CALL', 'LOAD', 'SET', 'RESET', 'SET_CONFIG', 'PG_TERMINATE_BACKEND', 'PG_CANCEL_BACKEND', 'PG_RELOAD_CONF', 'PG_PROMOTE', 'PG_ROTATE_LOGFILE'];
+
+    /**
+     * Word PREFIXES a pinned DO body may never contain (review 68st L-4): every
+     * dblink_* call, every large-object lo_* call, the file functions, and the
+     * *_to_xml functions that run a query text (dynamic SQL inside pg_catalog).
+     */
+    private const DO_BODY_FORBIDDEN_PREFIXES = ['DBLINK', 'LO_', 'PG_READ_FILE', 'PG_READ_BINARY_FILE', 'PG_FILE_', 'PG_LS_', 'PG_STAT_FILE', 'QUERY_TO_XML', 'CURSOR_TO_XML', 'TABLE_TO_XML', 'SCHEMA_TO_XML', 'DATABASE_TO_XML'];
 
     /** @var array<string, mixed> */
     private array $context;
@@ -216,11 +223,16 @@ final class R6cLintL
 
                 continue;
             }
-            if (preg_match('/\ADROP ROLE /', $statement) === 1) {
+            if (preg_match('/\ADROP ROLE ('.self::NAME.')\z/', $statement, $drop) === 1) {
                 $previous = $statements[$i - 1];
                 if (! str_starts_with($previous, 'DO ') || $this->doKind($previous, $i, false) !== 't2_guard') {
                     $this->fail($number, 'row 12', 'every DROP ROLE must be preceded by its pinned T2 guard');
+                } elseif (($this->context['t2_guard_roles'][self::doBodyHash($previous)] ?? null) !== self::unquote($drop[1])) {
+                    // §6.4 "for that role", row 12 "each preceded by ITS guard" (review 68st L-1).
+                    $this->fail($number, 'row 12', 'the preceding T2 guard is pinned for another role');
                 }
+            } elseif (preg_match('/\ADROP ROLE /', $statement) === 1) {
+                $this->fail($number, 'row 12', 'DROP ROLE names exactly one role');
             }
             $this->statement($statement, $number, $inverse);
         }
@@ -284,7 +296,7 @@ final class R6cLintL
 
         // Row 9.
         if (preg_match('/\AALTER FUNCTION (.+?) (SET ([a-z_][a-z0-9_.]*) = (.+)|RESET ([a-z_][a-z0-9_.]*))\z/', $s, $m) === 1) {
-            $this->functionSetting($m[1], $m, $n);
+            $this->functionSetting($m[1], $m, $n, $inverse);
 
             return;
         }
@@ -338,7 +350,10 @@ final class R6cLintL
             if (! in_array(self::unquote($m[3]), $this->context['iar0']['databases'], true)) {
                 $this->fail($n, 'row 16', 'the database is not named in IAR-0');
             }
-            $this->grantee($m[5], $n, 'row 16');
+            // v19 §6.5 row 16 lists `TO|FROM PUBLIC|<role>` with a database-only
+            // constraint (A21 item 3 revokes PUBLIC CONNECT, TEMPORARY): PUBLIC is
+            // allowed here as written; a role still needs the change set or IAR-0.
+            $this->grantee($m[5], $n, 'row 16', true);
 
             return;
         }
@@ -407,8 +422,18 @@ final class R6cLintL
         }
     }
 
-    /** @param  array<int, string>  $m */
-    private function functionSetting(string $object, array $m, int $n): void
+    /**
+     * Row 9. RESET is the inverse of a SET the change set makes: §6.5 row 9 allows
+     * only `SET search_path = pg_catalog, pg_temp` on a guard (the change set) and
+     * other parameters "only to their IAR-0 value", so the one RESET T needs is a
+     * guard's search_path where IAR-0 shows none (§6.3 proconfig, A21 item 6). Any
+     * other RESET — `RESET all` in any case (review 68st H-1), a guard's
+     * search_path in F or where IAR-0 has one (M-1), a parameter IAR-0 shows —
+     * fails, mirroring row 14.
+     *
+     * @param  array<int, string>  $m
+     */
+    private function functionSetting(string $object, array $m, int $n, bool $inverse): void
     {
         $signature = $this->signature($object);
         if ($signature === null) {
@@ -424,15 +449,23 @@ final class R6cLintL
             return;
         }
         $settings = is_array($iar0) ? $iar0 : [];
+        $param = ($m[5] ?? '') !== '' ? $m[5] : $m[3];
+        if (strcasecmp($param, 'all') === 0) {
+            $this->fail($n, 'row 9', 'RESET ALL / SET ALL on a function is never allowed');
+
+            return;
+        }
         if (($m[5] ?? '') !== '') {
-            $param = $m[5];
             if (array_key_exists($param, $settings)) {
                 $this->fail($n, 'row 9', 'RESET would remove a setting IAR-0 shows');
+            } elseif (! $isGuard || $param !== 'search_path') {
+                $this->fail($n, 'row 9', 'RESET only of a guard function search_path the change set sets');
+            } elseif (! $inverse) {
+                $this->fail($n, 'row 9', 'in F a guard function gets exactly search_path = pg_catalog, pg_temp; RESET is T-only');
             }
 
             return;
         }
-        $param = $m[3];
         $value = $m[4];
         if ($param === 'search_path' && $value === 'pg_catalog, pg_temp' && $isGuard) {
             return;
@@ -776,9 +809,16 @@ final class R6cLintL
         return false;
     }
 
-    private function grantee(string $written, int $n, string $row): void
+    /**
+     * Rows 6 and 16. v19 §6.5 row 6 lists `TO|FROM <role>|PUBLIC` under the
+     * constraint "grantees from the change set or IAR-0": PUBLIC is a grantee like
+     * any other there, so it passes only when the change set or IAR-0 names
+     * `PUBLIC` (review 68st M-2). Only row 16, whose constraint is the database
+     * alone, allows PUBLIC unconditionally ($publicAllowed).
+     */
+    private function grantee(string $written, int $n, string $row, bool $publicAllowed = false): void
     {
-        if ($written === 'PUBLIC') {
+        if ($written === 'PUBLIC' && $publicAllowed) {
             return;
         }
         $role = self::unquote($written);
@@ -798,6 +838,17 @@ final class R6cLintL
             return null;
         }
         $args = $m[3];
+        // Balanced parentheses only (review 68st L-5): `s.f(), s.g()` is two signatures.
+        $depth = 0;
+        foreach (str_split($args) as $char) {
+            $depth += $char === '(' ? 1 : ($char === ')' ? -1 : 0);
+            if ($depth < 0) {
+                return null;
+            }
+        }
+        if ($depth !== 0) {
+            return null;
+        }
         if (str_contains(preg_replace('/"'.self::IDENT.'"/', '', $args) ?? '"', '"')) {
             return null;
         }
@@ -818,7 +869,7 @@ final class R6cLintL
             return null;
         }
         $body = $m[3];
-        $hash = hash('sha256', $body);
+        $hash = self::doBodyHash($statement) ?? '';
         foreach ($this->context['assertion_bodies'] as $kind => $hashes) {
             if (in_array($hash, $hashes, true)) {
                 $problem = self::doBodyProblem($body);
@@ -840,6 +891,16 @@ final class R6cLintL
         return null;
     }
 
+    /** The sha256 of a DO statement's body, or null when it is not a DO $tag$ … $tag$ block. */
+    private static function doBodyHash(string $statement): ?string
+    {
+        if (preg_match('/\ADO (\$([a-z_][a-z0-9_]{0,31})\$)(.*)\1\z/s', $statement, $m) !== 1) {
+            return null;
+        }
+
+        return hash('sha256', $m[3]);
+    }
+
     /** Defence in depth: a reviewed body still may not carry a writing or dynamic word. */
     private static function doBodyProblem(string $body): ?string
     {
@@ -850,6 +911,11 @@ final class R6cLintL
         $code = preg_replace('/--[^\n]*/', '', $code) ?? '';
         foreach (self::DO_BODY_FORBIDDEN as $word) {
             if (preg_match('/(?<![A-Za-z0-9_])'.$word.'(?![A-Za-z0-9_])/i', $code) === 1) {
+                return 'uses a forbidden word';
+            }
+        }
+        foreach (self::DO_BODY_FORBIDDEN_PREFIXES as $prefix) {
+            if (preg_match('/(?<![A-Za-z0-9_])'.$prefix.'/i', $code) === 1) {
                 return 'uses a forbidden word';
             }
         }
@@ -945,7 +1011,7 @@ final class R6cLintL
 
                     return null;
                 }
-                $statements[] = str_starts_with($statement, 'DO ') ? $statement : (preg_replace('/\s+/', ' ', $statement) ?? $statement);
+                $statements[] = str_starts_with($statement, 'DO ') ? $statement : self::normaliseOutsideLiterals($statement);
                 $current = '';
                 $number++;
 
@@ -960,6 +1026,26 @@ final class R6cLintL
         }
 
         return $statements;
+    }
+
+    /**
+     * Collapses whitespace runs to one space OUTSIDE string literals, quoted
+     * identifiers and dollar quotes (review 68st L-3): a literal is compared as
+     * PostgreSQL applies it, so `'a,  b'` never matches a context value `'a, b'`.
+     */
+    private static function normaliseOutsideLiterals(string $statement): string
+    {
+        return (string) preg_replace_callback(
+            '/\'(?:[^\']|\'\')*\'|"[^"]*"|\$([a-z_][a-z0-9_]*)?\$.*?\$\1\$|\s+/s',
+            fn (array $m): string => ctype_space($m[0]) ? ' ' : $m[0],
+            $statement,
+        );
+    }
+
+    /** @param  mixed  $value */
+    private static function isStringList($value): bool
+    {
+        return is_array($value) && array_filter($value, fn ($v): bool => ! is_string($v)) === [];
     }
 
     private function fail(int $statement, string $row, string $reason): void
@@ -1021,7 +1107,8 @@ final class R6cLintL
             }
         }
         foreach ((array) ($c['iar0']['default_acl'] ?? []) as $row) {
-            if (! is_array($row) || ! isset(self::DEFAULT_ACL_OWNER[$row['objtype'] ?? '']) || ! is_string($row['role'] ?? null) || ! array_key_exists('schema', $row) || ! is_array($row['entries'] ?? null)) {
+            if (! is_array($row) || ! is_string($row['objtype'] ?? null) || ! isset(self::DEFAULT_ACL_OWNER[$row['objtype']]) || ! is_string($row['role'] ?? null)
+                || ! array_key_exists('schema', $row) || ! ($row['schema'] === null || is_string($row['schema'])) || ! is_array($row['entries'] ?? null)) {
                 $problems[] = 'iar0.default_acl has a malformed row';
 
                 break;
@@ -1034,9 +1121,81 @@ final class R6cLintL
                 break;
             }
         }
+        // Inner shapes (review 68st L-2): a wrong item type fails closed here,
+        // never as a TypeError (exit 255) inside lint().
+        $iar0 = is_array($c['iar0'] ?? null) ? $c['iar0'] : [];
+        $change = is_array($c['change_set'] ?? null) ? $c['change_set'] : [];
+        foreach (['objects', 'columns'] as $key) {
+            foreach ((array) ($iar0[$key] ?? []) as $list) {
+                if (! self::isStringList($list)) {
+                    $problems[] = "iar0.{$key} must map to lists of strings";
+
+                    break;
+                }
+            }
+        }
+        foreach (['owners', 'grantees', 'grant_option_entries', 'databases', 'triggers_enabled_origin'] as $key) {
+            if (is_array($iar0[$key] ?? null) && ! self::isStringList($iar0[$key])) {
+                $problems[] = "iar0.{$key} must be a list of strings";
+            }
+        }
+        foreach (['created_roles', 'grantees', 'guard_functions'] as $key) {
+            if (is_array($change[$key] ?? null) && ! self::isStringList($change[$key])) {
+                $problems[] = "change_set.{$key} must be a list of strings";
+            }
+        }
+        foreach ((array) ($iar0['roles'] ?? []) as $attributes) {
+            if (! is_array($attributes)) {
+                $problems[] = 'iar0.roles must map each role to its attributes';
+
+                break;
+            }
+        }
+        foreach ((array) ($iar0['function_settings'] ?? []) as $settings) {
+            if (! is_array($settings) || ! self::isStringList(array_values($settings)) || ! self::isStringList(array_map('strval', array_keys($settings)))) {
+                $problems[] = 'iar0.function_settings must map each signature to parameter => value strings';
+
+                break;
+            }
+        }
+        foreach (['iar0' => $iar0, 'change_set' => $change] as $side => $source) {
+            foreach ((array) ($source['role_settings'] ?? []) as $setting) {
+                if (! is_array($setting) || ! is_string($setting['role'] ?? null) || ! array_key_exists('database', $setting)
+                    || ! ($setting['database'] === null || is_string($setting['database']))
+                    || ! is_string($setting['param'] ?? null) || ! is_string($setting['value'] ?? null)) {
+                    $problems[] = "{$side}.role_settings has a malformed item";
+
+                    break;
+                }
+            }
+        }
+        foreach ((array) ($iar0['default_acl'] ?? []) as $row) {
+            foreach ((array) (is_array($row) ? ($row['entries'] ?? []) : []) as $entry) {
+                if (! is_array($entry) || ! is_string($entry['grantee'] ?? null) || ! is_string($entry['privilege'] ?? null) || ! is_bool($entry['grantable'] ?? null)) {
+                    $problems[] = 'iar0.default_acl has a malformed entry';
+
+                    break 2;
+                }
+            }
+        }
+        // Each pinned T2 guard body maps to the one role it guards (review 68st L-1).
+        $guards = $c['assertion_bodies']['t2_guard'] ?? null;
+        $guardRoles = $c['t2_guard_roles'] ?? null;
+        if (! is_array($guardRoles) || ! is_array($guards)
+            || array_diff((array) $guards, array_map('strval', array_keys($guardRoles))) !== []
+            || array_diff(array_map('strval', array_keys($guardRoles)), (array) $guards) !== []
+            || ! self::isStringList(array_values($guardRoles))
+            || array_filter($guardRoles, fn ($r): bool => ! is_string($r) || preg_match('/\A'.self::IDENT.'\z/', $r) !== 1) !== []) {
+            $problems[] = 't2_guard_roles must map every t2_guard sha256 to one plain role identifier';
+        }
         // The change-set memberships may only take the shapes §6.5 row 7 declares.
         $roles = $c['roles'] ?? [];
         foreach ((array) ($c['change_set']['memberships'] ?? []) as $pair) {
+            if (! is_array($pair)) {
+                $problems[] = 'change_set.memberships has a pair outside the row 7 shapes';
+
+                break;
+            }
             $shape = [$pair['role'] ?? null, $pair['member'] ?? null, $pair['inherit'] ?? null];
             $ok = ($shape === [$roles['owner'] ?? null, $roles['migration_login'] ?? null, false] && ($pair['set'] ?? null) === true)
                 || (in_array($shape, [['pg_read_all_stats', $roles['runtime'] ?? null, true], ['pg_read_all_settings', $roles['runtime'] ?? null, true]], true)
