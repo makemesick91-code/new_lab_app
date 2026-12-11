@@ -2212,6 +2212,14 @@ return [
         // critical variants; declared so it stays enforced.
         'tests/Feature/Deploy/DeployHardenR6PrivilegeVerifyTest.php',
 
+        // DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C), OD-R6-2 v19 §5: the catalog
+        // digest pack (D-cat, settings record S, inventory I) — packs equal their
+        // bodies, §5.1 qualification lint with a negative per rule, and on a
+        // PostgreSQL 16 superuser connection the §5.2 canonical behaviour, drift
+        // detection and A10 item 5 hash parity. Selected by the `DeployHarden`
+        // token; declared so it stays enforced.
+        'tests/Feature/Deploy/DeployHardenR6cDigestPackTest.php',
+
         // DMS-BK2-BACKUP-RELIABILITY-WSL2-RECOVERY-1 (rule 230): the BK-2
         // workstation contract the deploy preflight relies on (HDD identity
         // states, result semantics that never claim the off-server copy from
