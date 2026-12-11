@@ -2194,6 +2194,15 @@ return [
         // critical variants; declared so it stays enforced.
         'tests/Feature/Deploy/DeployHardenApprovedShaGuardTest.php',
 
+        // DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C), OD-R6-2 v19 §5.8: the write-set
+        // snapshot tool — the committed column map (every oid/reg* column of
+        // every PostgreSQL 16 catalog classified; only pg_class.relfilenode a
+        // number), the exclusion list equal to §5.8, fail-closed on catalog
+        // drift, and the forward/inverse proofs (A2 item 5). Selected by the
+        // `DeployHarden` token in BOTH critical variants; declared so it stays
+        // enforced.
+        'tests/Feature/Deploy/DeployHardenR6cSnapshotTest.php',
+
         // DMS-SPN4-READY-PILOT-1 R6-B4 (rule 245): the deploy's migrate step
         // behind the host switch for the migrator — its preflight before the
         // backup, the migration account's empty environment and identity
