@@ -127,11 +127,11 @@ final class R6cDigestPack
         $lines[] = 'END';
         $lines[] = '$r6c_context$;';
         if (in_array($pack, self::PINNED_PACKS, true)) {
-            // After the §5.1 statements and assertion (their order is unchanged): the output settings (68sy F1) and
-            // the client encoding, so the bytes psql writes are UTF-8 whatever the operator's locale is (68sy F4).
+            // After the §5.1 statements and assertion (their order is unchanged): the output settings (68sy F1).
             array_push($lines, ...self::hashContext());
-            $lines[] = "SET LOCAL client_encoding = 'UTF8';";
         }
+        // §5.2: every pack emits UTF-8. S still observes the six output settings rather than pinning them.
+        $lines[] = "SET LOCAL client_encoding = 'UTF8';";
         $lines[] = '\pset format unaligned';
         $lines[] = '\pset tuples_only on';
         $lines[] = '\pset pager off';

@@ -170,22 +170,26 @@ it('opens every pack with the §5.1 execution context in order', function (strin
         ->toContain('\set QUIET on')->toContain('\pset tuples_only on')->toContain('\pset format unaligned');
 })->with(R6cDigestPack::PACKS);
 
-it('pins the output settings in the D-cat and I packs and in the hash context, never in S (68sy F1, F4)', function (string $pack) {
+it('pins UTF-8 for every pack and output settings only for D-cat and I (68sy F1, F4)', function (string $pack) {
     $rendered = R6cDigestPack::render($pack, R6cDigestPack::default()->body($pack));
     $context = R6cDigestPack::hashContext();
     expect($context)->toContain("SET LOCAL TimeZone = 'UTC';")->toContain("SET LOCAL DateStyle = 'ISO, YMD';")
         ->toContain("SET LOCAL IntervalStyle = 'postgres';")->toContain("SET LOCAL quote_all_identifiers = 'off';");
-    if (in_array($pack, R6cDigestPack::PINNED_PACKS, true)) {
-        // After the §5.1 statements and the assertion, before the SELECT.
-        $after = strpos($rendered, '$r6c_context$;');
-        $select = strpos($rendered, 'SELECT d.line FROM (');
-        foreach ([...$context, "SET LOCAL client_encoding = 'UTF8';"] as $statement) {
+    // All three packs must produce UTF-8 after the assertion and before the SELECT.
+    $after = strpos($rendered, '$r6c_context$;');
+    $select = strpos($rendered, 'SELECT d.line FROM (');
+    $encoding = "SET LOCAL client_encoding = 'UTF8';";
+    $at = strpos($rendered, $encoding);
+    expect($at)->toBeInt()->toBeGreaterThan($after)->toBeLessThan($select);
+    expect(substr_count($rendered, $encoding))->toBe(1);
+    foreach ($context as $statement) {
+        if (in_array($pack, R6cDigestPack::PINNED_PACKS, true)) {
             $at = strpos($rendered, $statement);
             expect($at)->toBeInt()->toBeGreaterThan($after)->toBeLessThan($select);
+        } else {
+            // S observes these settings rather than setting them.
+            expect($rendered)->not->toContain($statement);
         }
-    } else {
-        // S records these settings, so it must read the session's values.
-        expect($rendered)->not->toContain('SET LOCAL TimeZone')->not->toContain('client_encoding');
     }
 })->with(R6cDigestPack::PACKS);
 

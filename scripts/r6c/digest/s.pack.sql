@@ -17,6 +17,7 @@ BEGIN
   END IF;
 END
 $r6c_context$;
+SET LOCAL client_encoding = 'UTF8';
 \pset format unaligned
 \pset tuples_only on
 \pset pager off
