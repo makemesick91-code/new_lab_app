@@ -80,6 +80,9 @@ final class MigrationConnection
     private const ALLOWED_KEYS = [
         'driver', 'host', 'port', 'database', 'username', 'password', 'charset',
         'prefix', 'prefix_indexes', 'search_path', 'sslmode', 'server_options',
+        // FIX-PG-SESSION-TIMEZONE-1 (review 68sf HIGH-1): the shipped block pins the
+        // session time zone; its value is held to exactly 'UTC' below.
+        'timezone',
     ];
 
     /**
@@ -174,6 +177,13 @@ final class MigrationConnection
 
         if (($config['search_path'] ?? 'public') !== 'public') {
             self::refuse('the search_path must be public.');
+        }
+
+        // Absent stays allowed like the other optional keys (the server zone then
+        // applies); when declared it must be exactly 'UTC' so a migration or
+        // backfill can never write timestamptz under another session zone.
+        if (array_key_exists('timezone', $config) && $config['timezone'] !== 'UTC') {
+            self::refuse('the session time zone must be UTC.');
         }
 
         $login = (string) ($config['username'] ?? '');

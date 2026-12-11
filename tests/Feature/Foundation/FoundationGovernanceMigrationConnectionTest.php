@@ -194,7 +194,44 @@ it('fails closed before connecting on every misconfiguration', function (array $
     // Review round 2, finding 1: a declared name would make the runtime connection
     // the default inside every migration.
     'a declared name' => [['name' => 'pgsql'], 'unsupported option'],
+    // FIX-PG-SESSION-TIMEZONE-1 (review 68sf HIGH-1): only UTC is accepted.
+    'timezone Asia/Makassar' => [['timezone' => 'Asia/Makassar'], 'time zone must be UTC'],
+    'timezone empty' => [['timezone' => ''], 'time zone must be UTC'],
+    'timezone null' => [['timezone' => null], 'time zone must be UTC'],
+    'timezone lower case' => [['timezone' => 'utc'], 'time zone must be UTC'],
+    'timezone injection' => [['timezone' => "UTC'; set role postgres; --"], 'time zone must be UTC'],
+    'unknown key beside timezone' => [['timezone' => 'UTC', 'tz_override' => 'UTC'], 'unsupported option'],
 ]);
+
+it('accepts the SHIPPED pgsql_migrate key set and its UTC time zone (review 68sf HIGH-1)', function () {
+    // Only the env-supplied values are filled in; every key and every literal
+    // value comes from config/database.php, so a future key added there without
+    // the guard's allowlist fails here rather than on the first migrator deploy.
+    $shipped = require config_path('database.php');
+    $declared = $shipped['connections']['pgsql_migrate'];
+
+    expect($declared)->toHaveKey('timezone')
+        ->and($declared['timezone'])->toBe('UTC');
+
+    $config = array_replace($declared, [
+        'host' => '/nonexistent/fgmc-socket-dir',
+        'port' => '5432',
+        'database' => 'fgmc_database',
+        'username' => 'fgmc_login',
+        'server_options' => ['role' => 'fgmc_owner'],
+    ]);
+    expect(array_keys($config))->toBe(array_keys($declared));
+
+    MigrationConnection::assertConfigured($config, $declared);
+    expect(true)->toBeTrue();
+});
+
+it('still accepts a configuration that omits the time zone (absent optional key)', function () {
+    $config = fgmcConfig();
+    expect($config)->not->toHaveKey('timezone');
+    MigrationConnection::assertConfigured($config, $config);
+    expect(true)->toBeTrue();
+});
 
 it('refuses before connecting when a libpq variable could redirect the session (review round 2, finding 6)', function (string $variable) {
     putenv($variable.'=fgmc-redirect');

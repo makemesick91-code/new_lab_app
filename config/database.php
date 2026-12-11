@@ -93,6 +93,14 @@ return [
             'charset' => env('DB_CHARSET', 'utf8'),
             'prefix' => '',
             'prefix_indexes' => true,
+            // FIX-PG-SESSION-TIMEZONE-1: the app writes naive UTC wall-clock
+            // strings; PostgreSQL reads a naive string bound to a timestamptz
+            // column in the SESSION zone. Pin the session to the app zone
+            // (UTC) on connect so a server/role default such as
+            // Asia/Makassar cannot shift stored instants by 8 hours. Per
+            // session only: no ALTER DATABASE, no row rewritten. Clinical
+            // dates remain ClinicalClock's job, in PHP.
+            'timezone' => 'UTC',
             'search_path' => 'public',
             'sslmode' => 'prefer',
         ],
@@ -119,6 +127,7 @@ return [
             'charset' => env('DB_CHARSET', 'utf8'),
             'prefix' => '',
             'prefix_indexes' => true,
+            'timezone' => 'UTC', // FIX-PG-SESSION-TIMEZONE-1, see 'pgsql'.
             'search_path' => 'public',
             'sslmode' => 'disable',
             'server_options' => [
@@ -137,6 +146,7 @@ return [
             'charset' => env('DB_CHARSET', 'utf8'),
             'prefix' => '',
             'prefix_indexes' => true,
+            'timezone' => 'UTC', // FIX-PG-SESSION-TIMEZONE-1, see 'pgsql'.
             'search_path' => 'public',
             'sslmode' => env('DB_READ_SSLMODE', 'prefer'),
             'options' => extension_loaded('pdo_pgsql') ? array_filter([
