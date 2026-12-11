@@ -2212,6 +2212,12 @@ return [
         // critical variants; declared so it stays enforced.
         'tests/Feature/Deploy/DeployHardenR6PrivilegeVerifyTest.php',
 
+        // DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C), OD-R6-2 v19 §6.5: lint L, the
+        // allowlist over F, T, F-held and T-held, with a negative test for every
+        // rejected form and the positive R6-B3 / narrowing-row tests (A3 item 1).
+        // Selected by the `DeployHarden` token; declared so it stays enforced.
+        'tests/Feature/Deploy/DeployHardenR6cLintLTest.php',
+
         // DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C), OD-R6-2 v19 §5: the catalog
         // digest pack (D-cat, settings record S, inventory I) — packs equal their
         // bodies, §5.1 qualification lint with a negative per rule, and on a
