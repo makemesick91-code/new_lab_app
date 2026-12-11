@@ -1,0 +1,17 @@
+# [FIXTURE — BUKAN REDAKSI RESMI] Test input for scripts/consent/compare-persetujuan-umum.php.
+# This is NOT the clinic's wording and must never be digitised into config/rme_consent.php.
+@@TITLE
+[FIXTURE — BUKAN REDAKSI RESMI] Judul uji
+
+@@CLAUSE 1
+[FIXTURE — BUKAN REDAKSI RESMI] Klausul uji satu,
+baris kedua klausul uji satu.
+
+@@CLAUSE 2
+[FIXTURE — BUKAN REDAKSI RESMI] Klausul uji dua.
+@@DECLARATION
+[FIXTURE — BUKAN REDAKSI RESMI] Pernyataan uji.
+@@SIGNER_LABEL consenter
+[FIXTURE — BUKAN REDAKSI RESMI] Label penanda tangan uji
+@@LOCATION
+[FIXTURE — BUKAN REDAKSI RESMI] Lokasi uji
