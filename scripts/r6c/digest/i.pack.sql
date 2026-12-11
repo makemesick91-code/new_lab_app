@@ -25,6 +25,13 @@ BEGIN
   END IF;
 END
 $r6c_context$;
+SET LOCAL TimeZone = 'UTC';
+SET LOCAL DateStyle = 'ISO, YMD';
+SET LOCAL IntervalStyle = 'postgres';
+SET LOCAL extra_float_digits = '1';
+SET LOCAL bytea_output = 'hex';
+SET LOCAL quote_all_identifiers = 'off';
+SET LOCAL client_encoding = 'UTF8';
 \pset format unaligned
 \pset tuples_only on
 \pset pager off
@@ -55,12 +62,28 @@ WITH
     FROM pg_catalog.pg_class AS c JOIN usr AS u ON u.oid OPERATOR(pg_catalog.=) c.relnamespace
     WHERE c.relkind OPERATOR(pg_catalog.=) ANY (ARRAY['v', 'm']::pg_catalog."char"[])
     UNION ALL
+    -- pg_get_triggerdef does not carry tgenabled, so the enabled state is appended
     SELECT 'trigger', (pg_catalog.pg_identify_object('pg_catalog.pg_trigger'::pg_catalog.regclass, t.oid, 0)).identity,
-           pg_catalog.pg_get_triggerdef(t.oid)
+           pg_catalog.format('%L|%L', pg_catalog.pg_get_triggerdef(t.oid), t.tgenabled)
     FROM pg_catalog.pg_trigger AS t
     JOIN pg_catalog.pg_class AS c ON c.oid OPERATOR(pg_catalog.=) t.tgrelid
     JOIN usr AS u ON u.oid OPERATOR(pg_catalog.=) c.relnamespace
     WHERE NOT t.tgisinternal
+    UNION ALL
+    -- internal (constraint) triggers: their names embed OIDs, so each is identified by its constraint, table, timing/event
+    -- bits and function, never by name; the definition is its enabled state (ALTER TABLE ... DISABLE TRIGGER ALL)
+    SELECT 'internal-trigger',
+           pg_catalog.format('%s|%s|%s|%s|%s',
+                             COALESCE((pg_catalog.pg_identify_object('pg_catalog.pg_constraint'::pg_catalog.regclass, k.oid, 0)).identity, '?'),
+                             COALESCE(k.contype::pg_catalog.text, '?'),
+                             (pg_catalog.pg_identify_object('pg_catalog.pg_class'::pg_catalog.regclass, c.oid, 0)).identity, t.tgtype,
+                             (pg_catalog.pg_identify_object('pg_catalog.pg_proc'::pg_catalog.regclass, t.tgfoid, 0)).identity),
+           pg_catalog.format('%L', t.tgenabled)
+    FROM pg_catalog.pg_trigger AS t
+    JOIN pg_catalog.pg_class AS c ON c.oid OPERATOR(pg_catalog.=) t.tgrelid
+    JOIN usr AS u ON u.oid OPERATOR(pg_catalog.=) c.relnamespace
+    LEFT JOIN pg_catalog.pg_constraint AS k ON k.oid OPERATOR(pg_catalog.=) t.tgconstraint
+    WHERE t.tgisinternal
     UNION ALL
     SELECT 'constraint', (pg_catalog.pg_identify_object('pg_catalog.pg_constraint'::pg_catalog.regclass, k.oid, 0)).identity,
            pg_catalog.pg_get_constraintdef(k.oid)

@@ -17,6 +17,13 @@ BEGIN
   END IF;
 END
 $r6c_context$;
+SET LOCAL TimeZone = 'UTC';
+SET LOCAL DateStyle = 'ISO, YMD';
+SET LOCAL IntervalStyle = 'postgres';
+SET LOCAL extra_float_digits = '1';
+SET LOCAL bytea_output = 'hex';
+SET LOCAL quote_all_identifiers = 'off';
+SET LOCAL client_encoding = 'UTF8';
 \pset format unaligned
 \pset tuples_only on
 \pset pager off
@@ -75,31 +82,52 @@ WITH
     SELECT i.classoid AS classoid, i.objoid AS objoid, i.objsubid AS objsubid, i.privtype AS privtype, i.initprivs AS initprivs
     FROM pg_catalog.pg_init_privs AS i
   ),
-  -- Item 23: built-in objects whose ACL is non-NULL and differs from pg_init_privs.
+  -- Item 23: built-in objects whose ACL is non-NULL and differs from pg_init_privs. The two ACLs are compared as
+  -- sorted sets of aclexplode() rows (§5.2), never as arrays, so equal ACLs in a different item order are equal.
   sysobj AS (
     SELECT 'sys-relation'::pg_catalog.text AS kind, r.ident AS ident, r.acl AS acl
     FROM rel AS r
     LEFT JOIN initp AS i ON i.classoid OPERATOR(pg_catalog.=) 'pg_catalog.pg_class'::pg_catalog.regclass
          AND i.objoid OPERATOR(pg_catalog.=) r.oid AND i.objsubid OPERATOR(pg_catalog.=) 0
-    WHERE r.is_builtin AND r.acl IS NOT NULL AND (i.initprivs IS NULL OR NOT pg_catalog.array_eq(r.acl, i.initprivs))
+    WHERE r.is_builtin AND r.acl IS NOT NULL AND (i.initprivs IS NULL OR NOT (COALESCE((SELECT pg_catalog.array_agg(pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable)
+                                    ORDER BY pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable) COLLATE pg_catalog."C")
+                   FROM pg_catalog.aclexplode(r.acl) AS e), '{}'::pg_catalog.text[])
+                OPERATOR(pg_catalog.=) COALESCE((SELECT pg_catalog.array_agg(pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable)
+                                    ORDER BY pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable) COLLATE pg_catalog."C")
+                   FROM pg_catalog.aclexplode(i.initprivs) AS e), '{}'::pg_catalog.text[])))
     UNION ALL
     SELECT 'sys-column', c.ident, c.acl
     FROM col AS c
     LEFT JOIN initp AS i ON i.classoid OPERATOR(pg_catalog.=) 'pg_catalog.pg_class'::pg_catalog.regclass
          AND i.objoid OPERATOR(pg_catalog.=) c.relid AND i.objsubid OPERATOR(pg_catalog.=) c.attnum
-    WHERE c.is_builtin AND (i.initprivs IS NULL OR NOT pg_catalog.array_eq(c.acl, i.initprivs))
+    WHERE c.is_builtin AND (i.initprivs IS NULL OR NOT (COALESCE((SELECT pg_catalog.array_agg(pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable)
+                                    ORDER BY pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable) COLLATE pg_catalog."C")
+                   FROM pg_catalog.aclexplode(c.acl) AS e), '{}'::pg_catalog.text[])
+                OPERATOR(pg_catalog.=) COALESCE((SELECT pg_catalog.array_agg(pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable)
+                                    ORDER BY pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable) COLLATE pg_catalog."C")
+                   FROM pg_catalog.aclexplode(i.initprivs) AS e), '{}'::pg_catalog.text[])))
     UNION ALL
     SELECT 'sys-function', f.ident, f.acl
     FROM fn AS f
     LEFT JOIN initp AS i ON i.classoid OPERATOR(pg_catalog.=) 'pg_catalog.pg_proc'::pg_catalog.regclass
          AND i.objoid OPERATOR(pg_catalog.=) f.oid AND i.objsubid OPERATOR(pg_catalog.=) 0
-    WHERE f.is_builtin AND f.acl IS NOT NULL AND (i.initprivs IS NULL OR NOT pg_catalog.array_eq(f.acl, i.initprivs))
+    WHERE f.is_builtin AND f.acl IS NOT NULL AND (i.initprivs IS NULL OR NOT (COALESCE((SELECT pg_catalog.array_agg(pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable)
+                                    ORDER BY pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable) COLLATE pg_catalog."C")
+                   FROM pg_catalog.aclexplode(f.acl) AS e), '{}'::pg_catalog.text[])
+                OPERATOR(pg_catalog.=) COALESCE((SELECT pg_catalog.array_agg(pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable)
+                                    ORDER BY pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable) COLLATE pg_catalog."C")
+                   FROM pg_catalog.aclexplode(i.initprivs) AS e), '{}'::pg_catalog.text[])))
     UNION ALL
     SELECT 'sys-type', t.ident, t.acl
     FROM ty AS t
     LEFT JOIN initp AS i ON i.classoid OPERATOR(pg_catalog.=) 'pg_catalog.pg_type'::pg_catalog.regclass
          AND i.objoid OPERATOR(pg_catalog.=) t.oid AND i.objsubid OPERATOR(pg_catalog.=) 0
-    WHERE t.is_builtin AND t.acl IS NOT NULL AND (i.initprivs IS NULL OR NOT pg_catalog.array_eq(t.acl, i.initprivs))
+    WHERE t.is_builtin AND t.acl IS NOT NULL AND (i.initprivs IS NULL OR NOT (COALESCE((SELECT pg_catalog.array_agg(pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable)
+                                    ORDER BY pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable) COLLATE pg_catalog."C")
+                   FROM pg_catalog.aclexplode(t.acl) AS e), '{}'::pg_catalog.text[])
+                OPERATOR(pg_catalog.=) COALESCE((SELECT pg_catalog.array_agg(pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable)
+                                    ORDER BY pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable) COLLATE pg_catalog."C")
+                   FROM pg_catalog.aclexplode(i.initprivs) AS e), '{}'::pg_catalog.text[])))
   ),
   -- Every ACL in scope, normalised (§5.2): a NULL ACL is replaced by acldefault(<type>, <owner>) first.
   acls AS (
@@ -186,6 +214,12 @@ CROSS JOIN LATERAL pg_catalog.pg_identify_object(q.classid, q.objid, q.objsubid)
 WHERE (q.dbid OPERATOR(pg_catalog.=) 0 OR q.dbid OPERATOR(pg_catalog.=) (SELECT t.oid FROM thisdb AS t))
   AND NOT COALESCE(o.schema OPERATOR(pg_catalog.=) 'pg_temp' OR pg_catalog.starts_with(o.schema, 'pg_temp_')
                    OR pg_catalog.starts_with(o.schema, 'pg_toast_temp_'), false)
+  -- a policy has no schema of its own: it is temporary when its table is (L-4)
+  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy AS pp
+                  JOIN pg_catalog.pg_class AS pc ON pc.oid OPERATOR(pg_catalog.=) pp.polrelid
+                  JOIN ns AS pn ON pn.oid OPERATOR(pg_catalog.=) pc.relnamespace
+                  WHERE q.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_policy'::pg_catalog.regclass
+                    AND pp.oid OPERATOR(pg_catalog.=) q.objid AND pn.is_temp)
 UNION ALL
 -- §5.5: rows of other databases, as counts per (database, catalog, dependency type, role)
 SELECT pg_catalog.format('shdep-other|%L|%L|%L|%L|%s', db.datname, COALESCE(k.relname::pg_catalog.text, '?'), q.deptype, q.role,
@@ -279,19 +313,29 @@ UNION ALL
 -- item 16: pg_parameter_acl
 SELECT pg_catalog.format('parameter|%L', pa.parname) FROM pg_catalog.pg_parameter_acl AS pa
 UNION ALL
--- item 17: policies
-SELECT pg_catalog.format('policy|%L|%L|%L|%s|%L', p.polname,
-                         (pg_catalog.pg_identify_object('pg_catalog.pg_class'::pg_catalog.regclass, p.polrelid, 0)).identity,
+-- item 17: policies (a policy on a table in a temporary namespace is excluded with its table, L-4)
+SELECT pg_catalog.format('policy|%L|%L|%L|%s|%L', p.polname, x.ident,
                          p.polcmd, p.polpermissive,
                          (SELECT pg_catalog.array_agg(COALESCE(r.name, '?') ORDER BY COALESCE(r.name, '?') COLLATE pg_catalog."C")
                           FROM pg_catalog.unnest(p.polroles) AS pr(oid) LEFT JOIN ro AS r ON r.oid OPERATOR(pg_catalog.=) pr.oid))
-FROM pg_catalog.pg_policy AS p
+FROM pg_catalog.pg_policy AS p JOIN rel AS x ON x.oid OPERATOR(pg_catalog.=) p.polrelid
 UNION ALL
--- item 18: triggers on user tables (internal constraint triggers carry OIDs in their names and are excluded)
+-- item 18: triggers on user tables, by name
 SELECT pg_catalog.format('trigger|%L|%L|%L|%L', t.tgname, x.ident, t.tgenabled,
                          (pg_catalog.pg_identify_object('pg_catalog.pg_proc'::pg_catalog.regclass, t.tgfoid, 0)).identity)
 FROM pg_catalog.pg_trigger AS t JOIN rel AS x ON x.oid OPERATOR(pg_catalog.=) t.tgrelid
 WHERE x.is_user AND NOT t.tgisinternal
+UNION ALL
+-- item 18: internal (constraint) triggers on user tables. Their generated names embed OIDs (§5.2), so each is
+-- identified by its constraint (identity and type), its table, its timing/event bits (tgtype) and its function;
+-- tgenabled is recorded, so ALTER TABLE ... DISABLE TRIGGER ALL (referential integrity off) changes the digest.
+SELECT pg_catalog.format('trigger-internal|%L|%L|%L|%s|%L|%L',
+                         COALESCE((pg_catalog.pg_identify_object('pg_catalog.pg_constraint'::pg_catalog.regclass, k.oid, 0)).identity, '?'),
+                         COALESCE(k.contype::pg_catalog.text, '?'), x.ident, t.tgtype,
+                         (pg_catalog.pg_identify_object('pg_catalog.pg_proc'::pg_catalog.regclass, t.tgfoid, 0)).identity, t.tgenabled)
+FROM pg_catalog.pg_trigger AS t JOIN rel AS x ON x.oid OPERATOR(pg_catalog.=) t.tgrelid
+LEFT JOIN pg_catalog.pg_constraint AS k ON k.oid OPERATOR(pg_catalog.=) t.tgconstraint
+WHERE x.is_user AND t.tgisinternal
 UNION ALL
 -- item 19: rewrite rules on user tables
 SELECT pg_catalog.format('rule|%L|%L', w.rulename, x.ident)

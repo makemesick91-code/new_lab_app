@@ -68,18 +68,60 @@ function r6cdTx(): PDO
     return $pdo;
 }
 
+/** D-cat and I run in the pinned output context (R6cDigestPack::hashContext()), as the packs do. */
+function r6cdPin(PDO $pdo, string $pack): void
+{
+    if (in_array($pack, R6cDigestPack::PINNED_PACKS, true)) {
+        foreach (R6cDigestPack::hashContext() as $statement) {
+            $pdo->exec($statement);
+        }
+    }
+}
+
 function r6cdHash(PDO $pdo, string $pack): string
 {
+    r6cdPin($pdo, $pack);
+
     return (string) $pdo->query(R6cDigestPack::hashQuery(R6cDigestPack::default()->body($pack)))->fetchColumn();
 }
 
 /** @return list<string> the canonical lines, sorted as the pack sorts them */
 function r6cdLines(PDO $pdo, string $pack): array
 {
+    r6cdPin($pdo, $pack);
+
+    return r6cdRawLines($pdo, $pack);
+}
+
+/** @return list<string> the lines in whatever output context the session has (no pinning) */
+function r6cdRawLines(PDO $pdo, string $pack): array
+{
     $sql = 'SELECT d.line FROM ('.R6cDigestPack::default()->body($pack).') AS d ORDER BY d.line COLLATE pg_catalog."C"';
 
     return $pdo->query($sql)->fetchAll(PDO::FETCH_COLUMN);
 }
+
+/** Sets an unpinned session output context: [TimeZone, DateStyle, IntervalStyle, quote_all_identifiers]. */
+function r6cdSession(PDO $pdo, array $values): void
+{
+    [$tz, $ds, $is, $q] = $values;
+    $pdo->exec("SET LOCAL TimeZone = '{$tz}'");
+    $pdo->exec("SET LOCAL DateStyle = '{$ds}'");
+    $pdo->exec("SET LOCAL IntervalStyle = '{$is}'");
+    $pdo->exec("SET LOCAL quote_all_identifiers = '{$q}'");
+}
+
+const R6CD_EVENT_TRIGGER = 'CREATE FUNCTION public.r6cd_e() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN END $$; '
+    .'CREATE EVENT TRIGGER r6cd_et ON ddl_command_start EXECUTE FUNCTION public.r6cd_e()';
+
+const R6CD_FK = 'CREATE TABLE public.r6cd_p (id int PRIMARY KEY); '
+    .'CREATE TABLE public.r6cd_c (p int CONSTRAINT r6cd_c_p_fkey REFERENCES public.r6cd_p (id))';
+
+/** ENABLE REPLICA of one internal FK trigger on the referenced table (only by name; looked up, never written down). */
+const R6CD_FK_REPLICA = 'DO $r6cd$ DECLARE n text; BEGIN '
+    ."SELECT t.tgname INTO n FROM pg_catalog.pg_trigger AS t WHERE t.tgrelid = 'public.r6cd_p'::regclass AND t.tgisinternal ORDER BY t.tgname LIMIT 1; "
+    ."EXECUTE pg_catalog.format('ALTER TABLE public.r6cd_p ENABLE REPLICA TRIGGER %I', n); "
+    .'END $r6cd$';
 
 afterEach(function () {
     $pdo = $GLOBALS['r6cdOpen'] ?? null;
@@ -126,6 +168,25 @@ it('opens every pack with the §5.1 execution context in order', function (strin
         ->toContain('r.rolsuper FROM pg_catalog.pg_roles AS r WHERE r.rolname OPERATOR(pg_catalog.=) SESSION_USER')
         ->toContain(') AS d ORDER BY d.line COLLATE pg_catalog."C";')
         ->toContain('\set QUIET on')->toContain('\pset tuples_only on')->toContain('\pset format unaligned');
+})->with(R6cDigestPack::PACKS);
+
+it('pins the output settings in the D-cat and I packs and in the hash context, never in S (68sy F1, F4)', function (string $pack) {
+    $rendered = R6cDigestPack::render($pack, R6cDigestPack::default()->body($pack));
+    $context = R6cDigestPack::hashContext();
+    expect($context)->toContain("SET LOCAL TimeZone = 'UTC';")->toContain("SET LOCAL DateStyle = 'ISO, YMD';")
+        ->toContain("SET LOCAL IntervalStyle = 'postgres';")->toContain("SET LOCAL quote_all_identifiers = 'off';");
+    if (in_array($pack, R6cDigestPack::PINNED_PACKS, true)) {
+        // After the §5.1 statements and the assertion, before the SELECT.
+        $after = strpos($rendered, '$r6c_context$;');
+        $select = strpos($rendered, 'SELECT d.line FROM (');
+        foreach ([...$context, "SET LOCAL client_encoding = 'UTF8';"] as $statement) {
+            $at = strpos($rendered, $statement);
+            expect($at)->toBeInt()->toBeGreaterThan($after)->toBeLessThan($select);
+        }
+    } else {
+        // S records these settings, so it must read the session's values.
+        expect($rendered)->not->toContain('SET LOCAL TimeZone')->not->toContain('client_encoding');
+    }
 })->with(R6cDigestPack::PACKS);
 
 it('guards the inventory pack read of public.migrations against a view', function () {
@@ -272,11 +333,15 @@ it('excludes objects in a temporary namespace (L-4)', function () {
     $before = r6cdHash($pdo, 'd-cat');
     $pdo->exec('SET LOCAL ROLE r6cd_client');
     $pdo->exec('CREATE TEMP TABLE r6cd_tmp (a int)');
+    // A policy has no schema of its own (68sy F3): it must be excluded with its temporary table.
+    $pdo->exec('CREATE POLICY r6cd_tp ON r6cd_tmp TO r6cd_client USING (true)');
     $pdo->exec('RESET ROLE');
     $pdo->exec('SET LOCAL search_path = pg_catalog, pg_temp');
     // Non-vacuous: the temporary table really has an owner row in pg_shdepend.
     expect((int) $pdo->query("SELECT count(*) FROM pg_shdepend d JOIN pg_roles r ON r.oid = d.refobjid WHERE r.rolname = 'r6cd_client' AND d.deptype = 'o'")->fetchColumn())->toBeGreaterThan(0);
+    expect((int) $pdo->query("SELECT count(*) FROM pg_shdepend d JOIN pg_roles r ON r.oid = d.refobjid WHERE r.rolname = 'r6cd_client' AND d.classid = 'pg_policy'::regclass")->fetchColumn())->toBe(1);
     expect(r6cdHash($pdo, 'd-cat'))->toBe($before);
+    expect(implode("\n", r6cdLines($pdo, 'd-cat')))->not->toContain('r6cd_tp');
 });
 
 it('detects every kind of drift', function (string $setup, string $change, string $expectLine) {
@@ -290,7 +355,8 @@ it('detects every kind of drift', function (string $setup, string $change, strin
     $before = r6cdHash($pdo, 'd-cat');
     $pdo->exec($change);
     expect(r6cdHash($pdo, 'd-cat'))->not->toBe($before);
-    expect(implode("\n", r6cdLines($pdo, 'd-cat')))->toContain($expectLine);
+    $text = implode("\n", r6cdLines($pdo, 'd-cat'));
+    str_starts_with($expectLine, '/') ? expect($text)->toMatch($expectLine) : expect($text)->toContain($expectLine);
 })->with([
     'object ACL' => ['', 'GRANT SELECT ON public.r6cd_d TO r6cd_a', "acl|relation|'public.r6cd_d'|"],
     'column ACL' => ['', 'GRANT UPDATE (a) ON public.r6cd_d TO r6cd_a', "acl|column|'public.r6cd_d.a'|"],
@@ -310,7 +376,80 @@ it('detects every kind of drift', function (string $setup, string $change, strin
     'policy' => ['', 'CREATE POLICY r6cd_p ON public.r6cd_d TO r6cd_a USING (true)', "policy|'r6cd_p'|'public.r6cd_d'|"],
     'large object' => ['', 'SELECT lo_create(0)', 'large-object|'],
     'built-in grant' => ['', 'GRANT EXECUTE ON FUNCTION pg_catalog.pg_read_file(text) TO r6cd_a', "acl|sys-function|'pg_catalog.pg_read_file(pg_catalog.text)'|"],
+    // 68sy F5: the non-ACL attributes of items 2, 3 and 12-14, one case each.
+    'database connection limit' => ['', 'ALTER DATABASE template1 CONNECTION LIMIT 5', "/^database\\|'template1'\\|'[^']*'\\|5\\|t\\|t$/m"],
+    'database allow connections' => ['', 'ALTER DATABASE template1 ALLOW_CONNECTIONS false', "/^database\\|'template1'\\|'[^']*'\\|-1\\|f\\|t$/m"],
+    'database is template' => ['', 'ALTER DATABASE template1 IS_TEMPLATE false', "/^database\\|'template1'\\|'[^']*'\\|-1\\|t\\|f$/m"],
+    'database owner' => ['', 'ALTER DATABASE template1 OWNER TO r6cd_a', "/^database\\|'template1'\\|'r6cd_a'\\|/m"],
+    'tablespace owner' => ['', 'ALTER TABLESPACE pg_default OWNER TO r6cd_a', "/^tablespace\\|'pg_default'\\|'r6cd_a'$/m"],
+    'event trigger enabled' => [R6CD_EVENT_TRIGGER, 'ALTER EVENT TRIGGER r6cd_et DISABLE', "/^event-trigger\\|'r6cd_et'\\|'[^']*'\\|'D'\\|'public.r6cd_e\\(\\)'$/m"],
+    'event trigger owner' => [R6CD_EVENT_TRIGGER.'; ALTER ROLE r6cd_a SUPERUSER', 'ALTER EVENT TRIGGER r6cd_et OWNER TO r6cd_a', "/^event-trigger\\|'r6cd_et'\\|'r6cd_a'\\|'O'\\|/m"],
+    'extension version' => ['', "UPDATE pg_catalog.pg_extension SET extversion = '9.9' WHERE extname = 'plpgsql'", "/^extension\\|'plpgsql'\\|'[^']*'\\|'[^']*'\\|'9\\.9'$/m"],
+    'extension owner' => ['', "UPDATE pg_catalog.pg_extension SET extowner = 'r6cd_a'::regrole WHERE extname = 'plpgsql'", "/^extension\\|'plpgsql'\\|'r6cd_a'\\|/m"],
+    'extension schema' => ['', "UPDATE pg_catalog.pg_extension SET extnamespace = 'public'::regnamespace WHERE extname = 'plpgsql'", "/^extension\\|'plpgsql'\\|'[^']*'\\|'public'\\|/m"],
+    'language owner' => ['', 'ALTER LANGUAGE plpgsql OWNER TO r6cd_a', "/^language\\|'plpgsql'\\|'r6cd_a'\\|t$/m"],
+    'language trusted' => ['', "UPDATE pg_catalog.pg_language SET lanpltrusted = false WHERE lanname = 'plpgsql'", "/^language\\|'plpgsql'\\|'[^']*'\\|f$/m"],
+    // 68sy F2: internal (constraint) triggers' tgenabled, identified by their constraint, never by generated name.
+    'FK triggers disabled' => [R6CD_FK, 'ALTER TABLE public.r6cd_c DISABLE TRIGGER ALL', "/^trigger-internal\\|'r6cd_c_p_fkey on public.r6cd_c'\\|'f'\\|'public.r6cd_c'\\|\\d+\\|'[^']+'\\|'D'$/m"],
+    'FK triggers replica' => [R6CD_FK, R6CD_FK_REPLICA, "/^trigger-internal\\|'r6cd_c_p_fkey on public.r6cd_c'\\|'f'\\|'public.r6cd_p'\\|\\d+\\|'[^']+'\\|'R'$/m"],
 ]);
+
+it('records internal FK triggers OID-free and changes D-cat and I when they are disabled (68sy F2)', function (string $change) {
+    $pdo = r6cdTx();
+    $pdo->exec(R6CD_FK);
+    // Non-vacuous: the FK really has internal triggers.
+    expect((int) $pdo->query("SELECT count(*) FROM pg_trigger WHERE tgisinternal AND tgrelid IN ('public.r6cd_c'::regclass, 'public.r6cd_p'::regclass)")->fetchColumn())->toBe(4);
+    $catText = implode("\n", r6cdLines($pdo, 'd-cat'));
+    expect(substr_count($catText, "trigger-internal|'r6cd_c_p_fkey on public.r6cd_c'"))->toBe(4)
+        ->and($catText)->not->toContain('RI_ConstraintTrigger');
+    // I's database-size line moves with any catalog write, so I is compared without it.
+    $inventory = fn () => array_values(array_filter(r6cdLines($pdo, 'i'), fn (string $l) => ! str_starts_with($l, 'database-size|')));
+    $cat = r6cdHash($pdo, 'd-cat');
+    $inv = $inventory();
+    // Re-creating the constraint gives the triggers new OIDs and generated names: nothing changes.
+    $pdo->exec('ALTER TABLE public.r6cd_c DROP CONSTRAINT r6cd_c_p_fkey');
+    $pdo->exec('ALTER TABLE public.r6cd_c ADD CONSTRAINT r6cd_c_p_fkey FOREIGN KEY (p) REFERENCES public.r6cd_p (id)');
+    expect(r6cdHash($pdo, 'd-cat'))->toBe($cat)->and($inventory())->toBe($inv);
+    $pdo->exec($change);
+    expect(r6cdHash($pdo, 'd-cat'))->not->toBe($cat)->and($inventory())->not->toBe($inv);
+})->with([
+    'DISABLE TRIGGER ALL' => ['ALTER TABLE public.r6cd_c DISABLE TRIGGER ALL'],
+    'ENABLE REPLICA TRIGGER (internal)' => [R6CD_FK_REPLICA],
+]);
+
+it('gives identical D-cat and I under any session TimeZone, DateStyle, IntervalStyle and identifier quoting (68sy F1)', function () {
+    $pdo = r6cdTx();
+    $pdo->exec("CREATE ROLE r6cd_vu VALID UNTIL '2030-01-01 00:00:00+00'");
+    $pdo->exec("CREATE TABLE public.r6cd_ts (a timestamptz DEFAULT '2030-01-01 00:00:00+00', b interval DEFAULT '1 day 02:00:00')");
+    $utc = ['UTC', 'ISO, YMD', 'postgres', 'off'];
+    $wita = ['Asia/Makassar', 'SQL, DMY', 'iso_8601', 'on'];
+    foreach (['d-cat', 'i'] as $pack) {
+        // Non-vacuous: without the pinned context the same state renders differently.
+        r6cdSession($pdo, $utc);
+        $rawUtc = r6cdRawLines($pdo, $pack);
+        r6cdSession($pdo, $wita);
+        expect(r6cdRawLines($pdo, $pack))->not->toBe($rawUtc);
+        r6cdSession($pdo, $utc);
+        $hashUtc = r6cdHash($pdo, $pack);
+        $linesUtc = r6cdLines($pdo, $pack);
+        r6cdSession($pdo, $wita);
+        expect(r6cdHash($pdo, $pack))->toBe($hashUtc)->and(r6cdLines($pdo, $pack))->toBe($linesUtc);
+    }
+    expect(implode("\n", r6cdLines($pdo, 'd-cat')))->toContain("role|'r6cd_vu'|")->toContain("'2030-01-01 00:00:00+00'");
+});
+
+it('compares a built-in ACL with its initial privileges as a set, not by item order (68sy F6)', function () {
+    $pdo = r6cdTx();
+    $oid = $pdo->query("SELECT c.oid FROM pg_class c JOIN pg_init_privs i ON i.classoid = 'pg_class'::regclass AND i.objoid = c.oid AND i.objsubid = 0
+        WHERE c.relnamespace = 'pg_catalog'::regnamespace AND c.relkind = 'r' AND c.relacl = i.initprivs AND array_length(i.initprivs, 1) >= 2
+        ORDER BY c.relname LIMIT 1")->fetchColumn();
+    expect($oid)->not->toBeFalse();
+    $before = r6cdHash($pdo, 'd-cat');
+    $pdo->exec("UPDATE pg_catalog.pg_class SET relacl = (SELECT array_agg(a ORDER BY o DESC) FROM unnest(relacl) WITH ORDINALITY AS u(a, o)) WHERE oid = {$oid}");
+    // Non-vacuous: the array really differs from pg_init_privs now, as a set it does not.
+    expect($pdo->query("SELECT c.relacl = i.initprivs FROM pg_class c JOIN pg_init_privs i ON i.objoid = c.oid AND i.classoid = 'pg_class'::regclass AND i.objsubid = 0 WHERE c.oid = {$oid}")->fetchColumn())->toBeFalse();
+    expect(r6cdHash($pdo, 'd-cat'))->toBe($before);
+});
 
 it('never outputs a password, only has_password', function () {
     $pdo = r6cdTx();
@@ -349,7 +488,11 @@ it('produces through psql the same digest the transaction computes (R6C_DIGEST_P
     $pdo = r6cdPdo();
     expect($pdo)->not->toBeNull();
     foreach (R6cDigestPack::PACKS as $pack) {
-        $command = 'PGOPTIONS='.escapeshellarg('-c default_transaction_read_only=on').' '.$psql
+        // D-cat and I from a client in another output context (68sy F1): the pack pins its own settings, so the digest
+        // is the same. S records those settings, so it runs in the same context as the transaction.
+        $pinned = in_array($pack, R6cDigestPack::PINNED_PACKS, true);
+        $command = ($pinned ? 'PGTZ=Asia/Makassar PGDATESTYLE='.escapeshellarg('SQL, DMY').' ' : '')
+            .'PGOPTIONS='.escapeshellarg('-c default_transaction_read_only=on'.($pinned ? ' -c IntervalStyle=iso_8601' : '')).' '.$psql
             .' -X -v ON_ERROR_STOP=1 --single-transaction -f - < '.escapeshellarg(R6cDigestPack::default()->packPath($pack));
         exec($command.' 2>&1', $out, $rc);
         expect($rc)->toBe(0);

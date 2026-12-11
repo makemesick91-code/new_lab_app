@@ -25,6 +25,25 @@ final class R6cDigestPack
 
     public const SUMS_FILE = 'SHA256SUMS';
 
+    /**
+     * The output-affecting settings pinned for D-cat and I (review 68sy F1; §5.2 canonical form). Timestamp and
+     * interval values (role VALID UNTIL, defaults and policy expressions through pg_get_expr) render through TimeZone,
+     * DateStyle and IntervalStyle; floats through extra_float_digits; bytea through bytea_output; and every identifier
+     * pg_identify_object / pg_get_*def prints through quote_all_identifiers. Pinning them makes the output identical
+     * whatever the session, role or database defaults are. S is deliberately NOT pinned: it records these settings.
+     */
+    public const CANONICAL_SETTINGS = [
+        'TimeZone' => 'UTC',
+        'DateStyle' => 'ISO, YMD',
+        'IntervalStyle' => 'postgres',
+        'extra_float_digits' => '1',
+        'bytea_output' => 'hex',
+        'quote_all_identifiers' => 'off',
+    ];
+
+    /** The packs whose output is pinned by CANONICAL_SETTINGS. */
+    public const PINNED_PACKS = ['d-cat', 'i'];
+
     /** Words that may be followed by "(" without being a function call. */
     private const CALL_KEYWORDS = [
         'ANY', 'ARRAY', 'AS', 'COALESCE', 'EXISTS', 'IN', 'NOT', 'AND', 'OR', 'OPERATOR', 'FROM', 'JOIN', 'ON',
@@ -107,6 +126,12 @@ final class R6cDigestPack
         }
         $lines[] = 'END';
         $lines[] = '$r6c_context$;';
+        if (in_array($pack, self::PINNED_PACKS, true)) {
+            // After the §5.1 statements and assertion (their order is unchanged): the output settings (68sy F1) and
+            // the client encoding, so the bytes psql writes are UTF-8 whatever the operator's locale is (68sy F4).
+            array_push($lines, ...self::hashContext());
+            $lines[] = "SET LOCAL client_encoding = 'UTF8';";
+        }
         $lines[] = '\pset format unaligned';
         $lines[] = '\pset tuples_only on';
         $lines[] = '\pset pager off';
@@ -118,8 +143,27 @@ final class R6cDigestPack
     }
 
     /**
+     * The statements that must run, in the same transaction and before hashQuery(), for D-cat and I: one
+     * SET LOCAL per CANONICAL_SETTINGS entry (the pack's preamble carries the same lines). Without them the
+     * in-transaction hash depends on the session's TimeZone / DateStyle / IntervalStyle (68sy F1). client_encoding
+     * is not part of it: hashQuery() converts to UTF-8 on the server, so the client's encoding cannot reach the hash.
+     *
+     * @return list<string>
+     */
+    public static function hashContext(): array
+    {
+        $statements = [];
+        foreach (self::CANONICAL_SETTINGS as $name => $value) {
+            $statements[] = 'SET LOCAL '.$name.' = '."'".$value."';";
+        }
+
+        return $statements;
+    }
+
+    /**
      * The single SELECT that computes the digest value inside a transaction, with the body embedded unchanged
-     * (§6.2 item 3; A10 item 5): the sha256 of the sorted lines, each followed by LF.
+     * (§6.2 item 3; A10 item 5): the sha256 of the sorted lines, each followed by LF. For D-cat and I it must run
+     * after hashContext() in the same transaction, or the value depends on the session's output settings.
      */
     public static function hashQuery(string $body): string
     {
