@@ -360,6 +360,7 @@ final class R6cSnapshot
         $q[] = '-- column map sha256 '.$this->mapSha256.'; exclusion list sha256 '.$this->exclusionSha256.'.';
         $q[] = 'SET LOCAL search_path = pg_catalog, pg_temp;';
         $q[] = 'SET LOCAL standard_conforming_strings = on;';
+        $q[] = "SET LOCAL client_encoding = 'UTF8';";
         $q[] = $this->preflight();
         $selects = [];
         $selects[] = "SELECT '#".self::SCHEMA." map='||'".$this->mapSha256."'||' exclusions='||'".$this->exclusionSha256."'||' server_version_num='||pg_catalog.current_setting('server_version_num')||' database='||".self::esc('pg_catalog.current_database()').' AS line';
@@ -563,6 +564,9 @@ SQL;
      */
     public function parse(string $output): array
     {
+        if (preg_match('//u', $output) !== 1 || str_contains($output, "\r")) {
+            throw new InvalidArgumentException('snapshot: expected UTF-8 with LF line endings.');
+        }
         if (! str_ends_with($output, "\n")) {
             throw new InvalidArgumentException('snapshot: missing final LF.');
         }
@@ -581,6 +585,16 @@ SQL;
         if ($lines === []) {
             throw new InvalidArgumentException('snapshot: no catalog rows.');
         }
+        $expectedColumns = ['pg_shdepend#other_database' => ['database', 'catalog', 'deptype', 'role', 'count']];
+        foreach ($this->catalogs as $catalog => $entry) {
+            if ($entry['excluded']) {
+                continue;
+            }
+            $expectedColumns[$catalog] = array_keys(array_filter($entry['columns'], fn (array $spec) => ! in_array($spec['kind'], ['excluded', 'own_oid'], true)));
+            if ($catalog === 'pg_authid') {
+                $expectedColumns[$catalog][] = 'has_password';
+            }
+        }
         foreach ($lines as $line) {
             if (! preg_match('/^pg_[a-z_]+(#other_database)?\t/', $line)) {
                 throw new InvalidArgumentException('snapshot: malformed row.');
@@ -590,6 +604,13 @@ SQL;
             }
             if (str_contains($line, "\x01")) {
                 throw new InvalidArgumentException('snapshot: a temporary-namespace row was not excluded.');
+            }
+            [$catalog, $cols] = self::split($line);
+            if (! isset($expectedColumns[$catalog])) {
+                throw new InvalidArgumentException('snapshot: unknown or excluded catalog.');
+            }
+            if (array_keys($cols) !== $expectedColumns[$catalog]) {
+                throw new InvalidArgumentException('snapshot: row columns differ from the committed map.');
             }
         }
         $sorted = $lines;
@@ -759,7 +780,12 @@ SQL;
             if ($eq === false) {
                 throw new InvalidArgumentException('snapshot: malformed field.');
             }
-            $cols[substr($field, 0, $eq)] = substr($field, $eq + 1);
+            $name = substr($field, 0, $eq);
+            $value = substr($field, $eq + 1);
+            if (! preg_match('/^[a-z_][a-z0-9_]*$/D', $name) || $value === '' || array_key_exists($name, $cols)) {
+                throw new InvalidArgumentException('snapshot: malformed or duplicate field.');
+            }
+            $cols[$name] = $value;
         }
 
         return [$catalog, $cols];

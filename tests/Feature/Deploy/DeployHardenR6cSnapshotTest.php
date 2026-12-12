@@ -76,10 +76,45 @@ function r6csTool(?callable $editMap = null, ?callable $editList = null): R6cSna
     return R6cSnapshot::fromStrings(json_encode($map, JSON_THROW_ON_ERROR), $list);
 }
 
+/** Expand a deliberately minimal synthetic proof fixture to the mapped row shape. */
+function r6csCompleteRow(string $row, R6cSnapshot $tool): string
+{
+    $fields = explode("\t", $row);
+    $catalog = array_shift($fields);
+    $provided = [];
+    foreach ($fields as $field) {
+        [$name, $value] = explode('=', $field, 2);
+        if (array_key_exists($name, $provided)) {
+            throw new InvalidArgumentException('duplicate synthetic fixture field');
+        }
+        $provided[$name] = $value;
+    }
+    $entry = $tool->catalogs()[$catalog];
+    $columns = [];
+    foreach ($entry['columns'] as $name => $spec) {
+        if (! in_array($spec['kind'], ['excluded', 'own_oid'], true)) {
+            $columns[] = $name.'='.($provided[$name] ?? 'NULL');
+            unset($provided[$name]);
+        }
+    }
+    if ($catalog === 'pg_authid') {
+        $columns[] = 'has_password='.($provided['has_password'] ?? 'false');
+        unset($provided['has_password']);
+    }
+    if ($provided !== []) {
+        throw new InvalidArgumentException('unknown synthetic fixture field');
+    }
+
+    return $catalog."\t".implode("\t", $columns);
+}
+
 /** A synthetic snapshot text in this tool's header, rows sorted (C). */
-function r6csSnap(array $rows, ?R6cSnapshot $tool = null): string
+function r6csSnap(array $rows, ?R6cSnapshot $tool = null, bool $complete = true): string
 {
     $tool ??= R6cSnapshot::committed();
+    if ($complete) {
+        $rows = array_map(fn (string $row) => r6csCompleteRow($row, $tool), $rows);
+    }
     sort($rows, SORT_STRING);
 
     $payload = '#'.R6cSnapshot::SCHEMA.' map='.$tool->mapSha256().' exclusions='.$tool->exclusionSha256().' server_version_num=160016 database="syn_app"'."\n";
@@ -265,6 +300,7 @@ it('emits a deterministic, read-only, schema-qualified SQL pack that never selec
 
     expect($tool->sql())->toBe($sql)
         ->and($sql)->toContain('SET LOCAL search_path = pg_catalog, pg_temp;')
+        ->and($sql)->toContain("SET LOCAL client_encoding = 'UTF8';")
         ->and($sql)->toContain("current_setting('transaction_read_only') <> 'on'")
         ->and($sql)->toContain('the session user is not a superuser')
         ->and($sql)->toContain('the live catalog differs from the column map')
@@ -311,7 +347,7 @@ it('refuses a malformed, unsorted or temporary-marked snapshot', function () {
     $good = r6csSnap(['pg_namespace	nspname="a"', 'pg_namespace	nspname="b"']);
 
     expect(fn () => $tool->parse("no header\n"))->toThrow(InvalidArgumentException::class, 'header')
-        ->and(fn () => $tool->parse(str_replace("nspname=\"a\"\npg", "nspname=\"zz\"\npg", $good)))->toThrow(InvalidArgumentException::class, 'canonical')
+        ->and(fn () => $tool->parse(str_replace('nspname="a"', 'nspname="zz"', $good)))->toThrow(InvalidArgumentException::class, 'canonical')
         ->and(fn () => $tool->parse(str_replace('nspname="b"', "nspname=\"b\x01\"", $good)))->toThrow(InvalidArgumentException::class, 'temporary')
         ->and(fn () => $tool->parse($good."garbage\n"))->toThrow(InvalidArgumentException::class, 'malformed');
 });
@@ -327,7 +363,7 @@ it('refuses incomplete or altered captures even when both inputs are identical',
     $tool = R6cSnapshot::committed();
     $snap = r6csSnap(["pg_namespace\tnspname=\"a\"", "pg_namespace\tnspname=\"b\""]);
     $withoutFooter = substr($snap, 0, strpos($snap, '~r6c-end'));
-    $withoutRow = str_replace("pg_namespace\tnspname=\"b\"\n", '', $snap);
+    $withoutRow = str_replace(r6csCompleteRow("pg_namespace\tnspname=\"b\"", $tool)."\n", '', $snap);
     $changed = str_replace('nspname="b"', 'nspname="c"', $snap);
 
     foreach ([$withoutFooter, $withoutRow, $changed, rtrim($snap, "\n")] as $bad) {
@@ -335,6 +371,37 @@ it('refuses incomplete or altered captures even when both inputs are identical',
             ->and(fn () => $tool->forwardProof($bad, $bad))->toThrow(InvalidArgumentException::class);
     }
     expect($tool->inverseProof($snap, $snap))->toBe([]);
+});
+
+it('refuses self-consistent envelopes with structurally invalid catalog rows', function () {
+    $tool = R6cSnapshot::committed();
+    $valid = r6csCompleteRow("pg_namespace\tnspname=\"syn\"", $tool);
+    $badRows = [
+        "pg_unknown\tx=1",
+        "pg_largeobject\tx=1",
+        "pg_namespace\tnspname=\"syn\"",
+        $valid."\tnspname=\"other\"",
+        $valid."\tunexpected=\"x\"",
+        "pg_namespace\tgarbage",
+        "pg_namespace#other_database\tnspname=\"syn\"",
+        str_replace('nspname="syn"', 'nspname=', $valid),
+        str_replace('nspname="syn"', "nspname=\"\xFF\"", $valid),
+        str_replace('nspname="syn"', "nspname=\"\r\"", $valid),
+    ];
+    foreach ($badRows as $row) {
+        $snap = r6csSnap([$row], $tool, false);
+        expect(fn () => $tool->inverseProof($snap, $snap))->toThrow(InvalidArgumentException::class)
+            ->and(fn () => $tool->forwardProof($snap, $snap))->toThrow(InvalidArgumentException::class);
+    }
+});
+
+it('refuses duplicate field shadowing of an out-of-scope catalog change', function () {
+    $tool = R6cSnapshot::committed();
+    $row = r6csCompleteRow("pg_class\trelname=\"syn\"\trelnamespace=\"schema:syn\"\trelpersistence=\"p\"", $tool);
+    $changed = str_replace('relpersistence="p"', 'relpersistence="u"', $row);
+    $old = r6csSnap([$row."\trelpersistence=\"p\""], $tool, false);
+    $new = r6csSnap([$changed."\trelpersistence=\"p\""], $tool, false);
+    expect(fn () => $tool->forwardProof($old, $new))->toThrow(InvalidArgumentException::class, 'duplicate field');
 });
 
 it('passes the inverse proof only on an identical catalog', function () {
@@ -350,7 +417,7 @@ it('counts duplicate keyless rows as a multiset in the inverse proof', function 
     $tool = R6cSnapshot::committed();
     $row = 'pg_depend	classid="table:pg_catalog.pg_class"	deptype="n"';
 
-    expect($tool->inverseProof(r6csSnap([$row, $row]), r6csSnap([$row])))->toBe(['- '.$row]);
+    expect($tool->inverseProof(r6csSnap([$row, $row]), r6csSnap([$row])))->toBe(['- '.r6csCompleteRow($row, $tool)]);
 });
 
 it('keeps a changed row inside the scope only when every changed column is a D-cat column', function () {
@@ -472,7 +539,7 @@ it('captures password presence only and detects a presence change in the inverse
 it('refuses role rows without exactly one valid password-presence field', function () {
     $tool = R6cSnapshot::committed();
     foreach (["pg_authid\trolname=\"syn\"", "pg_authid\trolname=\"syn\"\thas_password=maybe", "pg_authid\trolname=\"syn\"\thas_password=false\thas_password=true", "pg_authid\trolname=\"syn\"\trolpassword=synthetic\thas_password=true"] as $row) {
-        $bad = r6csSnap([$row]);
+        $bad = r6csSnap([$row], $tool, false);
         expect(fn () => $tool->parse($bad))->toThrow(InvalidArgumentException::class, 'password-presence');
     }
 });
@@ -580,17 +647,25 @@ it('excludes the rows of a temporary table another session holds', function () {
 it('gives the same snapshot through psql in the B1 read-only form as through a read-only transaction', function () {
     $c = config('database.connections.'.config('database.default'));
     $tool = R6cSnapshot::committed();
-    $env = ['PGOPTIONS' => '-c default_transaction_read_only=on', 'PGPASSWORD' => (string) ($c['password'] ?? ''), 'PATH' => '/usr/bin:/bin'];
-    $cmd = ['/usr/lib/postgresql/16/bin/psql', '-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1', '--single-transaction', '-h', (string) $c['host'], '-p', (string) $c['port'], '-U', (string) $c['username'], '-d', (string) $c['database'], '-f', '-'];
-    $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
-    fwrite($pipes[0], $tool->sql());
-    fclose($pipes[0]);
-    $out = stream_get_contents($pipes[1]);
-    stream_get_contents($pipes[2]);
-    $code = proc_close($proc);
+    $pdo = r6csPdo();
+    $name = 'r6cs_é_'.bin2hex(random_bytes(3));
+    $pdo->exec('CREATE SCHEMA "'.$name.'"');
+    try {
+        $env = ['PGOPTIONS' => '-c default_transaction_read_only=on', 'PGCLIENTENCODING' => 'LATIN1', 'PGPASSWORD' => (string) ($c['password'] ?? ''), 'PATH' => '/usr/bin:/bin'];
+        $cmd = ['/usr/lib/postgresql/16/bin/psql', '-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1', '--single-transaction', '-h', (string) $c['host'], '-p', (string) $c['port'], '-U', (string) $c['username'], '-d', (string) $c['database'], '-f', '-'];
+        $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+        fwrite($pipes[0], $tool->sql());
+        fclose($pipes[0]);
+        $out = stream_get_contents($pipes[1]);
+        stream_get_contents($pipes[2]);
+        $code = proc_close($proc);
 
-    expect($code)->toBe(0)
-        ->and($tool->inverseProof($out, r6csRun(r6csPdo(), $tool)))->toBe([]);
+        expect($code)->toBe(0)
+            ->and($out)->toContain($name)
+            ->and($tool->inverseProof($out, r6csRun($pdo, $tool)))->toBe([]);
+    } finally {
+        $pdo->exec('DROP SCHEMA "'.$name.'"');
+    }
 })->skip(fn () => r6csLiveSkip() || ! is_executable('/usr/lib/postgresql/16/bin/psql'), 'needs PostgreSQL 16 as a superuser and its psql');
 
 it('refuses a session user that is not a superuser, even after SET ROLE from one', function () {
