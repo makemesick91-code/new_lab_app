@@ -1725,6 +1725,7 @@ return [
         'tests/Feature/Foundation/FoundationGovernancePrevisitConsentGateServiceTest.php',
         'tests/Feature/Foundation/FoundationGovernancePrevisitConsentGateRegistrationTest.php',
         'tests/Feature/Foundation/FoundationGovernancePrevisitConsentGateCommandsTest.php',
+        'tests/Feature/Foundation/FoundationGovernancePersetujuanUmumClauseHashPinTest.php',
 
         // CICD-COMPOSER-CACHE-RELEASE-GATES-1 — every GitHub-hosted job that
         // runs `composer install` restores Composer's download cache first, keyed

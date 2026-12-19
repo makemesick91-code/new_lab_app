@@ -100,9 +100,11 @@ it('T52 refuses ACTIVE while a visit is registered or waiting at an RME branch, 
 
     pcgVisits()->transitionStatus($open, ClinicVisit::STATUS_CANCELLED, $this->fo);
 
-    // The shipped (pending) wording fails closed.
+    // Pending wording still fails closed, even when the isolated candidate ships the proposed approved-state flag.
+    $pendingTemplates = (require config_path('rme_consent.php'))['registration_templates'];
+    $pendingTemplates['PERSETUJUAN_UMUM']['wording_status'] = 'pending';
     config()->set('rme_consent.registration_template', 'PERSETUJUAN_UMUM');
-    config()->set('rme_consent.registration_templates', (require config_path('rme_consent.php'))['registration_templates']);
+    config()->set('rme_consent.registration_templates', $pendingTemplates);
 
     [$code, $output] = pcgcRun(PCGC_ENFORCE, ['--state' => 'ACTIVE', '--reason' => 'Aktivasi uji sintetis.', '--apply' => true]);
     expect($code)->toBe(1)
@@ -288,8 +290,10 @@ it('L-4 apply() and applySwitch() assert the target state and the wording themse
         ->and(fn () => $owner->apply('SUSPENDED', 'Penghentian uji sintetis.', null, null, $connection))->toThrow(RuntimeException::class)
         ->and(fn () => app(RmeRegistrationConsentRepository::class)->applySwitch($connection, 'previsit_consent_gate', 'INACTIVE', 'Kembali ke awal sintetis.', $actor, null, [], false))->toThrow(RuntimeException::class);
 
+    $pendingTemplates = (require config_path('rme_consent.php'))['registration_templates'];
+    $pendingTemplates['PERSETUJUAN_UMUM']['wording_status'] = 'pending';
     config()->set('rme_consent.registration_template', 'PERSETUJUAN_UMUM');
-    config()->set('rme_consent.registration_templates', (require config_path('rme_consent.php'))['registration_templates']);
+    config()->set('rme_consent.registration_templates', $pendingTemplates);
     expect(fn () => $owner->apply('ACTIVE', 'Aktivasi uji sintetis.', $actor, null, $connection))->toThrow(RuntimeException::class, 'OD-PVC-2')
         ->and(pcgcSwitchRow())->toBeNull();
 });

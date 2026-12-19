@@ -201,12 +201,12 @@ $registry['candidate_templates'] = [
 | answer — a General Consent asks no clinical-documentation or publication
 | question.
 |
-| The wording is OPEN (OD-PVC-2): clinic management supplies the official text,
-| the clinical lead reviews it, IT digitises it and the Owner approves it. Until
-| then the form ships `wording_status` = `pending` with the draft marker as its
-| only text, so it can never be signed and the gate can never be activated
-| (fail closed: wording approved AND no draft marker in any text). A synthetic
-| test fixture exists only under tests/; it is never a clinical template.
+| The approved wording status is valid for publication only together with the
+| recorded declaration required by 68kv §1.5 in the same PR. See the sprint
+| governance record. Until that declaration is recorded, a publication PR
+| remains unmerged (68kv §1.4). The gate remains fail-closed until wording is
+| approved AND no draft marker remains. A synthetic test fixture exists only
+| under tests/; it is never a clinical template.
 |
 | `registration_relationships` adds `wali` (a legal guardian, who must state the
 | basis of their authority) to the printed form's list (OD-PVC-4). A patient
@@ -227,17 +227,22 @@ $registry['registration_relationships'] = $registry['relationships'] + [
 $registry['registration_templates'] = [
     'PERSETUJUAN_UMUM' => [
         'code' => 'PERSETUJUAN_UMUM',
-        'version' => 'pending-1',
+        'version' => 'DGI-PU-2026-12-17-R2',
         'title' => 'PERSETUJUAN UMUM',
-        'wording_status' => 'pending',
+        'wording_status' => 'approved',
         'clauses' => [
-            1 => $registry['draft_marker'],
+            1 => 'Identitas dan kewenangan. Saya menandatangani dokumen ini sebagai pasien yang telah berusia sekurang-kurangnya 18 tahun atau sebagai anggota keluarga atau wali yang berwenang mewakili pasien. Apabila saya mewakili pasien, saya menyatakan hubungan dan dasar kewenangan saya dengan benar.',
+            2 => 'Sifat persetujuan. Saya memahami bahwa Persetujuan Umum adalah persetujuan untuk proses administrasi pendaftaran dan pengelolaan rekam medis pada kunjungan yang bersangkutan. Persetujuan Umum berdiri sendiri dan tidak menggantikan Persetujuan Tindakan Medis (PTM).',
+            3 => 'Masa berlaku. Persetujuan ini berlaku untuk satu kunjungan pada tanggal klinis yang sama menurut Waktu Indonesia Tengah (WITA) dan di cabang tempat pendaftaran. Persetujuan yang belum digunakan berakhir pada akhir tanggal klinis tersebut dan tidak dapat digunakan pada kunjungan lain.',
+            4 => 'Informasi data. Saya memahami bahwa klinik mengelola data identitas, administrasi kunjungan, dan rekam medis untuk keperluan penyelenggaraan layanan dan administrasi yang berkaitan. Klinik menjaga kerahasiaan data, membatasi akses kepada pihak berwenang, serta menanggapi pertanyaan atau permohonan terkait data melalui petugas klinik sesuai ketentuan yang berlaku.',
+            5 => 'Hak memilih. Saya berhak meminta penjelasan sebelum menandatangani, dan berhak menolak menandatangani tanpa tekanan. Apabila saya menolak, proses pendaftaran rutin yang mensyaratkan Persetujuan Umum tidak dapat diselesaikan. Keadaan darurat ditangani berdasarkan SOP darurat klinik yang berlaku.',
+            6 => 'Hubungan dengan PTM. Persetujuan Umum ini bukan Persetujuan Tindakan Medis. PTM merupakan dokumen tersendiri yang diproses menurut ketentuan klinik.',
         ],
-        'declaration' => $registry['draft_marker'],
+        'declaration' => '7. Pernyataan penutup. Saya telah membaca atau dibantu memahami isi Persetujuan Umum ini, memperoleh kesempatan bertanya, dan menyatakan persetujuan secara sukarela sesuai kewenangan saya.',
         'signature_labels' => [
-            'consenter' => $registry['draft_marker'],
+            'consenter' => 'Pasien atau keluarga/wali yang berwenang',
         ],
-        'location' => null,
+        'location' => 'Makassar',
         'minimum_signer_age' => 18,
     ],
 ];

@@ -72,14 +72,14 @@ it('matches every element of the fixture against the fixture config but never re
     }
 });
 
-it('reports the current pending implementation as not matching and names the draft marker', function () {
+it('reports the proposed approved-state R2 implementation as not matching a synthetic fixture', function () {
     [$code, $out] = cpuRun([cpuFixture('persetujuan-umum-fixture-wording.txt'), '--json']);
     $report = json_decode($out, true);
 
     expect($code)->toBe(1)
-        ->and($report['wording_status'])->toBe('pending')
+        ->and($report['wording_status'])->toBe('approved')
         ->and($report['result'])->toBe('NOT_MATCHING')
-        ->and(implode(' ', $report['blockers']))->toContain('draft marker');
+        ->and(implode(' ', $report['blockers']))->toContain('NOT the official wording');
 });
 
 it('returns VERBATIM_MATCH only when every element is identical and nothing blocks', function () {

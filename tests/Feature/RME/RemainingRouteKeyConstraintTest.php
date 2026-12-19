@@ -88,6 +88,7 @@ function p4rkRouteContract(): array
             'oversight.rme.patients.show',
             // RME-PREVISIT-CONSENT-GATE-1 PR-D — the General Consent capture.
             'rme.registration-consents.create', 'rme.registration-consents.store',
+            'rme.registration-consents.print-unsigned',
         ],
         'document' => [
             'settings.patients.documents.show', 'settings.patients.documents.destroy',
@@ -154,6 +155,7 @@ function p4rkRoutes(): array
         'patient: document show' => ['get', '/settings/patients/{S}/documents/1'],
         'patient: document destroy' => ['delete', '/settings/patients/{S}/documents/1'],
         'patient: registration consent create' => ['get', '/rme/patients/{S}/registration-consent/create'],
+        'patient: registration consent print unsigned' => ['get', '/rme/patients/{S}/registration-consent/print'],
         'patient: registration consent store' => ['post', '/rme/patients/{S}/registration-consent'],
         // R-18 {document}
         'document: show' => ['get', '/settings/patients/1/documents/{S}'],
