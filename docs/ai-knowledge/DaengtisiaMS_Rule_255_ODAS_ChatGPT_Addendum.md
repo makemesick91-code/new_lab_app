@@ -52,7 +52,11 @@ Historical stacked identities (not canonical effectiveness):
 - PR https://github.com/makemesick91-code/new_lab_app/pull/774 (DRAFT, DO NOT MERGE)
 - Commit D / PR #773 `c22bf52a332288f35d52f2a9785b9c9a12742bb6` frozen
 
-Canonical CG-01 candidate identities are recorded after the standalone PR exists.
+Canonical CG-01 candidate identities (not yet repository-wide effective until merge):
+
+- Base `55627865a130beba24384654f70a7fe2100eae1b`
+- Head `fd6a1e9a2627c57cef49b1874373e81a74864b8b`
+- PR https://github.com/makemesick91-code/new_lab_app/pull/775
 
 Do not ask again for non-Owner administrative signatures or wet internal approvals
 covered by this authorization.
