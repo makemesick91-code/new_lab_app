@@ -42,5 +42,12 @@ Governance-only commit/PR authorized. OD-PVC-2 remains OPEN. AP2 remains NOT MET
 No deploy, activation, or merge of the governance PR unless separately authorized.
 H7H must be an independent session that did not author this adoption.
 
+Canonical adoption identities (not repository-wide effectiveness):
+
+- Governance commit `710673ae4bcb9a2a2023df4bf556e6786429d661`
+- Dedicated PR https://github.com/makemesick91-code/new_lab_app/pull/774 (DRAFT, DO NOT MERGE)
+- Parent / Commit D `c22bf52a332288f35d52f2a9785b9c9a12742bb6` unchanged
+- Application PR https://github.com/makemesick91-code/new_lab_app/pull/773 untouched
+
 Do not ask again for non-Owner administrative signatures or wet internal approvals
 covered by this authorization.
