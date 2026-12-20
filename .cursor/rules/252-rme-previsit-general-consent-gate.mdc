@@ -24,9 +24,10 @@ inspected and is not independently verified; the record states a declaration rec
   OD-PVC-13 with their proposed defaults as amended by safeguards A–D and AM-1; local implementation of PR-A to PR-E.
 - **Not approved by that decision:** push, pull request, merge, dispatch, deploy, production migration, flag or switch
   change, production UAT, activation. Each is a separate owner act. (PR-A alone later received a separate push approval.)
-- **OPEN — OD-PVC-2 (General Consent wording).** Responsibility chain: Clinic Management supplies the official
-  document → Clinical Lead reviews the wording → IT digitises the approved text → Owner approves the final version.
-  Target 2026-12-07, subject to management confirmation. Synthetic test fixtures never become clinical templates.
+- **OPEN — OD-PVC-2 (General Consent wording).** Clinic Management may supply text; Clinical Lead and Legal
+  Reviewer may provide attributable factual reviews; IT digitises without rewriting. Under rule 255 the Owner is
+  the sole internal approver (digital DIGITAL OWNER APPROVAL / 68kv §1.5). Non-Owner wet co-signatures are not
+  required. Patient/guardian signatures stay. Synthetic test fixtures never become clinical templates.
 - **PENDING — emergency SOP (OD-PVC-5).** A clinical and governance procedure outside the system; it must exist before
   activation for real patients. There is no system bypass.
 

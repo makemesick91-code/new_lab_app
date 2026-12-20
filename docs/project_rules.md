@@ -10,6 +10,15 @@ Last Updated: June 2026
 
 ---
 
+# INTERNAL APPROVAL (Rule 255 ODAS, 2026-12-20)
+
+Canonical internal project approval is Owner-only and digital:
+[`owner-only-digital-approval-and-simplified-governance-policy.md`](governance/owner-only-digital-approval-and-simplified-governance-policy.md).
+Do not request non-Owner administrative signatures or physical internal approvals.
+Patient/clinical signatures and application maker-checker are unchanged.
+This file remains historical technical standards; it does not override CLAUDE.md or `.cursor/rules/`.
+
+
 # FOUNDATION-FIRST SPRINT LOCK
 
 Status: **FOUNDATION-FIRST LOCK ACTIVE**.

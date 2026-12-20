@@ -27,7 +27,7 @@ paths:
 
 # Enterprise foundation, governance commands & DEVFLOW — domain rules
 
-Loaded automatically when you open a file under the paths above. Global rules CG-01…CG-24 live in `CLAUDE.md` and are
+Loaded automatically when you open a file under the paths above. Global rules CG-01…CG-25 live in `CLAUDE.md` and are
 not repeated here. Authority: owner decisions > canonical `.cursor/rules/` > this file > archive; code is evidence of
 current behaviour. A mismatch is implementation drift: report it.
 
@@ -271,6 +271,7 @@ current behaviour. A mismatch is implementation drift: report it.
 | `.cursor/rules/221-full-development-production-testing-policy.mdc` | Production development and testing allowed; operational device testing frozen |
 | `.cursor/rules/251-mandatory-progress-reporting.mdc` | Twelve-indicator progress report on every completion; NOT MEASURABLE, never invented; never overrides a gate |
 | `.cursor/rules/254-token-efficient-hybrid-execution.mdc` | TEHE: parallel independent / sequential critical work, scoped workers, compact context, evidence reuse, delta interim reports; never overrides safety |
+| `.cursor/rules/255-owner-only-digital-approval.mdc` | ODAS: Owner-only digital internal approval; evidence first; no non-Owner admin co-signatures; clinical/legal/app SoD retained |
 
 ## History
 
