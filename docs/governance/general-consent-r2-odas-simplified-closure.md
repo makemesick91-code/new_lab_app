@@ -5,7 +5,7 @@
 **Config SHA-256:** `9aca558f178d00495f5566701f023d122c51843a38c336759c16ce6a6381f442`
 **Clause-text SHA-256:** `437dbf0e95d5193fd64f84fdeba2d55b5593cb30fe42b56dfc5db63a8f3178c6`
 **PR #773:** last independently verified OPEN DRAFT (re-verify before merge).
-**Formal tracker:** remains **7/10**. Recording §1.5 does **not** increase formal acceptance. OD-PVC-2 stays OPEN until independent bind-check of the filled declaration PASSes.
+**Formal tracker:** remains **7/10**. OD-PVC-2 wording is **CLOSED** after `SECTION_15_BINDING_PASS` and PR #776 merge. That does **not** complete UAT (step 8).
 
 Old B3 criterion: 12/12 including unverifiable Clinical Lead appointment (F-B3-01).
 New B3 criterion under Rule 255: H7G wet register extract and signer initials **removed** as approval gates. Accepted C1–C9 / L1–L7 / identical-text **content** stays. If the appointment effective date versus AR-2 (`18/12/2026 19:26`) is not already evidenced, the Owner records that **fact gap** in the digital OD-PVC-2 decision — no invented appointment, no backdate, no new paper pack.
@@ -37,8 +37,8 @@ merge PR #774 into the Consent branch. See `docs/governance/rule-255-cg01-equiva
 |---|---|---|---|
 | 1 | B3 factual reviews (clinical C1–C9, legal L1–L7, identical-text content) | ACCEPTED (H7F) | none — reuse |
 | 2 | B3-05 / H7G-B3-R1 **wet** co-signatures and initials | SUPERSEDED | do not collect |
-| 3 | Owner digital OD-PVC-2 / 68kv §1.5 citing Commit D identities, H7F B3-02/B3-03/B3-04, and F-B3-01 **UNKNOWN** (option 1) | **RECORDED** `OD-PVC-2-SECTION-1.5-R2` (21/12/2026 03:45). See `docs/governance/od-pvc-2-section-15-r2-declaration.md`. OD-PVC-2 still **OPEN** | Independent bind-check of this filled declaration |
-| 4 | Independent verification that the §1.5 record binds D / hashes / no wording change (H7H-style; not a signature hunt) | NOT RUN | `docs/governance/h7h-section-15-independent-review-packet.md` — separate eligible session |
+| 3 | Owner digital OD-PVC-2 / 68kv §1.5 citing Commit D identities, H7F B3-02/B3-03/B3-04, and F-B3-01 **UNKNOWN** (option 1) | **ACCEPTED** `OD-PVC-2-SECTION-1.5-R2`; OD-PVC-2 wording **CLOSED** | none — reuse |
+| 4 | Independent verification that the §1.5 record binds D / hashes / no wording change (H7H-style; not a signature hunt) | **SECTION_15_BINDING_PASS** (`7ef1af15…`) | none — reuse |
 | 5 | Documentation-only Commit E (`wording_status` record as required by 68kv §1.4 step 4) | NOT AUTHORIZED | needs Owner after steps 3–4 |
 | 6 | PR #773 merge readiness + post-merge verification | NOT AUTHORIZED | no merge/push this mandate |
 | 7 | AP2 digital readiness (below) | NOT MET | evidence collection, not wet signatures |
