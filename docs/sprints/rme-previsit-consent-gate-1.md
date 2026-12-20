@@ -67,7 +67,7 @@ switch change, production UAT, activation.
 | Id | Subject | Status |
 |---|---|---|
 | OD-PVC-1 | Validity P1: one fresh consent per visit, same WITA day, same branch, one visit, unused lapses at day end | APPROVED |
-| OD-PVC-2 | General Consent wording | **OPEN.** Clinic Management supplies the official document → Clinical Lead reviews → IT digitises the approved text → Owner approves the final version. Target **2026-12-07** (subject to management confirmation). Blocks activation, not implementation. **2026-12-19:** still **OPEN**; signed source, review and conditional approval packages registered (§12, AR-1, AR-2, AR-5); the 68kv §1.5 declaration is not yet signable |
+| OD-PVC-2 | General Consent wording | **OPEN.** Historical chain (Clinic Management → Clinical Lead → IT → Owner) is preserved as record. **Rule 255 (2026-12-20):** Owner is the sole internal approver; remaining Clinical Lead/Legal work is factual evidence, not co-signature. F-B3-01 secretariat extract **superseded**. Formal 68kv §1.5 / digital Owner wording acceptance still **OPEN**. Tracker stays **7/10**. Blocks activation, not implementation. AR-1/AR-2/AR-5 remain historical registered packs |
 | OD-PVC-3 | Rules 241 §0 and 109 §2a stay for the PTM (clarify, not supersede); M1.1–M1.3 not reopened | APPROVED |
 | OD-PVC-4 | Guardian `wali`; under 18 may not sign `self`; missing DOB fails closed | APPROVED |
 | OD-PVC-5 | Emergency: no system bypass; emergency SOP is a separate clinical decision | APPROVED; SOP **CONDITIONALLY APPROVED 2026-12-19, not effective**; **AP-2 NOT MET** (§12, AR-6) |
@@ -342,3 +342,24 @@ not reached.
 
 Not approved by these records: `wording_status` change, merge, release, deploy, `workflow_dispatch`, Full Suite,
 production UAT, flag or switch change, activation, R6-D.
+
+## 13. Rule 255 ODAS addendum (2026-12-20)
+
+Internal project approval is Owner-only and digital
+(`docs/governance/owner-only-digital-approval-and-simplified-governance-policy.md`).
+H7G wet-signature collection is **not** continued. Simplified closure:
+`docs/governance/general-consent-r2-odas-simplified-closure.md`.
+This addendum does **not** raise the 7/10 tracker, close OD-PVC-2, merge PR #773,
+deploy, or activate. Patient General Consent signatures and PTM countersignature
+are unchanged. AP2 remains NOT MET on substantive evidence (emergency contacts,
+Rule 221 simulations, competency coverage), not on missing Kepala Cabang wet signatures.
+
+**Recorded 2026-12-20:** Owner DIGITAL OWNER APPROVAL `ODAS-255-CONSENT-R2-20261220` (APPROVED).
+Rule 255 adopted. F-B3-01 option 1, historical authority **UNKNOWN** (not VERIFIED).
+OD-PVC-2 remains **OPEN**. Formal tracker remains **7/10**. AP2 remains NOT MET.
+
+**Recorded 2026-12-20 23:19:** `ODAS-255-CANONICAL-PUBLICATION-R2` (APPROVED).
+Standalone CG-01 republication of Rule 255 is authorized. PR #774 is historical
+and must not merge into the Consent branch. PR #773 remains at Commit D.
+Canonical effectiveness requires the new CG-01 PR to merge; this sprint note
+does not declare it.

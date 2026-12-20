@@ -1,0 +1,44 @@
+---
+description: OWNER-ONLY DIGITAL APPROVAL AND SIMPLIFIED GOVERNANCE POLICY (ODAS), PERMANENT (owner mandate 2026-12-20) — Owner is the sole formal internal project approval authority; digital only; approval once; evidence first; minimum necessary governance. Does not remove legally required patient or clinical signatures, application RBAC, inventory/financial maker-checker, Rule 221 isolated testing, Rule 236 exact-SHA release, or Rule 252 fail-closed consent. Canonical document governs if this mirror differs.
+globs:
+alwaysApply: true
+---
+
+# Owner-only digital approval (rule 255) — PERMANENT
+
+Canonical document: `docs/governance/owner-only-digital-approval-and-simplified-governance-policy.md`.
+Template: `docs/governance/digital-owner-approval-template.md`.
+This rule is the durable mirror; where they differ, the document governs.
+Always-loaded pointer: CLAUDE.md CG-25. Agent umbrella: `.cursor/rules/daengtisiams-governance.mdc`.
+
+1. **Sole internal approval authority.** The DaengtisiaMS Owner is the only formal internal
+   project approval authority. Clinic Management, Clinical Lead, Legal Reviewer, Head of Branch,
+   Secretariat, IT, Supervisor RME, developers, reviewers and operational personnel may provide
+   attributable factual evidence. They are not additional internal approval authorities.
+2. **Digital only.** No mandatory wet signatures, handwritten initials, printed approval forms,
+   scanned approval documents, physical signature collection, or repeated administrative
+   acknowledgments for internal project governance. Use existing authenticated digital channels.
+   Do not invent a new signature platform. Do not fabricate timestamps. Do not call a chat
+   message a cryptographic signature. Rule 236 owner-key release signing stays as a technical control.
+3. **Approval once.** Do not re-request approval already inside a valid authorization. New
+   approval only for material scope change, external obligation, unauthorized high-risk or
+   irreversible action, or expired/revoked authorization.
+4. **Evidence first.** Concise digital evidence replaces unnecessary forms. Reuse valid evidence.
+   Owner approval does not prove an unperformed activity occurred.
+5. **Minimum necessary.** Retain a procedure only if it serves security, legal compliance,
+   patient safety, data integrity, technical quality, production reliability, operational
+   readiness, auditability, or rollback.
+6. **Exceptions (RETAIN).** Patient/guardian consent signatures; PTM doctor countersignature
+   (rule 241); medical-record integrity; external regulation; application SOD (RBAC, inventory
+   ledger maker-checker, billing/ICFR, lab-fee approval); BranchContext; rules 221, 236, 247–252.
+7. **Supersession.** Conflicting legacy administrative co-signature and wet-signature
+   requirements are classified in `docs/governance/rule-255-legacy-supersession-matrix.md`.
+   Preserve history. Do not reintroduce obsolete templates. 68kv/68ln/H7G wet-signature
+   workflows for **internal project approval** are superseded; their factual control objectives
+   remain.
+8. **Qualifies rule 254 §10.** "Signatures" requested from the Owner means digital Owner
+   approval or a named cryptographic control. Never request non-Owner internal administrative
+   co-signatures or physical internal approvals.
+9. **No silent executable bypass.** Changing PHP/CI enforcement needs named files, risk, and
+   technical validation. This rule does not authorize production SSH/DB, deploy, activation,
+   merge, commit, push, R6-D, or General Consent wording edits.
