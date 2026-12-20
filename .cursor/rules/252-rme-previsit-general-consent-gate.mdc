@@ -9,7 +9,7 @@ alwaysApply: false
 > **Reconciled with the code (2026-12-06).** Every class, table, column, command, option, flag key, permission and
 > SQLSTATE below is the name shipped by PR-B (schema and database guards), PR-C (domain and gate) and PR-D (UI and
 > access), as combined on the local integration branch. None of them is merged, deployed or activated. **DRAFT** remains
-> only where the owner has not decided: OD-PVC-2 is §1.5-recorded but still OPEN pending independent bind-check;
+> only where the owner has not decided: OD-PVC-2 wording is closed after §1.5 acceptance;
 > the emergency SOP (§0) stays conditionally approved, not effective.
 
 Sprint record: `docs/sprints/rme-previsit-consent-gate-1.md`. Operator documents:
@@ -25,12 +25,12 @@ inspected and is not independently verified; the record states a declaration rec
   OD-PVC-13 with their proposed defaults as amended by safeguards A–D and AM-1; local implementation of PR-A to PR-E.
 - **Not approved by that decision:** push, pull request, merge, dispatch, deploy, production migration, flag or switch
   change, production UAT, activation. Each is a separate owner act. (PR-A alone later received a separate push approval.)
-- **OPEN — OD-PVC-2 (General Consent wording).** Owner digital §1.5 `OD-PVC-2-SECTION-1.5-R2` is
-  **RECORDED** (21/12/2026 03:45) against Commit D / DGI-PU-2026-12-17-R2; F-B3-01 remains **UNKNOWN**
-  option 1. Independent bind-check of that filled declaration is still required before OD-PVC-2
-  closes. Clinic Management / Clinical Lead / Legal Reviewer provide attributable factual evidence,
-  not co-signatures (rule 255). Patient/guardian signatures stay. Synthetic test fixtures never
-  become clinical templates. Not Commit E, not merge of PR #773, not activation.
+- **CLOSED — OD-PVC-2 (General Consent wording).** Owner digital §1.5 `OD-PVC-2-SECTION-1.5-R2`
+  ACCEPTED (21/12/2026 03:45) against Commit D / DGI-PU-2026-12-17-R2; independent
+  `SECTION_15_BINDING_PASS`; F-B3-01 remains **UNKNOWN** option 1. Clinic Management /
+  Clinical Lead / Legal Reviewer remain attributable evidence, not co-signatures (rule 255).
+  Patient/guardian signatures stay. Synthetic test fixtures never become clinical templates.
+  This wording closure does not merge PR #773, declare AP2, or activate.
 - **PENDING — emergency SOP (OD-PVC-5).** A clinical and governance procedure outside the system; it must exist before
   activation for real patients. There is no system bypass.
 

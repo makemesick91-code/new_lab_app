@@ -40,12 +40,14 @@ a separate Owner authorization.
 Rule 255 adopted; F-B3-01 option 1; historical authority **UNKNOWN** (not VERIFIED).
 `ODAS-255-CANONICAL-PUBLICATION-R2` — APPROVED 20/12/2026 23:19; Rule 255
 effective on CG-01 `54e4cf99c67d5a834d06d4ca922e7a66111603f3` (PR #775 MERGED).
-`OD-PVC-2-SECTION-1.5-R2` — APPROVED 21/12/2026 03:45. Formal 68kv §1.5
-wording declaration **RECORDED**. Independent bind-check of that filled
-declaration is still required before OD-PVC-2 closes.
+`OD-PVC-2-SECTION-1.5-R2` — APPROVED 21/12/2026 03:45. Independent
+`SECTION_15_BINDING_PASS`. Canonical declaration merge PR #776 `51cb933d…`.
+`OD-PVC-2-COMMIT-E-CONSOLIDATED-R3` — APPROVED 21/12/2026 03:59.
+OD-PVC-2 wording **CLOSED** once the closure record is merged to CG-01.
 F-B3-01 remains **UNKNOWN** option 1 (not VERIFIED).
-OD-PVC-2 remains OPEN. AP2 remains NOT MET. Tracker remains 7/10.
-No deploy, activation, Commit E, or merge of PR #773 / #774.
+AP2 remains NOT MET. Tracker remains 7/10.
+No deploy, activation, or merge of PR #774. Merge of PR #773 remains
+conditional on Commit E validation, required CI, and independent Commit E review.
 
 Historical stacked identities:
 

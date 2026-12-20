@@ -1,10 +1,13 @@
 # 68kv §1.5 — OD-PVC-2 Owner wording declaration (recorded)
 
-**STATUS:** Owner declaration **RECORDED** (`OD-PVC-2-SECTION-1.5-R2`).
-Independent bind-check of **this** filled declaration: **NOT RUN**.
-OD-PVC-2 remains **OPEN** until that independent verification PASSes.
+**STATUS:** Owner declaration **ACCEPTED**. OD-PVC-2 **CLOSED** for wording.
+Independent bind-check: **SECTION_15_BINDING_PASS** (eligible independent
+session transcript `7ef1af15-b28f-4298-be73-2df9e87f477e`, 21/12/2026).
+Canonical declaration merge: PR #776 → `51cb933d7555713a76bf775689005fba5721dd33`
+(2026-12-21 04:00 WITA / 2026-12-20T20:00:34Z).
 This is **not** a cryptographic signature (Rule 236 unchanged).
-This is **not** Commit E, merge of PR #773, AP2 effectiveness, deploy, R6-D, or activation.
+This does **not** authorize AP2, UAT, deploy, R6-D, activation, or merge of PR #773
+until Commit E conditions in `OD-PVC-2-COMMIT-E-CONSOLIDATED-R3` are separately met.
 
 ## DIGITAL OWNER APPROVAL
 
@@ -70,12 +73,16 @@ Approval provenance: authenticated Owner message in Cursor chat, 2026-12-21 03:4
 > Tanda tangan / saluran deklarasi: pesan Owner terautentikasi Cursor,
 > Approval ID `OD-PVC-2-SECTION-1.5-R2` (digital, Rule 255; bukan tanda tangan kriptografis).
 
-## Formal closure gate (not executed by this record)
+## Formal closure (wording)
 
 | Criterion | Status |
 |---|---|
-| Owner §1.5 declaration recorded with version, Commit D, clause hash, (a)–(d) | RECORDED |
-| F-B3-01 labelled UNKNOWN option 1 | RECORDED |
-| Independent bind-check of **this** declaration and live bindings | NOT RUN |
-| Commit E / merge PR #773 | NOT AUTHORIZED (excluded) |
-| OD-PVC-2 | **OPEN** until independent bind-check PASS |
+| Owner §1.5 declaration | ACCEPTED (`OD-PVC-2-SECTION-1.5-R2`, 21/12/2026 03:45) |
+| Independent bind-check | **SECTION_15_BINDING_PASS** (`7ef1af15…`) |
+| Canonical merge of the declaration | PR #776 MERGED `51cb933d7555713a76bf775689005fba5721dd33` |
+| Commit D / config / clause | `c22bf52a…` / `9aca558f…` / `437dbf0e…` unchanged |
+| F-B3-01 | **UNKNOWN** option 1 (not VERIFIED) |
+| Commit E | not a wording-closure prerequisite; tracked separately |
+| OD-PVC-2 wording | **CLOSED** 21/12/2026 04:00 WITA (this canonical record, after merge) |
+
+Activation, AP2, UAT, merge of PR #773, deploy, R6-D remain **not** authorized by this closure.

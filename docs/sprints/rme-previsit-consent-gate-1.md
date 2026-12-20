@@ -67,7 +67,7 @@ switch change, production UAT, activation.
 | Id | Subject | Status |
 |---|---|---|
 | OD-PVC-1 | Validity P1: one fresh consent per visit, same WITA day, same branch, one visit, unused lapses at day end | APPROVED |
-| OD-PVC-2 | General Consent wording | **OPEN — §1.5 RECORDED, bind-check pending.** `OD-PVC-2-SECTION-1.5-R2` APPROVED 21/12/2026 03:45 (digital, Rule 255). Binds DGI-PU-2026-12-17-R2, Commit D `c22bf52a…`, config `9aca558f…`, clause `437dbf0e…`, B3-02/03/04 ACCEPTED, F-B3-01 **UNKNOWN** option 1. Independent verification of this declaration is **NOT RUN**. Not Commit E; PR #773 unmerged. Tracker stays **7/10**. Blocks activation until closed. AR-1/AR-2/AR-5 remain historical registered packs |
+| OD-PVC-2 | General Consent wording | **CLOSED** 21/12/2026 (wording only). `OD-PVC-2-SECTION-1.5-R2` ACCEPTED; independent `SECTION_15_BINDING_PASS`; canonical declaration merge `51cb933d…` (#776). Binds DGI-PU-2026-12-17-R2, Commit D `c22bf52a…`, config `9aca558f…`, clause `437dbf0e…`, B3-02/03/04 ACCEPTED, F-B3-01 **UNKNOWN** option 1. Does not activate, close AP2, or merge PR #773. Tracker stays **7/10**. AR-1/AR-2/AR-5 remain historical registered packs |
 | OD-PVC-3 | Rules 241 §0 and 109 §2a stay for the PTM (clarify, not supersede); M1.1–M1.3 not reopened | APPROVED |
 | OD-PVC-4 | Guardian `wali`; under 18 may not sign `self`; missing DOB fails closed | APPROVED |
 | OD-PVC-5 | Emergency: no system bypass; emergency SOP is a separate clinical decision | APPROVED; SOP **CONDITIONALLY APPROVED 2026-12-19, not effective**; **AP-2 NOT MET** (§12, AR-6) |
@@ -370,6 +370,12 @@ Owner DIGITAL OWNER APPROVAL `OD-PVC-2-SECTION-1.5-R2` (APPROVED, 21/12/2026 03:
 Canonical record: `docs/governance/od-pvc-2-section-15-r2-declaration.md`.
 Independent packet: `docs/governance/h7h-section-15-independent-review-packet.md`.
 
-OD-PVC-2 remains **OPEN** until independent bind-check of that declaration PASSes.
-Formal tracker remains **7/10**. AP2 remains NOT MET. Commit E and merge of PR #773
-are **not** authorized by this declaration.
+OD-PVC-2 wording is **CLOSED** after `SECTION_15_BINDING_PASS` and merge of PR #776
+(`51cb933d…`). Formal tracker remains **7/10**. AP2 remains NOT MET.
+
+## 15. OD-PVC-2 wording closure (2026-12-21)
+
+Owner DIGITAL OWNER APPROVAL `OD-PVC-2-COMMIT-E-CONSOLIDATED-R3` (APPROVED, 21/12/2026 03:59)
+authorized merge of #776, canonical recording of `SECTION_15_BINDING_PASS`, and wording
+closure. Commit E and merge of PR #773 remain separately gated by that same approval's
+conditions (CI, independent Commit E verification). This sprint note does not activate.
