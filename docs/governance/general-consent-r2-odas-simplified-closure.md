@@ -5,7 +5,7 @@
 **Config SHA-256:** `9aca558f178d00495f5566701f023d122c51843a38c336759c16ce6a6381f442`
 **Clause-text SHA-256:** `437dbf0e95d5193fd64f84fdeba2d55b5593cb30fe42b56dfc5db63a8f3178c6`
 **PR #773:** last independently verified OPEN DRAFT (re-verify before merge).
-**Formal tracker:** remains **7/10**. Governance simplification does **not** increase formal acceptance.
+**Formal tracker:** remains **7/10**. Recording §1.5 does **not** increase formal acceptance. OD-PVC-2 stays OPEN until independent bind-check of the filled declaration PASSes.
 
 Old B3 criterion: 12/12 including unverifiable Clinical Lead appointment (F-B3-01).
 New B3 criterion under Rule 255: H7G wet register extract and signer initials **removed** as approval gates. Accepted C1–C9 / L1–L7 / identical-text **content** stays. If the appointment effective date versus AR-2 (`18/12/2026 19:26`) is not already evidenced, the Owner records that **fact gap** in the digital OD-PVC-2 decision — no invented appointment, no backdate, no new paper pack.
@@ -21,7 +21,11 @@ Activation still requires **both** plus UAT, Rule 236 release, R6-D, and Owner a
 
 ## Recorded Owner decision (ODAS-255-CONSENT-R2-20261220)
 
-Rule 255 adopted. F-B3-01 = **UNKNOWN**, option **1**. UNKNOWN is not VERIFIED. See `docs/governance/odas-255-digital-owner-approval-20261220.md`. This does **not** close OD-PVC-2 or declare AP2 effective.
+Rule 255 adopted. F-B3-01 = **UNKNOWN**, option **1**. UNKNOWN is not VERIFIED. See `docs/governance/odas-255-digital-owner-approval-20261220.md`.
+
+**2026-12-21:** `OD-PVC-2-SECTION-1.5-R2` records the formal 68kv §1.5 wording
+declaration. See `docs/governance/od-pvc-2-section-15-r2-declaration.md`.
+This does **not** by itself close OD-PVC-2 or declare AP2 effective.
 
 H7H on stacked PR #774: **BINDING_PASS** (policy content). Canonical publication
 is the independent CG-01 PR under `ODAS-255-CANONICAL-PUBLICATION-R2`. Do not
@@ -33,8 +37,8 @@ merge PR #774 into the Consent branch. See `docs/governance/rule-255-cg01-equiva
 |---|---|---|---|
 | 1 | B3 factual reviews (clinical C1–C9, legal L1–L7, identical-text content) | ACCEPTED (H7F) | none — reuse |
 | 2 | B3-05 / H7G-B3-R1 **wet** co-signatures and initials | SUPERSEDED | do not collect |
-| 3 | Owner digital OD-PVC-2 / 68kv §1.5 citing Commit D identities, H7F B3-02/B3-03/B3-04, and F-B3-01 **UNKNOWN** (option 1) | F-B3-01 option 1 **RECORDED** (`ODAS-255-CONSENT-R2-20261220`). Formal 68kv §1.5 / OD-PVC-2 still **OPEN** | H7H bind-check next; §1.5 not declared by the Rule 255 adoption record |
-| 4 | Independent verification that the §1.5 record binds D / hashes / no wording change (H7H-style; not a signature hunt) | NOT RUN | separate reviewer session after step 3 |
+| 3 | Owner digital OD-PVC-2 / 68kv §1.5 citing Commit D identities, H7F B3-02/B3-03/B3-04, and F-B3-01 **UNKNOWN** (option 1) | **RECORDED** `OD-PVC-2-SECTION-1.5-R2` (21/12/2026 03:45). See `docs/governance/od-pvc-2-section-15-r2-declaration.md`. OD-PVC-2 still **OPEN** | Independent bind-check of this filled declaration |
+| 4 | Independent verification that the §1.5 record binds D / hashes / no wording change (H7H-style; not a signature hunt) | NOT RUN | `docs/governance/h7h-section-15-independent-review-packet.md` — separate eligible session |
 | 5 | Documentation-only Commit E (`wording_status` record as required by 68kv §1.4 step 4) | NOT AUTHORIZED | needs Owner after steps 3–4 |
 | 6 | PR #773 merge readiness + post-merge verification | NOT AUTHORIZED | no merge/push this mandate |
 | 7 | AP2 digital readiness (below) | NOT MET | evidence collection, not wet signatures |

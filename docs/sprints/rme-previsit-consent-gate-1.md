@@ -67,7 +67,7 @@ switch change, production UAT, activation.
 | Id | Subject | Status |
 |---|---|---|
 | OD-PVC-1 | Validity P1: one fresh consent per visit, same WITA day, same branch, one visit, unused lapses at day end | APPROVED |
-| OD-PVC-2 | General Consent wording | **OPEN.** Historical chain (Clinic Management → Clinical Lead → IT → Owner) is preserved as record. **Rule 255 (2026-12-20):** Owner is the sole internal approver; remaining Clinical Lead/Legal work is factual evidence, not co-signature. F-B3-01 secretariat extract **superseded**. Formal 68kv §1.5 / digital Owner wording acceptance still **OPEN**. Tracker stays **7/10**. Blocks activation, not implementation. AR-1/AR-2/AR-5 remain historical registered packs |
+| OD-PVC-2 | General Consent wording | **OPEN — §1.5 RECORDED, bind-check pending.** `OD-PVC-2-SECTION-1.5-R2` APPROVED 21/12/2026 03:45 (digital, Rule 255). Binds DGI-PU-2026-12-17-R2, Commit D `c22bf52a…`, config `9aca558f…`, clause `437dbf0e…`, B3-02/03/04 ACCEPTED, F-B3-01 **UNKNOWN** option 1. Independent verification of this declaration is **NOT RUN**. Not Commit E; PR #773 unmerged. Tracker stays **7/10**. Blocks activation until closed. AR-1/AR-2/AR-5 remain historical registered packs |
 | OD-PVC-3 | Rules 241 §0 and 109 §2a stay for the PTM (clarify, not supersede); M1.1–M1.3 not reopened | APPROVED |
 | OD-PVC-4 | Guardian `wali`; under 18 may not sign `self`; missing DOB fails closed | APPROVED |
 | OD-PVC-5 | Emergency: no system bypass; emergency SOP is a separate clinical decision | APPROVED; SOP **CONDITIONALLY APPROVED 2026-12-19, not effective**; **AP-2 NOT MET** (§12, AR-6) |
@@ -363,3 +363,13 @@ Standalone CG-01 republication of Rule 255 is authorized. PR #774 is historical
 and must not merge into the Consent branch. PR #773 remains at Commit D.
 Canonical effectiveness requires the new CG-01 PR to merge; this sprint note
 does not declare it.
+
+## 14. 68kv §1.5 declaration record (2026-12-21)
+
+Owner DIGITAL OWNER APPROVAL `OD-PVC-2-SECTION-1.5-R2` (APPROVED, 21/12/2026 03:45).
+Canonical record: `docs/governance/od-pvc-2-section-15-r2-declaration.md`.
+Independent packet: `docs/governance/h7h-section-15-independent-review-packet.md`.
+
+OD-PVC-2 remains **OPEN** until independent bind-check of that declaration PASSes.
+Formal tracker remains **7/10**. AP2 remains NOT MET. Commit E and merge of PR #773
+are **not** authorized by this declaration.

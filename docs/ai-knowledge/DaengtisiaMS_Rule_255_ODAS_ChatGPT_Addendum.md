@@ -38,25 +38,25 @@ a separate Owner authorization.
 
 `ODAS-255-CONSENT-R2-20261220` — APPROVED 20 Desember 2026 (Owner-stated jam 24:01).
 Rule 255 adopted; F-B3-01 option 1; historical authority **UNKNOWN** (not VERIFIED).
-`ODAS-255-CANONICAL-PUBLICATION-R2` — APPROVED 20/12/2026 23:19.
-Standalone governance PR against CG-01 authorized; merge of **that** PR is
-conditional on mandatory checks and independent delta verification.
-OD-PVC-2 remains OPEN. AP2 remains NOT MET.
+`ODAS-255-CANONICAL-PUBLICATION-R2` — APPROVED 20/12/2026 23:19; Rule 255
+effective on CG-01 `54e4cf99c67d5a834d06d4ca922e7a66111603f3` (PR #775 MERGED).
+`OD-PVC-2-SECTION-1.5-R2` — APPROVED 21/12/2026 03:45. Formal 68kv §1.5
+wording declaration **RECORDED**. Independent bind-check of that filled
+declaration is still required before OD-PVC-2 closes.
+F-B3-01 remains **UNKNOWN** option 1 (not VERIFIED).
+OD-PVC-2 remains OPEN. AP2 remains NOT MET. Tracker remains 7/10.
 No deploy, activation, Commit E, or merge of PR #773 / #774.
-H7H BINDING_PASS on stacked PR #774 is reused for policy content; it does not
-self-certify the new CG-01 SHA. Do not merge PR #774 into the Consent branch.
 
-Historical stacked identities (not canonical effectiveness):
+Historical stacked identities:
 
 - Overlay commits `710673ae4bcb9a2a2023df4bf556e6786429d661` and `f1314969ee6cf4ed3e933817717f0a88aab591c2`
 - PR https://github.com/makemesick91-code/new_lab_app/pull/774 (DRAFT, DO NOT MERGE)
 - Commit D / PR #773 `c22bf52a332288f35d52f2a9785b9c9a12742bb6` frozen
 
-Canonical CG-01 candidate identities (not yet repository-wide effective until merge):
+Canonical Rule 255:
 
-- Base `55627865a130beba24384654f70a7fe2100eae1b`
-- Head `fd6a1e9a2627c57cef49b1874373e81a74864b8b`
-- PR https://github.com/makemesick91-code/new_lab_app/pull/775
+- CG-01 HEAD at Rule 255 adoption `54e4cf99c67d5a834d06d4ca922e7a66111603f3`
+- PR https://github.com/makemesick91-code/new_lab_app/pull/775 MERGED
 
 Do not ask again for non-Owner administrative signatures or wet internal approvals
 covered by this authorization.
