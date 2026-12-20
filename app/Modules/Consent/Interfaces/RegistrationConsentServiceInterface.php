@@ -47,4 +47,11 @@ interface RegistrationConsentServiceInterface
 
     /** Policy-checked PNG bytes of the signature, or null. */
     public function signaturePng(RmeRegistrationConsent $consent, User $viewer): ?string;
+
+    /**
+     * Evidence integrity of a stored consent (68jm §3). Returns one of the
+     * RmeRegistrationConsentService EVIDENCE_* codes. Authorization is decided
+     * separately; this method never grants access.
+     */
+    public function verifyEvidence(RmeRegistrationConsent $consent): string;
 }

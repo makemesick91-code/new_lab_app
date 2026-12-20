@@ -11,6 +11,11 @@
         <x-ui.page-header title="Persetujuan Umum" subtitle="Ditandatangani pasien atau wali sebelum pendaftaran kunjungan.">
             <x-slot:breadcrumb>Rekam Medis Elektronik</x-slot:breadcrumb>
             <x-slot:actions>
+                @if ($template['activatable'])
+                    <x-ui.button variant="secondary" :href="route('rme.registration-consents.print-unsigned', $patient)" data-testid="registration-consent-print-unsigned">
+                        Cetak salinan
+                    </x-ui.button>
+                @endif
                 <x-ui.button variant="secondary" :href="route('rme.visits.create', ['patient_id' => $patient->getKey()])">
                     &larr; Kembali ke Pendaftaran
                 </x-ui.button>
@@ -118,8 +123,11 @@
                         @error('read_confirmed')<p class="text-sm text-danger-700">{{ $message }}</p>@enderror
 
                         <div>
+                            @if (! empty($template['location']))
+                                <p class="mb-2 text-sm text-ink" data-testid="registration-consent-location">{{ $template['location'] }}</p>
+                            @endif
                             <div class="mb-2 flex items-center justify-between">
-                                <span class="text-sm font-semibold text-ink">Tanda tangan pasien / wali</span>
+                                <span class="text-sm font-semibold text-ink">{{ $template['signature_labels']['consenter'] ?? 'Tanda tangan pasien / wali' }}</span>
                                 <x-ui.button type="button" variant="secondary" id="clear-registration-signature" class="min-h-[44px]">Bersihkan</x-ui.button>
                             </div>
                             <canvas id="registration-signature-canvas" width="700" height="220"

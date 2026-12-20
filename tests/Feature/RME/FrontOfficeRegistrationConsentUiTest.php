@@ -72,7 +72,11 @@ function frcuConsent(array $overrides = []): RmeRegistrationConsent
         'patient_id' => test()->patient->id,
         'template_code' => 'PERSETUJUAN_UMUM_SINTETIS',
         'template_version' => 'T-1',
-        'content_snapshot' => ['clauses' => [FakeRegistrationConsentService::SYNTHETIC_PREFIX]],
+        'content_snapshot' => [
+            'title' => FakeRegistrationConsentService::SYNTHETIC_PREFIX.' Judul uji',
+            'version' => 'T-1',
+            'clauses' => [FakeRegistrationConsentService::SYNTHETIC_PREFIX],
+        ],
         'consenter_relationship' => 'wali',
         'consenter_name' => 'Wali Uji Sintetis',
         'consenter_identity_number' => FRCU_SIGNER_NIK,
@@ -104,11 +108,13 @@ function frcuPayload(array $overrides = []): array
 | A — routes, middleware, seeded grants
 */
 
-it('registers the five routes with auth, their permission middleware and constrained keys', function () {
+it('registers the General Consent routes with auth, their permission middleware and constrained keys', function () {
     $expect = [
         'rme.registration-consents.create' => ['GET', 'rme/patients/{patient}/registration-consent/create', 'permission:manage_registration_consents'],
+        'rme.registration-consents.print-unsigned' => ['GET', 'rme/patients/{patient}/registration-consent/print', 'permission:manage_registration_consents'],
         'rme.registration-consents.store' => ['POST', 'rme/patients/{patient}/registration-consent', 'permission:manage_registration_consents'],
         'rme.registration-consents.show' => ['GET', 'rme/registration-consents/{consent}', 'permission:view_registration_consents|manage_registration_consents'],
+        'rme.registration-consents.print' => ['GET', 'rme/registration-consents/{consent}/print', 'permission:manage_registration_consents'],
         'rme.registration-consents.signature' => ['GET', 'rme/registration-consents/{consent}/signature', 'permission:manage_registration_consents'],
         'rme.registration-consents.void' => ['POST', 'rme/registration-consents/{consent}/void', 'permission:void_rme_consents'],
     ];
@@ -165,7 +171,13 @@ it('opens the capture page for each capture role, masked, with an empty canvas a
         ->assertSee('Pasien Uji Sintetis')
         ->assertSee(FRCU_MASKED_NIK)
         ->assertDontSee(FRCU_FULL_NIK)
-        ->assertSee(FakeRegistrationConsentService::SYNTHETIC_PREFIX.' Klausul uji satu.')
+        ->assertSeeInOrder([
+            $this->fake->template['title'],
+            ...$this->fake->template['clauses'],
+            $this->fake->template['declaration'],
+            $this->fake->template['location'],
+            $this->fake->template['signature_labels']['consenter'],
+        ])
         ->assertSee('name="_token"', false)
         ->assertSee('<input type="hidden" name="signature" id="registration-signature-data">', false)
         ->assertSee('name="template_version" value="T-1"', false)
@@ -184,7 +196,10 @@ it('shows "Teks persetujuan belum disetujui" and no submit when the template is 
         ->assertOk()
         ->assertSee('Teks persetujuan belum disetujui')
         ->assertDontSee('id="registration-consent-form"', false)
-        ->assertDontSee('Simpan Persetujuan Umum');
+        ->assertDontSee('Simpan Persetujuan Umum')
+        ->assertDontSee($this->fake->template['signature_labels']['consenter'])
+        ->assertDontSee($this->fake->template['location'])
+        ->assertDontSee(route('rme.registration-consents.print-unsigned', $this->patient), false);
 });
 
 it('redirects the capture page to the valid consent instead of collecting a second signature', function () {
@@ -328,7 +343,9 @@ it('shows the consent masked, in WITA, valid with the register link when the ser
         ->assertDontSee(FRCU_FULL_NIK)
         ->assertDontSee(FRCU_SIGNER_NIK)
         ->assertSee(route('rme.visits.create', ['patient_id' => $this->patient->id]), false)
-        ->assertSee(route('rme.registration-consents.signature', $consent), false);
+        ->assertSee(route('rme.registration-consents.signature', $consent), false)
+        ->assertSee(FakeRegistrationConsentService::SYNTHETIC_PREFIX)
+        ->assertSee(route('rme.registration-consents.print', $consent), false);
 });
 
 it('renders the consent page as kept evidence, never 403 or valid, when the service refuses its live status (review LOW-2)', function () {
@@ -358,6 +375,8 @@ it('lets Kasir and Doctor read the status but never the signature image', functi
         ->assertDontSee(FRCU_SIGNER_NIK);
 
     $this->actingAs($user)->get(route('rme.registration-consents.signature', $consent))->assertForbidden();
+    $this->actingAs($user)->get(route('rme.registration-consents.print', $consent))->assertForbidden();
+    $this->actingAs($user)->get(route('rme.registration-consents.print-unsigned', $this->patient))->assertForbidden();
 })->with(['Kasir', 'Doctor']);
 
 it('answers 404 for the consent of another branch, on the page, the image and the void', function () {
