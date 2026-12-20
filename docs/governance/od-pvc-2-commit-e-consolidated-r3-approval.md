@@ -33,3 +33,7 @@ Evidence references:
 Decision: APPROVED
 Approval provenance: authenticated Owner message in Cursor chat, 2026-12-21 03:59.
 ```
+
+**Execution record (not part of the Owner message):** Commit E
+`4ef4fe643033c65cc0c4f29aa4b89b3c04c00c31` on PR #773. This closure record
+is PR #777 and is not canonically effective until merged to CG-01.

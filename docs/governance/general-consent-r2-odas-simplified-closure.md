@@ -39,8 +39,8 @@ merge PR #774 into the Consent branch. See `docs/governance/rule-255-cg01-equiva
 | 2 | B3-05 / H7G-B3-R1 **wet** co-signatures and initials | SUPERSEDED | do not collect |
 | 3 | Owner digital OD-PVC-2 / 68kv §1.5 citing Commit D identities, H7F B3-02/B3-03/B3-04, and F-B3-01 **UNKNOWN** (option 1) | **ACCEPTED** `OD-PVC-2-SECTION-1.5-R2`; OD-PVC-2 wording **CLOSED** | none — reuse |
 | 4 | Independent verification that the §1.5 record binds D / hashes / no wording change (H7H-style; not a signature hunt) | **SECTION_15_BINDING_PASS** (`7ef1af15…`) | none — reuse |
-| 5 | Documentation-only Commit E (`wording_status` record as required by 68kv §1.4 step 4) | NOT AUTHORIZED | needs Owner after steps 3–4 |
-| 6 | PR #773 merge readiness + post-merge verification | NOT AUTHORIZED | no merge/push this mandate |
+| 5 | Documentation-only Commit E (`wording_status` record as required by 68kv §1.4 step 4) | **PUBLISHED** on PR #773 `4ef4fe643033c65cc0c4f29aa4b89b3c04c00c31` (docs-only; D ancestor preserved). Independent `COMMIT_E_DELTA_*` **pending** | `OD-PVC-2-COMMIT-E-CONSOLIDATED-R3`; implementing session must not self-certify |
+| 6 | PR #773 merge readiness + post-merge verification | **HOLD** | R3 conditional: this closure merged; Commit E independent PASS; required CI on exact E SHA; branch protection |
 | 7 | AP2 digital readiness (below) | NOT MET | evidence collection, not wet signatures |
 | 8 | Formal UAT U1–U13 (rule 221 test identities) | NOT RUN | separate Owner UAT authorization |
 | 9 | Rule 236 release of the merged SHA | NOT AUTHORIZED | Owner cryptographic/local signed release |
