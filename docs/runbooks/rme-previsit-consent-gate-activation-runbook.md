@@ -42,7 +42,7 @@ The owner command offers no return to `INACTIVE`.
 
 | # | Precondition | Evidence |
 |---|---|---|
-| AP-1 | OD-PVC-2 General Consent wording approved by the Owner after Clinic Management → Clinical Lead → IT | Owner decision recorded; shipped template `wording_status=approved`, no draft marker |
+| AP-1 | OD-PVC-2 General Consent wording approved by the Owner (rule 255 digital). Factual clinical/legal reviews are evidence, not extra approvers | Owner DIGITAL OWNER APPROVAL recorded; shipped template `wording_status=approved`, no draft marker |
 | AP-2 | Emergency SOP approved (OD-PVC-5) — see "Emergency SOP — requirements" | Owner/clinical decision recorded |
 | AP-3 | UAT U1–U13 PASS with dedicated, clearly marked test identities (rule 221); NOT RUN is never PASS | UAT record per item |
 | AP-4 | Release with PR-B…PR-D deployed and verified (rule 236 §6g signed approval; `verify <deploy-id>` → `DEPLOY RUNNER OK`) | Deploy id, SHA |
@@ -230,8 +230,8 @@ contents, no screenshots carrying unmasked identity. NOT RUN is never PASS; a WA
 
 ## Emergency SOP — requirements (PENDING; no clinical content here)
 
-The emergency SOP is a clinical and governance document owned by Clinic Management and the Clinical Lead, approved by
-the Owner (OD-PVC-5). Engineering does not write its clinical content. Before activation for real patients it must
+The emergency SOP is a clinical procedure. Clinical Lead may author factual clinical content.
+Internal project approval of the SOP is the Owner under rule 255 (OD-PVC-5). Engineering does not write its clinical content. Before activation for real patients it must
 exist and state, at minimum:
 
 1. **Scope:** what counts as an emergency for this clinic, and who decides that it applies.

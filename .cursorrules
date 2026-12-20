@@ -36,3 +36,5 @@ Follow docs/ai_bootstrap_prompt.md startup procedure.
 - Scope creep into future sprints
 
 See .cursor/rules/ for detailed rule files by concern.
+
+Rule 255 ODAS: .cursor/rules/255-owner-only-digital-approval.mdc and .cursor/rules/daengtisiams-governance.mdc. Owner-only digital internal approval. Do not request non-Owner administrative signatures.

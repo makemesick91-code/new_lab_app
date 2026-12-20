@@ -15,6 +15,8 @@ modules, sprints, phases, workers, agents and development sessions. Enforcement:
 - Rule 107 (Full Suite deferred), 236 (signed release), 250 (isolated restore drill), CG-21 (evidence over claims) and
   CG-22 (owner decisions never inferred) are unaffected: Article 2 makes every safety and authorization rule win.
 - Article 4's "up to three concurrent subagents" is a default, not a limit; independent-review separation is kept.
+- Rule 255 (2026-12-20, ODAS) qualifies TEHE "mandatory signature" blockers: request Owner digital approval or
+  legally required clinical/patient signatures, never non-Owner internal administrative wet signatures.
 
 ---
 

@@ -82,6 +82,14 @@ Before finalizing work:
 - Use Services for business logic.
 - Follow existing module conventions.
 
+
+## Internal project approval (rule 255 ODAS)
+
+- Canonical: `docs/governance/owner-only-digital-approval-and-simplified-governance-policy.md`.
+- The Owner is the sole formal internal project approval authority. Digital only; approval once; evidence first.
+- Do not request non-Owner administrative signatures or physical internal approvals.
+- Does not remove patient/clinical signatures, RBAC, inventory/financial maker-checker, or rules 221/236/252.
+
 ## Deployment security (rule 233)
 
 - Deploy and rollback run only on the production VPS through `scripts/deploy-vps-runner.sh` (CLAUDE.md CG-15).

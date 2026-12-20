@@ -45,7 +45,8 @@ supersedes nothing.
 10. **Owner requests.** Ask only for decisions, approvals, signatures, credentials (secure channel), physical tests,
     external actions or authorized production operations, in the `MANUAL ACTION REQUIRED` format (task id, purpose,
     action, environment, copy-paste text, expected result, risk, required response, blocking scope). Never re-request a
-    valid approval; never hand routine automation to the owner.
+    valid approval; never hand routine automation to the owner. Qualified by rule 255: do not request
+    non-Owner internal administrative co-signatures or wet/printed internal approval forms.
 11. **Handover.** Before a session ends or context resets, preserve active/completed tasks, branch, verified commit or
     tree state, changed files, pending dependencies and approvals, evidence, decisions, blockers and the next action.
 12. **KPI and gate.** Measure against comparable accepted tasks (input/output/cache tokens, cost, duration, retries,

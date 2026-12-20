@@ -15,7 +15,7 @@
 | keeps that true:
 |
 | - the always-loaded instructions stay within budget and keep every critical
-|   global rule (CG-01..CG-24) with the content that makes it a rule;
+|   global rule (CG-01..CG-25) with the content that makes it a rule;
 | - every domain rule file is path-scoped by valid YAML whose globs match real
 |   files (an unparseable or unscoped rule loads into EVERY session, silently
 |   undoing the optimisation; a glob that matches nothing never loads at all);
@@ -155,6 +155,7 @@ function aiCriticalGlobalRules(): array
         'CG-22' => ['owner decision'],
         'CG-23' => ['limit-saver', 'graphify query', 'graphify update .'],
         'CG-24' => ['docs/sprints/', '.cursor/rules/', 'DevflowAiInstructionSystemTest', 'the environment file', '-- never'],
+        'CG-25' => ['rule 255', 'digital', 'co-signatures', 'patient', '221'],
     ];
 }
 
