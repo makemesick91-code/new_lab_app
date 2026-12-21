@@ -2212,7 +2212,7 @@ return [
         // critical variants; declared so it stays enforced.
         'tests/Feature/Deploy/DeployHardenR6PrivilegeVerifyTest.php',
 
-        // R6-C PR-7 (G6-R6C, OD-R6-2 v19 §6.6 path 3, §7.3, §7.4): the host
+        // R6-C PR-7 (G6-R6C, OD-R6-2 v20 §6.6 path 3, §7.3, §7.4): the host
         // scripts HF, HI, CS, CR and RB — root only, a target guard that never
         // takes production for synthetic, plan-by-default, the reload gate, the
         // pinned psql under a cleared environment, exact link restore, RB's

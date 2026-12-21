@@ -1,4 +1,4 @@
-# R6-C PR-7 — host configuration of scripts/r6c/host/*.sh (OD-R6-2 v19 §7).
+# R6-C PR-7 — host configuration of scripts/r6c/host/*.sh (OD-R6-2 v20 §7).
 # PLACEHOLDERS ONLY. The real values live in the restricted evidence pack and
 # on the host (§0.3, §0.5); never commit a filled copy. Read as data
 # (KEY=value per line), never sourced. Every key named here is required by the

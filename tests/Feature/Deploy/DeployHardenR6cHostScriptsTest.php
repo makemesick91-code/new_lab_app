@@ -1,7 +1,7 @@
 <?php
 
 /*
-| R6-C PR-7 (G6-R6C, OD-R6-2 v19 §6.6 path 3, §7.3, §7.4): the host scripts
+| R6-C PR-7 (G6-R6C, OD-R6-2 v20 §6.6 path 3, §7.3, §7.4): the host scripts
 | HF, HI, CS, CR and RB (scripts/r6c/host/).
 |
 | Everything runs as the unprivileged test user in a sandbox: the library's

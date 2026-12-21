@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034 # globals shared between r6c-host-lib.sh and r6c-host-steps.sh
-# R6-C PR-7 — the steps of OD-R6-2 v19 §7.3 (HF1–HF4, HI1–HI4, CS1–CS6,
+# R6-C PR-7 — the steps of OD-R6-2 v20 §7.3 (HF1–HF4, HI1–HI4, CS1–CS6,
 # CR1–CR6) and §6.6 path 3 (RB). Sourced by r6c-host-lib.sh; see its header
-# for the safety contract. Each step is idempotent where v19 lets RB re-run it
+# for the safety contract. Each step is idempotent where v20 lets RB re-run it
 # ("CS1 if the DMS pool file is in <FPM pool dir>", "every drop-in that is
 # missing"): a step whose effect is already in place checks it and changes
 # nothing.

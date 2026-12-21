@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# R6-C PR-7 — OD-R6-2 v19 host step tool 'hi' (steps HI1-HI4).
+# R6-C PR-7 — OD-R6-2 v20 host step tool 'hi' (steps HI1-HI4).
 # Usage: bash r6c-hi.sh <step> --config <host configuration> [--apply]
 #        [--start-recorded-active] [--only <pkg,...>] [--production-window-record <file>]
 # Plans by default; changes the host only with --apply. Root only (rule 235).

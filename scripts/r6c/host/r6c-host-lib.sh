@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034 # globals shared between r6c-host-lib.sh and r6c-host-steps.sh
-# R6-C PR-7 — host scripts HF, HI, CS, CR and RB of OD-R6-2 v19 (§6.6 path 3, §7).
+# R6-C PR-7 — host scripts HF, HI, CS, CR and RB of OD-R6-2 v20 (§6.6 path 3, §7).
 #
-# Authority: G6-R6C (owner-signed 2026-12-11). Spec: OD-R6-2 v19
-# (sha256 fa18a4b738467f0757b9f81cca439df2dab02db3b6fa054154a2086aa3c4674d),
+# Authority: G6-R6C (owner-signed 2026-12-11). Spec: OD-R6-2 v20
+# (sha256 cbb6b14a155b3ca72ada3d99bc36a319759b29dc83afc79cee488872b26c19d0),
 # §6.6 path 3 (RB), §7.1 (manifest), §7.2 (content copies), §7.3 (CS/CR/HF/HI),
 # §7.4 (the reload gate). Every name here is a placeholder: the real values live
 # only in a host configuration file outside this repository (§0.3, §0.5).
@@ -26,7 +26,7 @@
 #     target and the staged hashes, prints the actions and changes nothing;
 #   - starts no service on its own: a CR step whose M-pre state is "active"
 #     prints START_PENDING and starts the unit only with --start-recorded-active
-#     (v19 §7.3 "start it only if M-pre shows it active");
+#     (v20 §7.3 "start it only if M-pre shows it active");
 #   - every psql call names <pg16 bin> by absolute path, through runuser to the
 #     PostgreSQL OS account, under `env -i` (no PG* variable or anything else is
 #     inherited; 67d finding 2) with explicit -h <socket dir> -p <port>;
@@ -47,7 +47,7 @@ _r6c_root_uid() { printf '0'; }
 _r6c_systemd_etc() { printf '%s' '/etc/systemd/system'; }
 _r6c_systemd_run() { printf '%s' '/run/systemd/system'; }
 _r6c_now() { date +%s; }
-# The top of the ancestry check of HF4 (v19: every parent up to /).
+# The top of the ancestry check of HF4 (v20: every parent up to /).
 _r6c_ancestry_stop() { printf '%s' '/'; }
 _r6c_sleep() { sleep "$1"; }
 # The condition of a hold drop-in: a path under /proc can never be created, so
@@ -292,7 +292,7 @@ r6c_sha() { sha256sum -- "$1" | cut -d' ' -f1; }
 # r6c_atomic_write <source> <destination> <uid:gid> <mode>
 # A temporary file in the destination's own directory, written, fsynced, given
 # its owner and mode, then renamed over the destination (no reader ever sees a
-# partial file; v19 HF4).
+# partial file; v20 HF4).
 r6c_atomic_write() {
   local src="$1" dst="$2" owner="$3" mode="$4" tmp
   tmp="$(mktemp -- "$(dirname -- "$dst")/.r6c-tmp.XXXXXX")"
@@ -365,7 +365,7 @@ r6c_write_hold_dropin() {
   if [ "${R6C_APPLY:-0}" != 1 ]; then printf 'PLAN %s: install hold drop-in %s\n' "$R6C_STEP" "$path"; return 0; fi
   mkdir -p -- "$(dirname -- "$path")"
   tmp="$(mktemp)"
-  printf '# R6-C hold (OD-R6-2 v19 §7.3); removed only by its CR step.\n[Unit]\n%s\n' "$(_r6c_hold_condition)" >"$tmp"
+  printf '# R6-C hold (OD-R6-2 v20 §7.3); removed only by its CR step.\n[Unit]\n%s\n' "$(_r6c_hold_condition)" >"$tmp"
   r6c_atomic_write "$tmp" "$path" "$(_r6c_root_uid):$(_r6c_root_uid)" 0644
   rm -f -- "$tmp"
 }
