@@ -1441,6 +1441,10 @@ Route::middleware('auth')->prefix('rme')->name('rme.')->group(function () {
             ->middleware(['permission:manage_registration_consents', 'cache.headers:private;no_store;max_age=0'])
             ->where('patient', DatabaseRouteKey::PATTERN)
             ->name('registration-consents.create');
+        Route::get('patients/{patient}/registration-consent/print', [RmeRegistrationConsentController::class, 'printUnsigned'])
+            ->middleware(['permission:manage_registration_consents', 'cache.headers:private;no_store;max_age=0'])
+            ->where('patient', DatabaseRouteKey::PATTERN)
+            ->name('registration-consents.print-unsigned');
         Route::post('patients/{patient}/registration-consent', [RmeRegistrationConsentController::class, 'store'])
             ->middleware('permission:manage_registration_consents')
             ->where('patient', DatabaseRouteKey::PATTERN)
@@ -1448,6 +1452,9 @@ Route::middleware('auth')->prefix('rme')->name('rme.')->group(function () {
         Route::get('registration-consents/{consent}', [RmeRegistrationConsentController::class, 'show'])
             ->middleware(['permission:view_registration_consents|manage_registration_consents', 'cache.headers:private;no_store;max_age=0'])
             ->name('registration-consents.show');
+        Route::get('registration-consents/{consent}/print', [RmeRegistrationConsentController::class, 'print'])
+            ->middleware(['permission:manage_registration_consents', 'cache.headers:private;no_store;max_age=0'])
+            ->name('registration-consents.print');
         Route::get('registration-consents/{consent}/signature', [RmeRegistrationConsentController::class, 'signature'])
             ->middleware('permission:manage_registration_consents')
             ->name('registration-consents.signature');

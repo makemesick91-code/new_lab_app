@@ -1725,6 +1725,7 @@ return [
         'tests/Feature/Foundation/FoundationGovernancePrevisitConsentGateServiceTest.php',
         'tests/Feature/Foundation/FoundationGovernancePrevisitConsentGateRegistrationTest.php',
         'tests/Feature/Foundation/FoundationGovernancePrevisitConsentGateCommandsTest.php',
+        'tests/Feature/Foundation/FoundationGovernancePersetujuanUmumClauseHashPinTest.php',
 
         // CICD-COMPOSER-CACHE-RELEASE-GATES-1 — every GitHub-hosted job that
         // runs `composer install` restores Composer's download cache first, keyed
@@ -2211,6 +2212,12 @@ return [
         // login before any check. Selected by the `DeployHarden` token in BOTH
         // critical variants; declared so it stays enforced.
         'tests/Feature/Deploy/DeployHardenR6PrivilegeVerifyTest.php',
+
+        // DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C), OD-R6-2 v19 §6.5: lint L, the
+        // allowlist over F, T, F-held and T-held, with a negative test for every
+        // rejected form and the positive R6-B3 / narrowing-row tests (A3 item 1).
+        // Selected by the `DeployHarden` token; declared so it stays enforced.
+        'tests/Feature/Deploy/DeployHardenR6cLintLTest.php',
 
         // R6-C PR-7 (G6-R6C, OD-R6-2 v20 §6.6 path 3, §7.3, §7.4): the host
         // scripts HF, HI, CS, CR and RB — root only, a target guard that never

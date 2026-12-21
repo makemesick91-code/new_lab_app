@@ -1,7 +1,7 @@
 ---
 kb_status: current
 kb_verified_against: fd517f34
-kb_updated: 2026-12-06
+kb_updated: 2026-12-19
 ---
 
 # RME-PREVISIT-CONSENT-GATE-1 — Pre-visit General Consent gate
@@ -15,7 +15,7 @@ kb_updated: 2026-12-06
 |---|---|
 | Sprint id | `RME-PREVISIT-CONSENT-GATE-1` (SPN4 blocker **C-2**, acceptance criterion **AT-9**) |
 | Priority | P0 CRITICAL; mandatory before the SPN4 pilot |
-| Status | **OPEN — 2/10.** Requirements accepted and architecture approved (declared). Nothing merged, deployed or activated |
+| Status | **OPEN — 2/10 at drafting (2026-12-06).** Requirements accepted and architecture approved (declared). Later record: **7/10** (§12, tracker reconciliation); not activated |
 | Manifest | `.sprint/current.yml` unchanged (`DMS-SPN4-READY-PILOT-1`, SECURITY_FIX); C-2 is one of its blockers |
 | Base at drafting | `fd517f34fd88a712c6ebb2d1e6bf7077ad76d53b` (= production at drafting) |
 | Durable rule | `.cursor/rules/252-rme-previsit-general-consent-gate.mdc` |
@@ -67,10 +67,10 @@ switch change, production UAT, activation.
 | Id | Subject | Status |
 |---|---|---|
 | OD-PVC-1 | Validity P1: one fresh consent per visit, same WITA day, same branch, one visit, unused lapses at day end | APPROVED |
-| OD-PVC-2 | General Consent wording | **OPEN.** Clinic Management supplies the official document → Clinical Lead reviews → IT digitises the approved text → Owner approves the final version. Target **2026-12-07** (subject to management confirmation). Blocks activation, not implementation |
+| OD-PVC-2 | General Consent wording | **CLOSED** 21/12/2026 (wording only). `OD-PVC-2-SECTION-1.5-R2` ACCEPTED; independent `SECTION_15_BINDING_PASS`; canonical declaration merge `51cb933d…` (#776). Binds DGI-PU-2026-12-17-R2, Commit D `c22bf52a…`, config `9aca558f…`, clause `437dbf0e…`, B3-02/03/04 ACCEPTED, F-B3-01 **UNKNOWN** option 1. Does not activate, close AP2, or merge PR #773. Tracker stays **7/10**. AR-1/AR-2/AR-5 remain historical registered packs |
 | OD-PVC-3 | Rules 241 §0 and 109 §2a stay for the PTM (clarify, not supersede); M1.1–M1.3 not reopened | APPROVED |
 | OD-PVC-4 | Guardian `wali`; under 18 may not sign `self`; missing DOB fails closed | APPROVED |
-| OD-PVC-5 | Emergency: no system bypass; emergency SOP is a separate clinical decision | APPROVED; **SOP PENDING** (needed before activation) |
+| OD-PVC-5 | Emergency: no system bypass; emergency SOP is a separate clinical decision | APPROVED; SOP **CONDITIONALLY APPROVED 2026-12-19, not effective**; **AP-2 NOT MET** (§12, AR-6) |
 | OD-PVC-6 | Consent of a cancelled visit stays consumed | APPROVED |
 | OD-PVC-7 | Activation only with no `registered`/`waiting` visit; history never backfilled (amended by safeguard A) | APPROVED |
 | OD-PVC-8 | SATUSEHAT synthetic rehearsal refused in production (PR-A) | APPROVED |
@@ -131,6 +131,12 @@ The planned tokens `RmeRegistrationConsent` / `PrevisitConsent` are not used.
 | 10 | Owner acceptance | OPEN | — |
 
 **Progress: 2/10.** Steps 1–2 rest on a declared approval whose physical signature was not inspected.
+
+**Tracker reconciliation (2026-12-19; no new milestone).** The table above is the drafting-time state and is kept
+unchanged as history. The later owner-pack closure record of release `dms-pvc-be-bfc99abb-r1` (68nx, deploy
+`20261207-095107`, `DEPLOY RUNNER OK`, gate shipped inactive: flag OFF, switch `INACTIVE`, `CONSISTENT_OFF`) records
+steps 3–7 as done and the tracker at **7/10**. That is the current recorded figure; this record adds no step.
+Remaining: 8 authorised UAT, 9 activation, 10 Owner acceptance. A GO tag for that release was not verified here.
 
 ## 6. UAT acceptance criteria
 
@@ -257,7 +263,7 @@ WITA day; enforced in the service and the database; tested on PostgreSQL 16; act
 ## 10. Holds
 
 Production `fd517f34`. Flag `rme.previsit_consent_gate` exists only in local code (default OFF), not on production.
-Database enforcement exists only in local code (switch row absent = `INACTIVE`), not on production. General Consent wording PENDING (OD-PVC-2). Emergency SOP PENDING. M4.4 DEPLOYED,
+Database enforcement exists only in local code (switch row absent = `INACTIVE`), not on production. General Consent wording PENDING (OD-PVC-2). Emergency SOP PENDING (2026-12-19: conditionally approved, not effective; §12). M4.4 DEPLOYED,
 INACTIVE. R6-C2 / R6-D BLOCKED. Full Suite DEFERRED. BC/DR 0/8. **SPN4 Pilot NO-GO.**
 
 ## 11. Progress report (rule 251)
@@ -286,3 +292,90 @@ wording; emergency SOP; R6-D (for the database layer to be more than a bug guard
 responsibility chain; emergency SOP commissioning; merge decision on PR #750. Additional expenditure: none.
 Production deployment status: nothing deployed for this sprint. Deadline (rule 251 §8, 2026-12-06 23:59 WITA):
 **BLOCKED** for activation — the wording target (2026-12-07) is after it. Earliest defensible completion date: UNKNOWN.
+
+## 12. Approval register and Canonical Snapshot Only (STEP 02H.4A–02H.4B; roles only)
+
+Recorded from the private evidence of STEP 02H.4A and the owner-pack registration record 68v4 (STEP 02H.4B), cited by
+step, pack number and digest; the repository never holds the signed files, names or host paths. A visual signature
+is not an authenticated identity: all four signed documents (AR-1, AR-2, AR-5, AR-6) are image-only scans with no
+cryptographic signature; AR-1 carries no handwritten dates; authority is as declared by the signing roles.
+
+| Ref | Item | Digest (SHA-256) | Status |
+|---|---|---|---|
+| AR-1 | R1: signed DGI-CONSENT-2026-12-17 Revisi 1 package (23 one-page forms, FORM 01–23; a substitute consolidation package, **not** the 68rp F1–F7 print) | `6a1587366c7e287f2af883b3894247d41b207cb630da677636b35552632b65ba` | **Registered** (pack 68v4, 68s8 §2(d) applied by mapping; per-form extracts hashed separately from the original file). Every form signed by its roles; **no handwritten dates** (identity and time deferred to a register not present). Mapping: F1 → Forms 02–03 (source text, version `DGI-PU-2026-12-17-R1`, reference hash `3006d2e3…`; handover date not recorded); F2 → Form 04 and F3 → Form 05 (conditional reviews; reconciliation with the canonical C1–C9 / L1–L7 outstanding); F4 → Forms 10–12; F5 → Form 14; F6 → none (optional); F7 → Form 18 is an approval **in principle** with commit and clause hash "not yet available", **not accepted as the §1.5 declaration** |
+| AR-2 | R2: signed addendum to the Persetujuan Umum text (1 page) | `1f564f608aa30e2a6a4b4885bd0657cb1c0c7d80d377f4361ae9fe9c4e4faf89` | **Registered** (pack 68v4). Signed 2026-12-18 19:26 WITA by Clinic Management, Clinical Lead, legal reviewer, Owner and IT. Adds location Makassar; clauses 1–6 numbered, clause 7 kept as the separate declaration; proposed version `DGI-PU-2026-12-17-R2`; corrects R1 Form 22 to AM-1 (never back to `INACTIVE`). States it is not OD-PVC-2 final and wording stays pending |
+| AR-3 | R1 seven-clause source reference | `3006d2e3cd798c92d6f4b83e65c1ef447a200f6d72161396d8b6a2897c9db54e` | Reference input |
+| AR-4 | R2 comparator source text (input to `compare-persetujuan-umum.php`); registered as the received-wording transcription `od-pvc-2-wording-received-20261219.txt` (byte-identical; text supported by AR-1 Form 02 and AR-2 §A) | `32f7b7c739ace390bb20f39b68fa8b30b76558170eb0cb5ffd7898e98dba633b` | `VERBATIM_MATCH` (exit 0, 10/10 elements) against candidate config `237a0d21…` (`DGI-PU-2026-12-17-R2`, `pending`). Comparator input hash only: it is **not** the canonical clause hash of 68kv §1.4 step 5 and not a commit binding |
+| AR-5 | OD-PVC-2 conditional approval package (STEP 02H.2 rev.1, 4 pages) | `9542e158bd1889a6b83b457a0a13a5cdd898823984ef58d096df899c94e5fb7e` | Signed 2026-12-19 14:41 WITA by Clinic Management, Clinical Lead, legal reviewer, IT and Owner. **CONDITIONAL, not effective.** Does not replace the 68kv §1.5 declaration. OD-PVC-2 stays OPEN |
+| AR-6 | Emergency SOP (OD-PVC-5 / AP-2, STEP 02H.3 rev.1, 4 pages) | `d625f0624334cc21feca9c3898904d01d264259db68a303e84776f226482d8ca` | Signed 2026-12-19 14:35 WITA by Clinical Lead, Clinic Management and Owner (legal check: recommended, not present). **CONDITIONAL, not effective.** AP-2 NOT MET until the page-3 effectiveness evidence is recorded |
+| AR-7 | Canonical Snapshot Only (IR-V3-06) | — | Owner decision, declared 2026-12-19 (STEP 02H.1A) and reaffirmed in AR-5. Recorded below |
+| AR-8 | Candidate V3.3 independent engineering acceptance (STEP 02H.1C) | candidate `6d3b9ce3…98cc8`; review `ed563f13…0654` | ADEQUATE; IR-V3-01…06 CLOSED in engineering scope; 1230 tests / 5069 assertions accepted. Review-only candidate: not committed, merged or deployed |
+| AR-9 | Non-blocking advisories R7-OBS-1…5 | review `ed563f13…0654` | OPEN (advisory): consenter-label check stricter than capture validation; diagnostic text cites a missing signature for a non-canonical snapshot; no age-below-18 integer case; test argv and exit codes not recorded; first failed PostgreSQL attempt's console output not kept |
+
+**Canonical Snapshot Only (Owner, 2026-12-19).** A stored General Consent prints as a valid signed clinical copy only
+when all hold: existing authorization and branch scope; `verifyEvidence` = `EVIDENCE_OK`; structurally readable
+historical wording; a canonical snapshot (`wording_status` exactly `approved` and every field the canonical writer
+stores: non-blank `code`, `version`, `title`, `declaration`, non-empty string clauses, `signature_labels.consenter`,
+`location` key present with a string or null value, integer `minimum_signer_age` ≥ 18); and retrieved signature bytes
+that match `signature_sha256`. No version allowlist. Any other authorized request renders a diagnostic page with no
+signature image, no signed-copy banner and no print control. Historical rows, hashes, signatures and audit records are
+never rewritten. The decision is subordinate to the canonical contracts (68jm §4.1 template contract; the writer and
+`templateRefusal()`): a conflicting canonical source reopens IR-V3-06.
+
+**Decision status after this record:** OD-PVC-2 **OPEN**, conditional package AR-5 recorded. Final approval needs the
+68kv §1.5 declaration (version, digitisation commit, canonical clause SHA-256, handover / clinical review / legal review
+dates, role that confirmed "identical") recorded in the same pull request that sets `wording_status` to `approved`
+(68kv §1.4 step 4). OD-PVC-5 APPROVED; emergency SOP **CONDITIONALLY APPROVED, not effective**; AP-2 **NOT MET**.
+
+**W1–W4: two different sets.** The canonical W1–W4 are UAT wording checks (owner pack 68s8 §2(b), accepted by Owner
+decision 68sd C2): W1 comparator on the received text against the release-branch config (exit 0, `VERBATIM_MATCH`,
+with commit SHA); W2 capture page before approval shows the not-approved state; W3 after approval (non-production)
+the capture page shows the approved text exactly; W4 a test consent opened as U12 stores the approved version and shows
+its hash. All four are **NOT RUN** (W1 has an engineering analogue on the candidate config only). The W1–W4 used in the
+candidate handover and in AR-1 Form 17 / AR-5 (identity, fidelity, rendering, release integrity) are a review
+workstream, **not** the canonical UAT checks; AR-1 Form 17 itself requires reconciliation with 68s8.
+
+**Foundation-lock scope.** This sprint executes under the Foundation-First lock only because it is SPN4 blocker C-2 of
+the `DMS-SPN4-READY-PILOT-1` manifest, classified SECURITY_FIX (an allowed category before FOUNDATION GO). The
+classification covers this sprint's scope only; it is not an exception for any other workstream, and FOUNDATION GO is
+not reached.
+
+Not approved by these records: `wording_status` change, merge, release, deploy, `workflow_dispatch`, Full Suite,
+production UAT, flag or switch change, activation, R6-D.
+
+## 13. Rule 255 ODAS addendum (2026-12-20)
+
+Internal project approval is Owner-only and digital
+(`docs/governance/owner-only-digital-approval-and-simplified-governance-policy.md`).
+H7G wet-signature collection is **not** continued. Simplified closure:
+`docs/governance/general-consent-r2-odas-simplified-closure.md`.
+This addendum does **not** raise the 7/10 tracker, close OD-PVC-2, merge PR #773,
+deploy, or activate. Patient General Consent signatures and PTM countersignature
+are unchanged. AP2 remains NOT MET on substantive evidence (emergency contacts,
+Rule 221 simulations, competency coverage), not on missing Kepala Cabang wet signatures.
+
+**Recorded 2026-12-20:** Owner DIGITAL OWNER APPROVAL `ODAS-255-CONSENT-R2-20261220` (APPROVED).
+Rule 255 adopted. F-B3-01 option 1, historical authority **UNKNOWN** (not VERIFIED).
+OD-PVC-2 remains **OPEN**. Formal tracker remains **7/10**. AP2 remains NOT MET.
+
+**Recorded 2026-12-20 23:19:** `ODAS-255-CANONICAL-PUBLICATION-R2` (APPROVED).
+Standalone CG-01 republication of Rule 255 is authorized. PR #774 is historical
+and must not merge into the Consent branch. PR #773 remains at Commit D.
+Canonical effectiveness requires the new CG-01 PR to merge; this sprint note
+does not declare it.
+
+## 14. 68kv §1.5 declaration record (2026-12-21)
+
+Owner DIGITAL OWNER APPROVAL `OD-PVC-2-SECTION-1.5-R2` (APPROVED, 21/12/2026 03:45).
+Canonical record: `docs/governance/od-pvc-2-section-15-r2-declaration.md`.
+Independent packet: `docs/governance/h7h-section-15-independent-review-packet.md`.
+
+OD-PVC-2 wording is **CLOSED** after `SECTION_15_BINDING_PASS` and merge of PR #776
+(`51cb933d…`). Formal tracker remains **7/10**. AP2 remains NOT MET.
+
+## 15. OD-PVC-2 wording closure (2026-12-21)
+
+Owner DIGITAL OWNER APPROVAL `OD-PVC-2-COMMIT-E-CONSOLIDATED-R3` (APPROVED, 21/12/2026 03:59)
+authorized merge of #776, canonical recording of `SECTION_15_BINDING_PASS`, and wording
+closure. Commit E and merge of PR #773 remain separately gated by that same approval's
+conditions (CI, independent Commit E verification). This sprint note does not activate.

@@ -44,6 +44,15 @@ final class FakeRegistrationConsentPolicy
         return $this->inBranch($user, $consent->getAttribute('branch_id')) ? Response::allow() : Response::denyAsNotFound();
     }
 
+    public function print(User $user, RmeRegistrationConsent $consent): Response
+    {
+        if (! $user->can('manage_registration_consents')) {
+            return Response::deny();
+        }
+
+        return $this->inBranch($user, $consent->getAttribute('branch_id')) ? Response::allow() : Response::denyAsNotFound();
+    }
+
     public function void(User $user, RmeRegistrationConsent $consent): Response
     {
         if (! $user->can('void_rme_consents')) {

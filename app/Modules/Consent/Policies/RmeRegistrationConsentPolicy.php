@@ -20,6 +20,10 @@ use Illuminate\Auth\Access\Response;
  * - status / document: `view_registration_consents` or the capture permission;
  * - signature image: the capture or the void permission only (never Kasir or
  *   Doctor, who see the status only);
+ * - print: the capture permission only. Document-view permission is not print
+ *   permission (OD-PVC-12 names view, not print). Kasir and Doctor therefore
+ *   read the document on screen and never receive a print response. SOP step 5
+ *   ("salinan cetak bila diminta") is a capture-role act;
  * - void: `void_rme_consents` (supervised), unvoided.
  *
  * Every record ability is scoped to the consent's branch (RmeWorkingBranchScope)
@@ -72,6 +76,19 @@ class RmeRegistrationConsentPolicy
     {
         if (! $user->can(RmeRegistrationConsentService::PERMISSION_MANAGE)
             && ! $user->can(RmeRegistrationConsentService::VOID_PERMISSION)) {
+            return false;
+        }
+
+        return $this->withinBranch($user, $consent) ? true : Response::denyAsNotFound();
+    }
+
+    /**
+     * Print a stored General Consent. Capture permission only: view permission
+     * is not inferred as print permission. Scope failures answer 404.
+     */
+    public function print(User $user, RmeRegistrationConsent $consent): Response|bool
+    {
+        if (! $user->can(RmeRegistrationConsentService::PERMISSION_MANAGE)) {
             return false;
         }
 

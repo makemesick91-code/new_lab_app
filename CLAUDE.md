@@ -187,10 +187,7 @@ after you open a file it covers. When you plan work in a domain before opening a
   use `graphify query "<question>"`, `graphify path "<A>" "<B>"` or `graphify explain "<concept>"` before raw reads;
   read `graphify-out/GRAPH_REPORT.md` only for broad architecture review; run `graphify update .` after code changes.
   Check the toolchain with `bash scripts/dev/toolchain-readiness-check.sh` (rule 234); a missing tool's step is NOT RUN.
-- **CG-23a Token-efficient hybrid execution (rule 254, `docs/governance/token-efficient-hybrid-execution-policy.md`).**
-  Parallel independent work, sequential shared-critical work, scoped workers with compact task packets, audit once and
-  reuse valid evidence, deterministic automation, compact output, delta-only interim reports (rule 251 still closes
-  every completion). Never overrides safety, testing or authorization.
+- **CG-23a Token-efficient hybrid execution (rule 254, `docs/governance/token-efficient-hybrid-execution-policy.md`).** Parallel independent work, sequential shared-critical work, scoped workers, evidence reuse, delta-only interim reports. Never overrides safety, testing or authorization.
 - **CG-24 Do not grow this file.** A sprint closure record goes to `docs/sprints/<sprint-id>.md` (the
   `sprint-doc-writer` skill). A durable rule goes to `.cursor/rules/NNN-*.mdc`, plus one line in the matching
   `.claude/rules/<domain>.md`. The GO tag itself is the release record. Edit this file only when a
@@ -198,3 +195,4 @@ after you open a file it covers. When you plan work in a domain before opening a
   presence of every rule above. Two scanners fail CI on doc text: never write the literal environment-file name in
   rule or governance text (write "the environment file"), and a runbook line that names a forbidden command must
   carry this repository's `-- never` marker (`tests/Feature/Deploy/ProductionShellCommandGuardTest.php`).
+- **CG-25 Owner-only digital internal approval (rule 255, `docs/governance/owner-only-digital-approval-and-simplified-governance-policy.md`).** The Owner is the sole formal internal project approval authority. Approvals are digital, once, evidence-first. Non-Owner staff provide attributable evidence, not co-signatures. Does not remove legally required patient or clinical signatures, application RBAC, inventory or financial maker-checker, or rules 221/236/252.

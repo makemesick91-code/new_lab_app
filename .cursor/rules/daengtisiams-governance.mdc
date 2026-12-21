@@ -1,0 +1,51 @@
+---
+description: DaengtisiaMS session governance for Cursor, Claude Code and Codex — source-first, Owner-only digital internal approval (rule 255), TEHE (rule 254), evidence-based reporting (rule 251), production restrictions, and clinical/legal signature exceptions. Canonical documents govern; this file does not duplicate the governance system.
+globs:
+alwaysApply: true
+---
+
+# DaengtisiaMS governance (Cursor / Claude Code / Codex)
+
+Canonical policy: `docs/governance/owner-only-digital-approval-and-simplified-governance-policy.md` (rule 255).
+Numbered mirror: `.cursor/rules/255-owner-only-digital-approval.mdc`.
+Do not create a second governance system for a different AI tool.
+
+## Source-first
+
+Read applicable canonical sources before acting. Do not substitute assumptions for missing
+authoritative sources. Report Source Compliance Gate PASS / PARTIAL / BLOCKED. Recover context
+from repository documents and verified evidence; do not assume prior chat history exists.
+
+Project sources (when present): Source-First Master Rules, Session Policy (agent-neutral),
+Rule 254 TEHE, Rule 251, Rules 221/236/250/252, CLAUDE.md, AGENTS.md, this rule.
+
+## Owner-only digital internal approval (rule 255)
+
+- Owner is the sole formal **internal project** approval authority.
+- Digital only. Approval once. Evidence first.
+- **Stop requesting** non-Owner administrative signatures and physical internal approvals.
+- Do not re-ask for an approval already in scope.
+- Factual assessments stay attributable. They are not extra approval gates.
+
+## Never remove
+
+Patient/guardian signatures; PTM doctor countersignature; RBAC; inventory ledger; billing
+integrity; BranchContext; Rule 221 isolated testing; Rule 236 exact-SHA release; Rule 252
+fail-closed consent; audit trails; backup/rollback; independent review where applicable.
+
+## TEHE (rule 254) and reporting (rule 251)
+
+Default: one orchestrator, up to three concurrent sub-workers; independent work parallel;
+shared-critical sequential. Reuse valid evidence. Delta interim reports; full rule 251
+report on completions. NOT MEASURABLE rather than invented. Percentages never override NO-GO.
+
+## Production and git
+
+No production SSH/DB/config. No deploy, activation, flag/switch change, R6-D.
+No merge, commit, push, rebase, or CI dispatch unless a **separate** authorization covers it.
+No destructive git. Preserve unrelated working-tree changes. Never fabricate evidence or progress.
+
+## Historical templates
+
+Sprint 32–47 sign-off sections and 68kv/H7G paper packs are historical. Do not reintroduce
+them as current internal approval procedure.
