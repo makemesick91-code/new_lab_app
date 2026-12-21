@@ -20,6 +20,8 @@ declare(strict_types=1);
 | files) without the application.
 */
 
+require_once __DIR__.'/R6cAssertionBodies.php';
+
 final class R6cLintL
 {
     public const VARIANTS = ['F', 'T', 'F-held', 'T-held'];
@@ -869,10 +871,18 @@ final class R6cLintL
             return null;
         }
         $body = $m[3];
-        $hash = self::doBodyHash($statement) ?? '';
-        foreach ($this->context['assertion_bodies'] as $kind => $hashes) {
-            if (in_array($hash, $hashes, true)) {
-                $problem = self::doBodyProblem($body);
+        try {
+            $expected = $this->reconstructedBodies();
+        } catch (InvalidArgumentException) {
+            if ($report) {
+                $this->fail($n, 'row 4', 'the DO body is not the reconstructed assertion instantiation');
+            }
+
+            return null;
+        }
+        foreach ($expected as $kind => $bodies) {
+            if (in_array($body, $bodies, true)) {
+                $problem = self::doBodyProblem($body, $kind !== 't2_guard');
                 if ($problem !== null) {
                     if ($report) {
                         $this->fail($n, 'row 4', 'a pinned DO body '.$problem);
@@ -885,10 +895,34 @@ final class R6cLintL
             }
         }
         if ($report) {
-            $this->fail($n, 'row 4', 'the DO body is not in the reviewed set (sha256 not pinned)');
+            $this->fail($n, 'row 4', 'the DO body is not the reconstructed assertion instantiation');
         }
 
         return null;
+    }
+
+    /**
+     * Expected DO bodies reconstructed from the committed templates, digest body
+     * and approved bindings. Caller-supplied hashes are not authority.
+     *
+     * @return array{precondition: list<string>, postcondition: list<string>, t2_guard: list<string>}
+     */
+    private function reconstructedBodies(): array
+    {
+        $pre = (string) ($this->context['expected_dcat']['precondition'] ?? '');
+        $post = (string) ($this->context['expected_dcat']['postcondition'] ?? '');
+        $guards = [];
+        foreach ((array) ($this->context['t2_guard_roles'] ?? []) as $role) {
+            if (is_string($role)) {
+                $guards[] = R6cAssertionBodies::t2Guard($role);
+            }
+        }
+
+        return [
+            'precondition' => [R6cAssertionBodies::precondition($pre)],
+            'postcondition' => [R6cAssertionBodies::postcondition($post)],
+            't2_guard' => array_values(array_unique($guards)),
+        ];
     }
 
     /** The sha256 of a DO statement's body, or null when it is not a DO $tag$ … $tag$ block. */
@@ -902,7 +936,7 @@ final class R6cLintL
     }
 
     /** Defence in depth: a reviewed body still may not carry a writing or dynamic word. */
-    private static function doBodyProblem(string $body): ?string
+    private static function doBodyProblem(string $body, bool $allowSetConfig = false): ?string
     {
         if (str_contains($body, '\\')) {
             return 'carries a backslash';
@@ -910,6 +944,9 @@ final class R6cLintL
         $code = preg_replace("/'(?:[^']|'')*'/", "''", $body) ?? '';
         $code = preg_replace('/--[^\n]*/', '', $code) ?? '';
         foreach (self::DO_BODY_FORBIDDEN as $word) {
+            if ($allowSetConfig && $word === 'SET_CONFIG') {
+                continue;
+            }
             if (preg_match('/(?<![A-Za-z0-9_])'.$word.'(?![A-Za-z0-9_])/i', $code) === 1) {
                 return 'uses a forbidden word';
             }
@@ -1083,6 +1120,12 @@ final class R6cLintL
         }
         if (! is_string($c['application_database'] ?? null)) {
             $problems[] = 'application_database missing';
+        }
+        foreach (['precondition', 'postcondition'] as $kind) {
+            $hash = $c['expected_dcat'][$kind] ?? null;
+            if (! is_string($hash) || preg_match('/\A[0-9a-f]{64}\z/', $hash) !== 1) {
+                $problems[] = "expected_dcat.{$kind} must be a sha256 value";
+            }
         }
         foreach (['precondition', 'postcondition', 't2_guard'] as $kind) {
             $hashes = $c['assertion_bodies'][$kind] ?? null;

@@ -1,0 +1,3 @@
+eb6e432574c42318d2564717e94dc9cd6702b22c6b85a4af7c6ce713838b0871  precondition.template.sql
+35ef365484427940b1b6ffd134eb3dfd39851d03838e23cc413f74ebd68fb10f  postcondition.template.sql
+acad3983bf206e5b8d6e645409e3397ed6f828a409ef03b8c73addad03ee9988  t2-guard.template.sql

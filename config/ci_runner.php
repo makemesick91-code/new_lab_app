@@ -2236,6 +2236,11 @@ return [
         // token; declared so it stays enforced.
         'tests/Feature/Deploy/DeployHardenR6cDigestPackTest.php',
 
+        // DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C), OD-R6-2 v20 §6.2 / §6.4 / §6.5
+        // row 4: pinned D-cat precondition/postcondition bodies and T2 guards.
+        // Selected by the `DeployHarden` token; declared so it stays enforced.
+        'tests/Feature/Deploy/DeployHardenR6cAssertionBodiesTest.php',
+
         // DMS-BK2-BACKUP-RELIABILITY-WSL2-RECOVERY-1 (rule 230): the BK-2
         // workstation contract the deploy preflight relies on (HDD identity
         // states, result semantics that never claim the off-server copy from

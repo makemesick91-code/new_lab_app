@@ -17,15 +17,25 @@ use App\Support\Database\RuntimeGrantPlan;
 use App\Support\Database\RuntimePrivilegeClass;
 
 require_once __DIR__.'/../../../scripts/r6c/lib/R6cLintL.php';
+require_once __DIR__.'/../../../scripts/r6c/lib/R6cAssertionBodies.php';
 
-const R6CL_PRE = "\nBEGIN\n  IF pg_catalog.current_setting('transaction_read_only') <> 'on' THEN RAISE EXCEPTION 'precondition'; END IF;\nEND\n";
-const R6CL_POST = "\nBEGIN\n  IF pg_catalog.current_setting('transaction_read_only') <> 'on' THEN RAISE EXCEPTION 'postcondition'; END IF;\nEND\n";
-const R6CL_GUARD = "\nBEGIN\n  IF EXISTS (SELECT 1 FROM pg_catalog.pg_shdepend d WHERE d.refobjid = 0) THEN RAISE EXCEPTION 'guard'; END IF;\nEND\n";
+const R6CL_PRE_HASH = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const R6CL_POST_HASH = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+function r6clPre(): string
+{
+    return R6cAssertionBodies::precondition(R6CL_PRE_HASH);
+}
+
+function r6clPost(): string
+{
+    return R6cAssertionBodies::postcondition(R6CL_POST_HASH);
+}
 
 /** The pinned T2 guard body for one role (§6.4: "for that role"; row 12 "its guard"). */
 function r6clGuard(string $role): string
 {
-    return "\nBEGIN\n  IF EXISTS (SELECT 1 FROM pg_catalog.pg_shdepend d WHERE d.refobjid = '{$role}'::pg_catalog.regrole) THEN RAISE EXCEPTION 'guard'; END IF;\nEND\n";
+    return R6cAssertionBodies::t2Guard($role);
 }
 
 /** A synthetic IAR-0 / change-set context. */
@@ -35,14 +45,18 @@ function r6clContext(array $override = []): array
         'schema' => R6cLintL::CONTEXT_SCHEMA,
         'roles' => ['owner' => 'syn_owner', 'runtime' => 'syn_runtime', 'bootstrap_superuser' => 'syn_super', 'migration_login' => 'syn_migrator'],
         'application_database' => 'syn_app',
+        'expected_dcat' => [
+            'precondition' => R6CL_PRE_HASH,
+            'postcondition' => R6CL_POST_HASH,
+        ],
+        // Caller-supplied body hashes are not authority (v20 §6.5 row 4); L reconstructs.
         'assertion_bodies' => [
-            'precondition' => [hash('sha256', R6CL_PRE)],
-            'postcondition' => [hash('sha256', R6CL_POST)],
-            't2_guard' => [hash('sha256', R6CL_GUARD), hash('sha256', r6clGuard('syn_owner')), hash('sha256', r6clGuard('syn_migrator'))],
+            'precondition' => [hash('sha256', r6clPre())],
+            'postcondition' => [hash('sha256', r6clPost())],
+            't2_guard' => [hash('sha256', r6clGuard('syn_owner')), hash('sha256', r6clGuard('syn_migrator'))],
         ],
         // each pinned T2 guard body maps to the one role it guards (L-1)
         't2_guard_roles' => [
-            hash('sha256', R6CL_GUARD) => 'syn_runtime',
             hash('sha256', r6clGuard('syn_owner')) => 'syn_owner',
             hash('sha256', r6clGuard('syn_migrator')) => 'syn_migrator',
         ],
@@ -109,11 +123,11 @@ function r6clFile(array $body, string $variant = 'F'): string
     $lines[] = "SET LOCAL lock_timeout = '5s';";
     $lines[] = "SET LOCAL statement_timeout = '120s';";
     $lines[] = 'SET LOCAL search_path = pg_catalog, pg_temp;';
-    $lines[] = r6clDo(R6CL_PRE);
+    $lines[] = r6clDo(r6clPre());
     foreach ($body as $statement) {
         $lines[] = str_ends_with($statement, ';') ? $statement : $statement.';';
     }
-    $lines[] = r6clDo(R6CL_POST);
+    $lines[] = r6clDo(r6clPost());
     if ($held) {
         $lines[] = 'COMMIT;';
     }
@@ -196,7 +210,7 @@ it('accepts the extracted R6-B3 lines, column-list form included, and rejects th
     expect(r6clLint(r6clFile($extracted), 'F'))->toBe([]);
 
     // Verbatim embedding is refused: the comment, BEGIN/COMMIT, the two SET LOCAL lines and the guard.
-    $verbatim = implode("\n", array_merge(['\\restrict Abc123Key', "SET LOCAL lock_timeout = '5s';", "SET LOCAL statement_timeout = '120s';", 'SET LOCAL search_path = pg_catalog, pg_temp;', r6clDo(R6CL_PRE)], explode("\n", trim($full)), [r6clDo(R6CL_POST)]))."\n";
+    $verbatim = implode("\n", array_merge(['\\restrict Abc123Key', "SET LOCAL lock_timeout = '5s';", "SET LOCAL statement_timeout = '120s';", 'SET LOCAL search_path = pg_catalog, pg_temp;', r6clDo(r6clPre())], explode("\n", trim($full)), [r6clDo(r6clPost())]))."\n";
     expect(r6clLint($verbatim, 'F'))->not->toBe([]);
 });
 
@@ -286,7 +300,7 @@ dataset('rejected inverse statements', [
     'default-privilege GRANT in T with an invented grant option' => ['ALTER DEFAULT PRIVILEGES FOR ROLE "syn_super" IN SCHEMA public GRANT SELECT ON TABLES TO "syn_runtime" WITH GRANT OPTION'],
     'database owner in T not the IAR-0 owner' => ['ALTER DATABASE "syn_app" OWNER TO "syn_super"'],
     'DROP ROLE without a guard' => ['DROP ROLE "syn_owner"'],
-    'DROP ROLE of a role the change set did not create' => [r6clDo(R6CL_GUARD), 'DROP ROLE "syn_runtime"'],
+    'DROP ROLE of a role the change set did not create' => [r6clDo(r6clGuard('syn_runtime')), 'DROP ROLE "syn_runtime"'],
 ]);
 
 it('rejects the inverse-only forbidden forms', function (string ...$statements) {
@@ -305,9 +319,9 @@ it('rejects DO bodies outside the reviewed set: the R3-5 bypasses, EXECUTE and t
 
 it('rejects a pinned body that carries a forbidden word even when its hash is listed (defence in depth)', function () {
     $body = "\nBEGIN EXECUTE 'SELECT 1'; END\n";
-    $sql = str_replace(r6clDo(R6CL_PRE), r6clDo($body), r6clFile(r6clForwardBody()));
+    $sql = str_replace(r6clDo(r6clPre()), r6clDo($body), r6clFile(r6clForwardBody()));
     $findings = r6clLint($sql, 'F', ['assertion_bodies' => ['precondition' => [hash('sha256', $body)]]]);
-    expect(implode("\n", $findings))->toContain('a pinned DO body uses a forbidden word');
+    expect(implode("\n", $findings))->toContain('the DO body is not the reconstructed assertion instantiation');
 });
 
 it('rejects the R6-B3 DO $guard$ block verbatim', function () {
@@ -318,18 +332,18 @@ it('rejects the R6-B3 DO $guard$ block verbatim', function () {
 it('requires the three SET LOCAL lines first, in order, once each', function (string $sql) {
     expect(r6clLint($sql, 'F'))->not->toBe([]);
 })->with([
-    'missing timeouts' => ["\\restrict Abc123Key\nSET LOCAL search_path = pg_catalog, pg_temp;\n".r6clDo(R6CL_PRE)."\n".r6clDo(R6CL_POST)."\n"],
-    'misplaced order' => ["\\restrict Abc123Key\nSET LOCAL statement_timeout = '120s';\nSET LOCAL lock_timeout = '5s';\nSET LOCAL search_path = pg_catalog, pg_temp;\n".r6clDo(R6CL_PRE)."\n".r6clDo(R6CL_POST)."\n"],
-    'wrong search_path' => ["\\restrict Abc123Key\nSET LOCAL lock_timeout = '5s';\nSET LOCAL statement_timeout = '120s';\nSET LOCAL search_path = public, pg_catalog;\n".r6clDo(R6CL_PRE)."\n".r6clDo(R6CL_POST)."\n"],
-    'session SET instead of SET LOCAL' => ["\\restrict Abc123Key\nSET lock_timeout = '5s';\nSET LOCAL statement_timeout = '120s';\nSET LOCAL search_path = pg_catalog, pg_temp;\n".r6clDo(R6CL_PRE)."\n".r6clDo(R6CL_POST)."\n"],
+    'missing timeouts' => ["\\restrict Abc123Key\nSET LOCAL search_path = pg_catalog, pg_temp;\n".r6clDo(r6clPre())."\n".r6clDo(r6clPost())."\n"],
+    'misplaced order' => ["\\restrict Abc123Key\nSET LOCAL statement_timeout = '120s';\nSET LOCAL lock_timeout = '5s';\nSET LOCAL search_path = pg_catalog, pg_temp;\n".r6clDo(r6clPre())."\n".r6clDo(r6clPost())."\n"],
+    'wrong search_path' => ["\\restrict Abc123Key\nSET LOCAL lock_timeout = '5s';\nSET LOCAL statement_timeout = '120s';\nSET LOCAL search_path = public, pg_catalog;\n".r6clDo(r6clPre())."\n".r6clDo(r6clPost())."\n"],
+    'session SET instead of SET LOCAL' => ["\\restrict Abc123Key\nSET lock_timeout = '5s';\nSET LOCAL statement_timeout = '120s';\nSET LOCAL search_path = pg_catalog, pg_temp;\n".r6clDo(r6clPre())."\n".r6clDo(r6clPost())."\n"],
     'repeated timeout after the three' => [r6clFile(["SET LOCAL lock_timeout = '5s'"])],
 ]);
 
 it('requires the precondition first and the postcondition last', function () {
-    $swapped = str_replace([r6clDo(R6CL_PRE), r6clDo(R6CL_POST)], ['@@PRE@@', '@@POST@@'], r6clFile(r6clForwardBody()));
-    $swapped = str_replace(['@@PRE@@', '@@POST@@'], [r6clDo(R6CL_POST), r6clDo(R6CL_PRE)], $swapped);
+    $swapped = str_replace([r6clDo(r6clPre()), r6clDo(r6clPost())], ['@@PRE@@', '@@POST@@'], r6clFile(r6clForwardBody()));
+    $swapped = str_replace(['@@PRE@@', '@@POST@@'], [r6clDo(r6clPost()), r6clDo(r6clPre())], $swapped);
     expect(r6clLint($swapped, 'F'))->not->toBe([])
-        ->and(r6clLint(r6clFile(array_merge(r6clForwardBody(), [r6clDo(R6CL_PRE)])), 'F'))->not->toBe([]);
+        ->and(r6clLint(r6clFile(array_merge(r6clForwardBody(), [r6clDo(r6clPre())])), 'F'))->not->toBe([]);
 });
 
 it('enforces the backslash, transaction-control and quoting rules of the file', function (string $sql, string $variant) {
@@ -507,8 +521,8 @@ it('L-3: compares string literals as written, not whitespace-normalised', functi
 
 it('L-4: rejects a pinned DO body that calls a dynamic-SQL, file or dblink function', function (string $call) {
     $body = "\nBEGIN\n  PERFORM {$call};\nEND\n";
-    $sql = str_replace(r6clDo(R6CL_PRE), r6clDo($body), r6clFile(r6clForwardBody()));
-    expect(implode("\n", r6clLint($sql, 'F', ['assertion_bodies' => ['precondition' => [hash('sha256', $body)]]])))->toContain('a pinned DO body uses a forbidden word');
+    $sql = str_replace(r6clDo(r6clPre()), r6clDo($body), r6clFile(r6clForwardBody()));
+    expect(implode("\n", r6clLint($sql, 'F', ['assertion_bodies' => ['precondition' => [hash('sha256', $body)]]])))->toContain('the DO body is not the reconstructed assertion instantiation');
 })->with([
     'query_to_xml' => ["pg_catalog.query_to_xml('select 1', true, false, '')"],
     'cursor_to_xml' => ["pg_catalog.cursor_to_xml('c', 1, true, false, '')"],
@@ -520,6 +534,21 @@ it('L-4: rejects a pinned DO body that calls a dynamic-SQL, file or dblink funct
     'pg_read_file' => ["pg_catalog.pg_read_file('x')"],
     'pg_stat_file' => ["pg_catalog.pg_stat_file('x')"],
 ]);
+
+it('v20: rejects a caller-repinned body hash that is not L\'s reconstruction', function () {
+    $body = r6clPre()."\n";
+    $sql = str_replace(r6clDo(r6clPre()), r6clDo($body), r6clFile(r6clForwardBody()));
+    expect(implode("\n", r6clLint($sql, 'F', ['assertion_bodies' => ['precondition' => [hash('sha256', $body)]]])))
+        ->toContain('the DO body is not the reconstructed assertion instantiation');
+});
+
+it('v20: rejects a set_config call inside a T2 guard', function () {
+    $guard = r6clGuard('syn_owner')."\n";
+    $guard = str_replace('BEGIN', "BEGIN\n  PERFORM pg_catalog.set_config('TimeZone', 'UTC', true);", $guard);
+    $body = r6clInverseBody();
+    $body[8] = r6clDo($guard, 'guard_role');
+    expect(r6clLint(r6clFile($body, 'T'), 'T'))->not->toBe([]);
+});
 
 it('L-5: rejects a routine signature with unbalanced argument text', function () {
     $context = ['iar0' => ['objects' => ['FUNCTION' => [2 => 'public.calc(integer, text), public.audit_guard()']]]];
