@@ -3,7 +3,8 @@ BEGIN
   IF EXISTS (
     SELECT 1
     FROM pg_catalog.pg_shdepend AS d
-    WHERE d.refobjid OPERATOR(pg_catalog.=) (
+    WHERE d.refclassid OPERATOR(pg_catalog.=) 'pg_catalog.pg_authid'::pg_catalog.regclass
+      AND d.refobjid OPERATOR(pg_catalog.=) (
       SELECT r.oid FROM pg_catalog.pg_roles AS r
       WHERE r.rolname OPERATOR(pg_catalog.=) '{{ROLE}}'
     )
