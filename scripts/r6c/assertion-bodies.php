@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 /*
 | DMS-SPN4-READY-PILOT-1 R6-C — pinned assertion body maintenance (OD-R6-2 v20 §6.2, §6.4).
+| Effective successor sha256
+| cbb6b14a155b3ca72ada3d99bc36a319759b29dc83afc79cee488872b26c19d0.
 |
 |   php scripts/r6c/assertion-bodies.php --check
 |   php scripts/r6c/assertion-bodies.php --write

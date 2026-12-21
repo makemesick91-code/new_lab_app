@@ -1,7 +1,9 @@
 <?php
 
 /*
-| DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C) — lint L, OD-R6-2 v19 §6.5 (row A3 item 1).
+| DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C) — lint L, OD-R6-2 v20 §6.5 (row A3 item 1).
+| Effective successor sha256
+| cbb6b14a155b3ca72ada3d99bc36a319759b29dc83afc79cee488872b26c19d0.
 |
 | The lint is an allowlist: every negative test of §6.5 must FAIL, and the
 | positive tests (F, T, F-held, T-held built from a synthetic IAR-0, the
@@ -479,10 +481,10 @@ it('L-1: ties each T2 guard to the role it guards', function () {
         ->and(r6clLint(r6clFile($reused, 'T'), 'T'))->not->toBe([]);
 });
 
-it('L-1: fails closed on a context whose T2 guard bodies are not each mapped to one role', function () {
+it('L-1: reconstructs T2 guards from approved created_roles even without caller hashes', function () {
     $context = r6clContext();
-    unset($context['t2_guard_roles']);
-    expect(fn () => new R6cLintL($context))->toThrow(InvalidArgumentException::class);
+    unset($context['t2_guard_roles'], $context['assertion_bodies']);
+    expect((new R6cLintL($context))->lint(r6clFile(r6clInverseBody(), 'T'), 'T'))->toBe([]);
 });
 
 it('L-2: rejects a malformed inner context with InvalidArgumentException and the CLI exits 2', function (array $mutate) {
@@ -537,6 +539,18 @@ it('L-4: rejects a pinned DO body that calls a dynamic-SQL, file or dblink funct
     'pg_read_file' => ["pg_catalog.pg_read_file('x')"],
     'pg_stat_file' => ["pg_catalog.pg_stat_file('x')"],
 ]);
+
+it('v20: accepts reconstructed bodies even when caller-supplied hashes are wrong', function () {
+    $wrong = str_repeat('c', 64);
+    expect(r6clLint(r6clFile(r6clForwardBody()), 'F', [
+        'assertion_bodies' => [
+            'precondition' => [$wrong],
+            'postcondition' => [$wrong],
+            't2_guard' => [$wrong],
+        ],
+        't2_guard_roles' => [$wrong => 'syn_owner'],
+    ]))->toBe([]);
+});
 
 it('v20: rejects a caller-repinned body hash that is not L\'s reconstruction', function () {
     $body = r6clPre()."\n";

@@ -5,6 +5,8 @@ declare(strict_types=1);
 /*
 | DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C) — pinned D-cat assertion bodies and T2
 | guards (OD-R6-2 v20 §6.2 items 3 and 5, §6.4, §6.5 row 4).
+| Effective successor sha256
+| cbb6b14a155b3ca72ada3d99bc36a319759b29dc83afc79cee488872b26c19d0.
 |
 | Instantiates the committed immutable templates with the committed D-cat body
 | and approved artifact-role bindings. Lint L reconstructs the same bytes and

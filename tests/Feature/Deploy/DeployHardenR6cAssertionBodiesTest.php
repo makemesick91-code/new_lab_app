@@ -2,13 +2,16 @@
 
 /*
 | DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C) — pinned D-cat assertion bodies and T2
-| guards (OD-R6-2 v20 §6.2 items 3 and 5, §6.4, §6.5 row 4).
+| guards (OD-R6-2 v20 §6.2 items 3 and 5, §6.4, §6.5 row 4, A10 item 5).
+| Effective successor sha256
+| cbb6b14a155b3ca72ada3d99bc36a319759b29dc83afc79cee488872b26c19d0.
 |
 | Static: templates instantiate from the committed D-cat body; SHA256SUMS is
 | current; the reconstructed bodies embed that body unchanged; T2 guards do
-| not call set_config. PostgreSQL 16: the seven parameters are saved, pinned,
-| restored and verified; a D-cat mismatch raises; the in-transaction hash
-| equals the digest pack hash (A10 item 5). Synthetic names only.
+| not call set_config. Live PostgreSQL runs only on the isolated cluster
+| 127.0.0.1:55472 as r6c_eng against database r6c_pr3. Ports 5432 and 55461
+| are never used. Skip unless that cluster is a PostgreSQL 16 superuser,
+| unless R6C_DIGEST_PG_REQUIRED=1. Synthetic names only.
 |
 | Named DeployHarden… so the `DeployHarden` token selects it in BOTH critical
 | variants; declared in config/ci_runner.php critical_gate_mandatory_suites.
@@ -19,29 +22,39 @@ require_once __DIR__.'/../../../scripts/r6c/lib/R6cDigestPack.php';
 
 const R6CA_PRE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const R6CA_POST = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+const R6CA_OD_HASH = 'cbb6b14a155b3ca72ada3d99bc36a319759b29dc83afc79cee488872b26c19d0';
+
+function r6caRefuseForbiddenPorts(): void
+{
+    foreach (['R6C_DIGEST_PG_DSN', 'R6C_PR3_PG_DSN'] as $key) {
+        $value = getenv($key);
+        if (is_string($value) && (str_contains($value, '5432') || str_contains($value, '55461'))) {
+            throw new RuntimeException('PR-3 live tests refuse ports 5432 and 55461.');
+        }
+    }
+}
 
 function r6caPdo(): ?PDO
 {
-    $dsn = getenv('R6C_DIGEST_PG_DSN');
-    $user = getenv('R6C_DIGEST_PG_USER') ?: null;
-    if (! is_string($dsn) || $dsn === '') {
-        $c = config('database.connections.pgsql');
-        if (config('database.default') !== 'pgsql' || ! is_array($c)) {
+    r6caRefuseForbiddenPorts();
+    try {
+        $admin = new PDO('pgsql:host=127.0.0.1;port=55472;dbname=postgres', 'r6c_eng', null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $row = $admin->query("select current_setting('server_version_num')::int as v, (select rolsuper from pg_catalog.pg_roles where rolname = session_user) as s, inet_server_port() as p")->fetch(PDO::FETCH_ASSOC);
+        if ((int) $row['v'] < 160000 || (int) $row['v'] >= 170000 || ! $row['s'] || (int) $row['p'] !== 55472) {
             return null;
         }
-        $host = (string) ($c['host'] ?? '');
-        $dsn = 'pgsql:'.($host !== '' ? 'host='.$host.';' : '').'port='.($c['port'] ?? 5432).';dbname='.($c['database'] ?? '');
-        $user = (string) ($c['username'] ?? '');
-        $password = (string) ($c['password'] ?? '');
-    }
-    try {
-        $pdo = new PDO($dsn, $user, $password ?? (getenv('R6C_DIGEST_PG_PASSWORD') ?: null), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-        $row = $pdo->query("select current_setting('server_version_num')::int as v, (select rolsuper from pg_roles where rolname = session_user) as s")->fetch(PDO::FETCH_ASSOC);
-        if ((int) $row['v'] < 160000 || (int) $row['v'] >= 170000 || ! $row['s']) {
-            return null;
+        $exists = $admin->query("select 1 from pg_catalog.pg_database where datname = 'r6c_pr3'")->fetchColumn();
+        if ($exists === false) {
+            $admin->exec('CREATE DATABASE r6c_pr3');
+        }
+        $pdo = new PDO('pgsql:host=127.0.0.1;port=55472;dbname=r6c_pr3', 'r6c_eng', null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        if ((int) $pdo->query('select inet_server_port()')->fetchColumn() !== 55472) {
+            throw new RuntimeException('PR-3 live tests refuse any port other than 55472.');
         }
 
         return $pdo;
+    } catch (RuntimeException $e) {
+        throw $e;
     } catch (Throwable) {
         return null;
     }
@@ -52,9 +65,9 @@ function r6caTx(): PDO
     $pdo = r6caPdo();
     if ($pdo === null) {
         if (getenv('R6C_DIGEST_PG_REQUIRED') === '1') {
-            throw new RuntimeException('R6C_DIGEST_PG_REQUIRED=1 but no PostgreSQL 16 superuser connection is available.');
+            throw new RuntimeException('R6C_DIGEST_PG_REQUIRED=1 but isolated PostgreSQL 16 superuser 127.0.0.1:55472 user r6c_eng is not available.');
         }
-        test()->markTestSkipped('needs a PostgreSQL 16 superuser connection (GitHub-hosted critical gate, or R6C_DIGEST_PG_DSN).');
+        test()->markTestSkipped('needs isolated PostgreSQL 16 superuser 127.0.0.1:55472 user r6c_eng (or R6C_DIGEST_PG_REQUIRED=1).');
     }
     $pdo->beginTransaction();
     $pdo->exec('SET LOCAL search_path = pg_catalog, pg_temp');
@@ -63,6 +76,40 @@ function r6caTx(): PDO
 
     return $pdo;
 }
+
+it('cites OD-R6-2 v20 and the effective successor hash', function () {
+    $files = [
+        __FILE__,
+        base_path('scripts/r6c/lib/R6cAssertionBodies.php'),
+        base_path('scripts/r6c/lib/R6cLintL.php'),
+        base_path('scripts/r6c/assertion-bodies.php'),
+    ];
+    foreach ($files as $file) {
+        $text = (string) file_get_contents($file);
+        expect($text)->toContain('OD-R6-2 v20')->toContain(R6CA_OD_HASH);
+    }
+});
+
+it('covers the complete save/pin/query/restore/assert sequence in the body hash', function () {
+    $body = R6cAssertionBodies::precondition(R6CA_PRE);
+    $full = hash('sha256', $body);
+    $withoutRestore = preg_replace("/pg_catalog\\.set_config\\('TimeZone', v_timezone, true\\)/", "pg_catalog.set_config('TimeZone', 'UTC', true)", $body, 1);
+    $withoutQuery = str_replace(rtrim(R6cDigestPack::default()->body('d-cat'), "\n"), 'SELECT 1 AS line', $body);
+    expect($withoutRestore)->not->toBe($body)
+        ->and(hash('sha256', (string) $withoutRestore))->not->toBe($full)
+        ->and(hash('sha256', $withoutQuery))->not->toBe($full)
+        ->and($body)->toContain("pg_catalog.current_setting('TimeZone')")
+        ->and($body)->toContain("pg_catalog.set_config('TimeZone', 'UTC', true)")
+        ->and($body)->toContain('r6c d-cat assertion restore failed');
+});
+
+it('refuses live connections on ports 5432 and 55461', function () {
+    $source = (string) file_get_contents(__FILE__);
+    expect($source)->toContain('127.0.0.1;port=55472')
+        ->toContain('dbname=r6c_pr3')
+        ->toContain('r6c_eng')
+        ->not->toContain("port='.(\$c['port'] ?? 5432)");
+});
 
 it('keeps committed templates, SHA256SUMS and --check current', function () {
     expect(R6cAssertionBodies::check())->toBe([]);
@@ -121,7 +168,7 @@ it('computes the same D-cat hash as the digest pack and restores the seven param
         $pdo->exec('SET LOCAL extra_float_digits = 0');
         $pdo->exec("SET LOCAL bytea_output = 'escape'");
         $pdo->exec('SET LOCAL quote_all_identifiers = on');
-        $pdo->exec('SET LOCAL standard_conforming_strings = on');
+        $pdo->exec('SET LOCAL standard_conforming_strings = off');
         $before = [];
         foreach (array_keys(R6cAssertionBodies::PINNED) as $name) {
             $before[$name] = (string) $pdo->query("SELECT pg_catalog.current_setting('{$name}')")->fetchColumn();
@@ -131,6 +178,35 @@ it('computes the same D-cat hash as the digest pack and restores the seven param
             expect((string) $pdo->query("SELECT pg_catalog.current_setting('{$name}')")->fetchColumn())->toBe($value);
         }
         $pdo->exec('DO $r6c_post$'.R6cAssertionBodies::postcondition($packHash).'$r6c_post$');
+    } finally {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+    }
+});
+
+it('aborts when restore verification fails after a hostile session', function () {
+    $pdo = r6caTx();
+    try {
+        $pdo->exec("SET LOCAL TimeZone = 'Pacific/Honolulu'");
+        foreach (R6cDigestPack::hashContext() as $statement) {
+            $pdo->exec($statement);
+        }
+        $packHash = (string) $pdo->query(R6cDigestPack::hashQuery(R6cDigestPack::default()->body('d-cat')))->fetchColumn();
+        $pdo->exec("SET LOCAL TimeZone = 'Pacific/Honolulu'");
+        $body = R6cAssertionBodies::precondition($packHash);
+        $broken = preg_replace(
+            "/pg_catalog\\.set_config\\('TimeZone', v_timezone, true\\)/",
+            "pg_catalog.set_config('TimeZone', 'UTC', true)",
+            $body,
+            1,
+            $count
+        );
+        expect($count)->toBe(1);
+        $pdo->exec('SAVEPOINT r6ca_restore');
+        expect(fn () => $pdo->exec('DO $r6c_pre$'.$broken.'$r6c_pre$'))->toThrow(PDOException::class);
+        $pdo->exec('ROLLBACK TO SAVEPOINT r6ca_restore');
+        expect((string) $pdo->query("SELECT pg_catalog.current_setting('TimeZone')")->fetchColumn())->toBe('Pacific/Honolulu');
     } finally {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
