@@ -1,0 +1,922 @@
+{
+    "schema": "r6c-snapshot-column-map/1",
+    "postgresql_major": 16,
+    "catalogs": {
+        "pg_aggregate": {
+            "natural_key": ["aggfnoid"],
+            "columns": {
+                "aggfnoid": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "aggkind": {"type":"\"char\"","kind":"value"},
+                "aggnumdirectargs": {"type":"smallint","kind":"value"},
+                "aggtransfn": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "aggfinalfn": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "aggcombinefn": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "aggserialfn": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "aggdeserialfn": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "aggmtransfn": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "aggminvtransfn": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "aggmfinalfn": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "aggfinalextra": {"type":"boolean","kind":"value"},
+                "aggmfinalextra": {"type":"boolean","kind":"value"},
+                "aggfinalmodify": {"type":"\"char\"","kind":"value"},
+                "aggmfinalmodify": {"type":"\"char\"","kind":"value"},
+                "aggsortop": {"type":"oid","kind":"reference","references":"pg_operator"},
+                "aggtranstype": {"type":"oid","kind":"reference","references":"pg_type"},
+                "aggtransspace": {"type":"integer","kind":"value"},
+                "aggmtranstype": {"type":"oid","kind":"reference","references":"pg_type"},
+                "aggmtransspace": {"type":"integer","kind":"value"},
+                "agginitval": {"type":"text","kind":"value"},
+                "aggminitval": {"type":"text","kind":"value"}
+            }
+        },
+        "pg_am": {
+            "natural_key": ["amname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "amname": {"type":"name","kind":"value"},
+                "amhandler": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "amtype": {"type":"\"char\"","kind":"value"}
+            }
+        },
+        "pg_amop": {
+            "natural_key": ["amopfamily","amoplefttype","amoprighttype","amopstrategy"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "amopfamily": {"type":"oid","kind":"reference","references":"pg_opfamily"},
+                "amoplefttype": {"type":"oid","kind":"reference","references":"pg_type"},
+                "amoprighttype": {"type":"oid","kind":"reference","references":"pg_type"},
+                "amopstrategy": {"type":"smallint","kind":"value"},
+                "amoppurpose": {"type":"\"char\"","kind":"value"},
+                "amopopr": {"type":"oid","kind":"reference","references":"pg_operator"},
+                "amopmethod": {"type":"oid","kind":"reference","references":"pg_am"},
+                "amopsortfamily": {"type":"oid","kind":"reference","references":"pg_opfamily"}
+            }
+        },
+        "pg_amproc": {
+            "natural_key": ["amprocfamily","amproclefttype","amprocrighttype","amprocnum"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "amprocfamily": {"type":"oid","kind":"reference","references":"pg_opfamily"},
+                "amproclefttype": {"type":"oid","kind":"reference","references":"pg_type"},
+                "amprocrighttype": {"type":"oid","kind":"reference","references":"pg_type"},
+                "amprocnum": {"type":"smallint","kind":"value"},
+                "amproc": {"type":"regproc","kind":"reference","references":"pg_proc"}
+            }
+        },
+        "pg_attrdef": {
+            "natural_key": ["adrelid","adnum"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "adrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "adnum": {"type":"smallint","kind":"value"},
+                "adbin": {"type":"pg_node_tree","kind":"value"}
+            }
+        },
+        "pg_attribute": {
+            "natural_key": ["attrelid","attnum"],
+            "columns": {
+                "attrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "attname": {"type":"name","kind":"value"},
+                "atttypid": {"type":"oid","kind":"reference","references":"pg_type"},
+                "attlen": {"type":"smallint","kind":"value"},
+                "attnum": {"type":"smallint","kind":"value"},
+                "attcacheoff": {"type":"integer","kind":"value"},
+                "atttypmod": {"type":"integer","kind":"value"},
+                "attndims": {"type":"smallint","kind":"value"},
+                "attbyval": {"type":"boolean","kind":"value"},
+                "attalign": {"type":"\"char\"","kind":"value"},
+                "attstorage": {"type":"\"char\"","kind":"value"},
+                "attcompression": {"type":"\"char\"","kind":"value"},
+                "attnotnull": {"type":"boolean","kind":"value"},
+                "atthasdef": {"type":"boolean","kind":"value"},
+                "atthasmissing": {"type":"boolean","kind":"value"},
+                "attidentity": {"type":"\"char\"","kind":"value"},
+                "attgenerated": {"type":"\"char\"","kind":"value"},
+                "attisdropped": {"type":"boolean","kind":"value"},
+                "attislocal": {"type":"boolean","kind":"value"},
+                "attinhcount": {"type":"smallint","kind":"value"},
+                "attstattarget": {"type":"smallint","kind":"value"},
+                "attcollation": {"type":"oid","kind":"reference","references":"pg_collation"},
+                "attacl": {"type":"aclitem[]","kind":"acl","acl_type":"c","owner":"owner_of_relation:attrelid"},
+                "attoptions": {"type":"text[]","kind":"value"},
+                "attfdwoptions": {"type":"text[]","kind":"value"},
+                "attmissingval": {"type":"anyarray","kind":"value"}
+            }
+        },
+        "pg_auth_members": {
+            "natural_key": ["roleid","member","grantor"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "roleid": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "member": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "grantor": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "admin_option": {"type":"boolean","kind":"value"},
+                "inherit_option": {"type":"boolean","kind":"value"},
+                "set_option": {"type":"boolean","kind":"value"}
+            }
+        },
+        "pg_authid": {
+            "natural_key": ["rolname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "rolname": {"type":"name","kind":"value"},
+                "rolsuper": {"type":"boolean","kind":"value"},
+                "rolinherit": {"type":"boolean","kind":"value"},
+                "rolcreaterole": {"type":"boolean","kind":"value"},
+                "rolcreatedb": {"type":"boolean","kind":"value"},
+                "rolcanlogin": {"type":"boolean","kind":"value"},
+                "rolreplication": {"type":"boolean","kind":"value"},
+                "rolbypassrls": {"type":"boolean","kind":"value"},
+                "rolconnlimit": {"type":"integer","kind":"value"},
+                "rolpassword": {"type":"text","kind":"excluded"},
+                "rolvaliduntil": {"type":"timestamp with time zone","kind":"value"}
+            }
+        },
+        "pg_cast": {
+            "natural_key": ["castsource","casttarget"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "castsource": {"type":"oid","kind":"reference","references":"pg_type"},
+                "casttarget": {"type":"oid","kind":"reference","references":"pg_type"},
+                "castfunc": {"type":"oid","kind":"reference","references":"pg_proc"},
+                "castcontext": {"type":"\"char\"","kind":"value"},
+                "castmethod": {"type":"\"char\"","kind":"value"}
+            }
+        },
+        "pg_class": {
+            "natural_key": ["relnamespace","relname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "relname": {"type":"name","kind":"value"},
+                "relnamespace": {"type":"oid","kind":"reference","references":"pg_namespace"},
+                "reltype": {"type":"oid","kind":"reference","references":"pg_type"},
+                "reloftype": {"type":"oid","kind":"reference","references":"pg_type"},
+                "relowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "relam": {"type":"oid","kind":"reference","references":"pg_am"},
+                "relfilenode": {"type":"oid","kind":"number"},
+                "reltablespace": {"type":"oid","kind":"reference","references":"pg_tablespace"},
+                "relpages": {"type":"integer","kind":"excluded"},
+                "reltuples": {"type":"real","kind":"excluded"},
+                "relallvisible": {"type":"integer","kind":"excluded"},
+                "reltoastrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "relhasindex": {"type":"boolean","kind":"value"},
+                "relisshared": {"type":"boolean","kind":"value"},
+                "relpersistence": {"type":"\"char\"","kind":"value"},
+                "relkind": {"type":"\"char\"","kind":"value"},
+                "relnatts": {"type":"smallint","kind":"value"},
+                "relchecks": {"type":"smallint","kind":"value"},
+                "relhasrules": {"type":"boolean","kind":"value"},
+                "relhastriggers": {"type":"boolean","kind":"value"},
+                "relhassubclass": {"type":"boolean","kind":"value"},
+                "relrowsecurity": {"type":"boolean","kind":"value"},
+                "relforcerowsecurity": {"type":"boolean","kind":"value"},
+                "relispopulated": {"type":"boolean","kind":"value"},
+                "relreplident": {"type":"\"char\"","kind":"value"},
+                "relispartition": {"type":"boolean","kind":"value"},
+                "relrewrite": {"type":"oid","kind":"reference","references":"pg_class"},
+                "relfrozenxid": {"type":"xid","kind":"excluded"},
+                "relminmxid": {"type":"xid","kind":"excluded"},
+                "relacl": {"type":"aclitem[]","kind":"acl","acl_type":"relkind:S=s,r","owner":"relowner"},
+                "reloptions": {"type":"text[]","kind":"value"},
+                "relpartbound": {"type":"pg_node_tree","kind":"value"}
+            }
+        },
+        "pg_collation": {
+            "natural_key": ["collnamespace","collname","collencoding"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "collname": {"type":"name","kind":"value"},
+                "collnamespace": {"type":"oid","kind":"reference","references":"pg_namespace"},
+                "collowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "collprovider": {"type":"\"char\"","kind":"value"},
+                "collisdeterministic": {"type":"boolean","kind":"value"},
+                "collencoding": {"type":"integer","kind":"value"},
+                "collcollate": {"type":"text","kind":"value"},
+                "collctype": {"type":"text","kind":"value"},
+                "colliculocale": {"type":"text","kind":"value"},
+                "collicurules": {"type":"text","kind":"value"},
+                "collversion": {"type":"text","kind":"value"}
+            }
+        },
+        "pg_constraint": {
+            "natural_key": ["conrelid","contypid","conname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "conname": {"type":"name","kind":"value"},
+                "connamespace": {"type":"oid","kind":"reference","references":"pg_namespace"},
+                "contype": {"type":"\"char\"","kind":"value"},
+                "condeferrable": {"type":"boolean","kind":"value"},
+                "condeferred": {"type":"boolean","kind":"value"},
+                "convalidated": {"type":"boolean","kind":"value"},
+                "conrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "contypid": {"type":"oid","kind":"reference","references":"pg_type"},
+                "conindid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "conparentid": {"type":"oid","kind":"reference","references":"pg_constraint"},
+                "confrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "confupdtype": {"type":"\"char\"","kind":"value"},
+                "confdeltype": {"type":"\"char\"","kind":"value"},
+                "confmatchtype": {"type":"\"char\"","kind":"value"},
+                "conislocal": {"type":"boolean","kind":"value"},
+                "coninhcount": {"type":"smallint","kind":"value"},
+                "connoinherit": {"type":"boolean","kind":"value"},
+                "conkey": {"type":"smallint[]","kind":"value"},
+                "confkey": {"type":"smallint[]","kind":"value"},
+                "conpfeqop": {"type":"oid[]","kind":"reference_array","references":"pg_operator"},
+                "conppeqop": {"type":"oid[]","kind":"reference_array","references":"pg_operator"},
+                "conffeqop": {"type":"oid[]","kind":"reference_array","references":"pg_operator"},
+                "confdelsetcols": {"type":"smallint[]","kind":"value"},
+                "conexclop": {"type":"oid[]","kind":"reference_array","references":"pg_operator"},
+                "conbin": {"type":"pg_node_tree","kind":"value"}
+            }
+        },
+        "pg_conversion": {
+            "natural_key": ["connamespace","conname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "conname": {"type":"name","kind":"value"},
+                "connamespace": {"type":"oid","kind":"reference","references":"pg_namespace"},
+                "conowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "conforencoding": {"type":"integer","kind":"value"},
+                "contoencoding": {"type":"integer","kind":"value"},
+                "conproc": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "condefault": {"type":"boolean","kind":"value"}
+            }
+        },
+        "pg_database": {
+            "natural_key": ["datname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "datname": {"type":"name","kind":"value"},
+                "datdba": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "encoding": {"type":"integer","kind":"value"},
+                "datlocprovider": {"type":"\"char\"","kind":"value"},
+                "datistemplate": {"type":"boolean","kind":"value"},
+                "datallowconn": {"type":"boolean","kind":"value"},
+                "datconnlimit": {"type":"integer","kind":"value"},
+                "datfrozenxid": {"type":"xid","kind":"excluded"},
+                "datminmxid": {"type":"xid","kind":"excluded"},
+                "dattablespace": {"type":"oid","kind":"reference","references":"pg_tablespace"},
+                "datcollate": {"type":"text","kind":"value"},
+                "datctype": {"type":"text","kind":"value"},
+                "daticulocale": {"type":"text","kind":"value"},
+                "daticurules": {"type":"text","kind":"value"},
+                "datcollversion": {"type":"text","kind":"value"},
+                "datacl": {"type":"aclitem[]","kind":"acl","acl_type":"d","owner":"datdba"}
+            }
+        },
+        "pg_db_role_setting": {
+            "natural_key": ["setdatabase","setrole"],
+            "columns": {
+                "setdatabase": {"type":"oid","kind":"reference","references":"pg_database"},
+                "setrole": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "setconfig": {"type":"text[]","kind":"value"}
+            }
+        },
+        "pg_default_acl": {
+            "natural_key": ["defaclrole","defaclnamespace","defaclobjtype"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "defaclrole": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "defaclnamespace": {"type":"oid","kind":"reference","references":"pg_namespace"},
+                "defaclobjtype": {"type":"\"char\"","kind":"value"},
+                "defaclacl": {"type":"aclitem[]","kind":"acl","acl_type":null,"owner":null}
+            }
+        },
+        "pg_depend": {
+            "natural_key": null,
+            "columns": {
+                "classid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "objid": {"type":"oid","kind":"object","classid":"classid","subid":"objsubid"},
+                "objsubid": {"type":"integer","kind":"value"},
+                "refclassid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "refobjid": {"type":"oid","kind":"object","classid":"refclassid","subid":"refobjsubid"},
+                "refobjsubid": {"type":"integer","kind":"value"},
+                "deptype": {"type":"\"char\"","kind":"value"}
+            }
+        },
+        "pg_description": {
+            "natural_key": ["classoid","objoid","objsubid"],
+            "columns": {
+                "objoid": {"type":"oid","kind":"object","classid":"classoid","subid":"objsubid"},
+                "classoid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "objsubid": {"type":"integer","kind":"value"},
+                "description": {"type":"text","kind":"value"}
+            }
+        },
+        "pg_enum": {
+            "natural_key": ["enumtypid","enumlabel"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "enumtypid": {"type":"oid","kind":"reference","references":"pg_type"},
+                "enumsortorder": {"type":"real","kind":"value"},
+                "enumlabel": {"type":"name","kind":"value"}
+            }
+        },
+        "pg_event_trigger": {
+            "natural_key": ["evtname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "evtname": {"type":"name","kind":"value"},
+                "evtevent": {"type":"name","kind":"value"},
+                "evtowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "evtfoid": {"type":"oid","kind":"reference","references":"pg_proc"},
+                "evtenabled": {"type":"\"char\"","kind":"value"},
+                "evttags": {"type":"text[]","kind":"value"}
+            }
+        },
+        "pg_extension": {
+            "natural_key": ["extname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "extname": {"type":"name","kind":"value"},
+                "extowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "extnamespace": {"type":"oid","kind":"reference","references":"pg_namespace"},
+                "extrelocatable": {"type":"boolean","kind":"value"},
+                "extversion": {"type":"text","kind":"value"},
+                "extconfig": {"type":"oid[]","kind":"reference_array","references":"pg_class"},
+                "extcondition": {"type":"text[]","kind":"value"}
+            }
+        },
+        "pg_foreign_data_wrapper": {
+            "natural_key": ["fdwname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "fdwname": {"type":"name","kind":"value"},
+                "fdwowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "fdwhandler": {"type":"oid","kind":"reference","references":"pg_proc"},
+                "fdwvalidator": {"type":"oid","kind":"reference","references":"pg_proc"},
+                "fdwacl": {"type":"aclitem[]","kind":"acl","acl_type":"F","owner":"fdwowner"},
+                "fdwoptions": {"type":"text[]","kind":"excluded"}
+            }
+        },
+        "pg_foreign_server": {
+            "natural_key": ["srvname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "srvname": {"type":"name","kind":"value"},
+                "srvowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "srvfdw": {"type":"oid","kind":"reference","references":"pg_foreign_data_wrapper"},
+                "srvtype": {"type":"text","kind":"value"},
+                "srvversion": {"type":"text","kind":"value"},
+                "srvacl": {"type":"aclitem[]","kind":"acl","acl_type":"S","owner":"srvowner"},
+                "srvoptions": {"type":"text[]","kind":"excluded"}
+            }
+        },
+        "pg_foreign_table": {
+            "natural_key": ["ftrelid"],
+            "columns": {
+                "ftrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "ftserver": {"type":"oid","kind":"reference","references":"pg_foreign_server"},
+                "ftoptions": {"type":"text[]","kind":"value"}
+            }
+        },
+        "pg_index": {
+            "natural_key": ["indexrelid"],
+            "columns": {
+                "indexrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "indrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "indnatts": {"type":"smallint","kind":"value"},
+                "indnkeyatts": {"type":"smallint","kind":"value"},
+                "indisunique": {"type":"boolean","kind":"value"},
+                "indnullsnotdistinct": {"type":"boolean","kind":"value"},
+                "indisprimary": {"type":"boolean","kind":"value"},
+                "indisexclusion": {"type":"boolean","kind":"value"},
+                "indimmediate": {"type":"boolean","kind":"value"},
+                "indisclustered": {"type":"boolean","kind":"value"},
+                "indisvalid": {"type":"boolean","kind":"value"},
+                "indcheckxmin": {"type":"boolean","kind":"value"},
+                "indisready": {"type":"boolean","kind":"value"},
+                "indislive": {"type":"boolean","kind":"value"},
+                "indisreplident": {"type":"boolean","kind":"value"},
+                "indkey": {"type":"int2vector","kind":"value"},
+                "indcollation": {"type":"oidvector","kind":"reference_array","references":"pg_collation"},
+                "indclass": {"type":"oidvector","kind":"reference_array","references":"pg_opclass"},
+                "indoption": {"type":"int2vector","kind":"value"},
+                "indexprs": {"type":"pg_node_tree","kind":"value"},
+                "indpred": {"type":"pg_node_tree","kind":"value"}
+            }
+        },
+        "pg_inherits": {
+            "natural_key": ["inhrelid","inhseqno"],
+            "columns": {
+                "inhrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "inhparent": {"type":"oid","kind":"reference","references":"pg_class"},
+                "inhseqno": {"type":"integer","kind":"value"},
+                "inhdetachpending": {"type":"boolean","kind":"value"}
+            }
+        },
+        "pg_init_privs": {
+            "natural_key": ["classoid","objoid","objsubid"],
+            "columns": {
+                "objoid": {"type":"oid","kind":"object","classid":"classoid","subid":"objsubid"},
+                "classoid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "objsubid": {"type":"integer","kind":"value"},
+                "privtype": {"type":"\"char\"","kind":"value"},
+                "initprivs": {"type":"aclitem[]","kind":"acl","acl_type":null,"owner":null}
+            }
+        },
+        "pg_language": {
+            "natural_key": ["lanname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "lanname": {"type":"name","kind":"value"},
+                "lanowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "lanispl": {"type":"boolean","kind":"value"},
+                "lanpltrusted": {"type":"boolean","kind":"value"},
+                "lanplcallfoid": {"type":"oid","kind":"reference","references":"pg_proc"},
+                "laninline": {"type":"oid","kind":"reference","references":"pg_proc"},
+                "lanvalidator": {"type":"oid","kind":"reference","references":"pg_proc"},
+                "lanacl": {"type":"aclitem[]","kind":"acl","acl_type":"l","owner":"lanowner"}
+            }
+        },
+        "pg_largeobject": {
+            "excluded": true,
+            "columns": {
+                "loid": {"type":"oid","kind":"excluded"},
+                "pageno": {"type":"integer","kind":"excluded"},
+                "data": {"type":"bytea","kind":"excluded"}
+            }
+        },
+        "pg_largeobject_metadata": {
+            "natural_key": ["oid"],
+            "columns": {
+                "oid": {"type":"oid","kind":"large_object_oid"},
+                "lomowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "lomacl": {"type":"aclitem[]","kind":"acl","acl_type":"L","owner":"lomowner"}
+            }
+        },
+        "pg_namespace": {
+            "natural_key": ["nspname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "nspname": {"type":"name","kind":"value"},
+                "nspowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "nspacl": {"type":"aclitem[]","kind":"acl","acl_type":"n","owner":"nspowner"}
+            }
+        },
+        "pg_opclass": {
+            "natural_key": ["opcmethod","opcnamespace","opcname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "opcmethod": {"type":"oid","kind":"reference","references":"pg_am"},
+                "opcname": {"type":"name","kind":"value"},
+                "opcnamespace": {"type":"oid","kind":"reference","references":"pg_namespace"},
+                "opcowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "opcfamily": {"type":"oid","kind":"reference","references":"pg_opfamily"},
+                "opcintype": {"type":"oid","kind":"reference","references":"pg_type"},
+                "opcdefault": {"type":"boolean","kind":"value"},
+                "opckeytype": {"type":"oid","kind":"reference","references":"pg_type"}
+            }
+        },
+        "pg_operator": {
+            "natural_key": ["oprnamespace","oprname","oprleft","oprright"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "oprname": {"type":"name","kind":"value"},
+                "oprnamespace": {"type":"oid","kind":"reference","references":"pg_namespace"},
+                "oprowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "oprkind": {"type":"\"char\"","kind":"value"},
+                "oprcanmerge": {"type":"boolean","kind":"value"},
+                "oprcanhash": {"type":"boolean","kind":"value"},
+                "oprleft": {"type":"oid","kind":"reference","references":"pg_type"},
+                "oprright": {"type":"oid","kind":"reference","references":"pg_type"},
+                "oprresult": {"type":"oid","kind":"reference","references":"pg_type"},
+                "oprcom": {"type":"oid","kind":"reference","references":"pg_operator"},
+                "oprnegate": {"type":"oid","kind":"reference","references":"pg_operator"},
+                "oprcode": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "oprrest": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "oprjoin": {"type":"regproc","kind":"reference","references":"pg_proc"}
+            }
+        },
+        "pg_opfamily": {
+            "natural_key": ["opfmethod","opfnamespace","opfname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "opfmethod": {"type":"oid","kind":"reference","references":"pg_am"},
+                "opfname": {"type":"name","kind":"value"},
+                "opfnamespace": {"type":"oid","kind":"reference","references":"pg_namespace"},
+                "opfowner": {"type":"oid","kind":"reference","references":"pg_authid"}
+            }
+        },
+        "pg_parameter_acl": {
+            "natural_key": ["parname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "parname": {"type":"text","kind":"value"},
+                "paracl": {"type":"aclitem[]","kind":"acl","acl_type":"p","owner":"bootstrap_superuser"}
+            }
+        },
+        "pg_partitioned_table": {
+            "natural_key": ["partrelid"],
+            "columns": {
+                "partrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "partstrat": {"type":"\"char\"","kind":"value"},
+                "partnatts": {"type":"smallint","kind":"value"},
+                "partdefid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "partattrs": {"type":"int2vector","kind":"value"},
+                "partclass": {"type":"oidvector","kind":"reference_array","references":"pg_opclass"},
+                "partcollation": {"type":"oidvector","kind":"reference_array","references":"pg_collation"},
+                "partexprs": {"type":"pg_node_tree","kind":"value"}
+            }
+        },
+        "pg_policy": {
+            "natural_key": ["polrelid","polname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "polname": {"type":"name","kind":"value"},
+                "polrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "polcmd": {"type":"\"char\"","kind":"value"},
+                "polpermissive": {"type":"boolean","kind":"value"},
+                "polroles": {"type":"oid[]","kind":"reference_array","references":"pg_authid"},
+                "polqual": {"type":"pg_node_tree","kind":"value"},
+                "polwithcheck": {"type":"pg_node_tree","kind":"value"}
+            }
+        },
+        "pg_proc": {
+            "natural_key": ["pronamespace","proname","proargtypes"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "proname": {"type":"name","kind":"value"},
+                "pronamespace": {"type":"oid","kind":"reference","references":"pg_namespace"},
+                "proowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "prolang": {"type":"oid","kind":"reference","references":"pg_language"},
+                "procost": {"type":"real","kind":"value"},
+                "prorows": {"type":"real","kind":"value"},
+                "provariadic": {"type":"oid","kind":"reference","references":"pg_type"},
+                "prosupport": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "prokind": {"type":"\"char\"","kind":"value"},
+                "prosecdef": {"type":"boolean","kind":"value"},
+                "proleakproof": {"type":"boolean","kind":"value"},
+                "proisstrict": {"type":"boolean","kind":"value"},
+                "proretset": {"type":"boolean","kind":"value"},
+                "provolatile": {"type":"\"char\"","kind":"value"},
+                "proparallel": {"type":"\"char\"","kind":"value"},
+                "pronargs": {"type":"smallint","kind":"value"},
+                "pronargdefaults": {"type":"smallint","kind":"value"},
+                "prorettype": {"type":"oid","kind":"reference","references":"pg_type"},
+                "proargtypes": {"type":"oidvector","kind":"reference_array","references":"pg_type"},
+                "proallargtypes": {"type":"oid[]","kind":"reference_array","references":"pg_type"},
+                "proargmodes": {"type":"\"char\"[]","kind":"value"},
+                "proargnames": {"type":"text[]","kind":"value"},
+                "proargdefaults": {"type":"pg_node_tree","kind":"value"},
+                "protrftypes": {"type":"oid[]","kind":"reference_array","references":"pg_type"},
+                "prosrc": {"type":"text","kind":"value"},
+                "probin": {"type":"text","kind":"value"},
+                "prosqlbody": {"type":"pg_node_tree","kind":"value"},
+                "proconfig": {"type":"text[]","kind":"value"},
+                "proacl": {"type":"aclitem[]","kind":"acl","acl_type":"f","owner":"proowner"}
+            }
+        },
+        "pg_publication": {
+            "natural_key": ["pubname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "pubname": {"type":"name","kind":"value"},
+                "pubowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "puballtables": {"type":"boolean","kind":"value"},
+                "pubinsert": {"type":"boolean","kind":"value"},
+                "pubupdate": {"type":"boolean","kind":"value"},
+                "pubdelete": {"type":"boolean","kind":"value"},
+                "pubtruncate": {"type":"boolean","kind":"value"},
+                "pubviaroot": {"type":"boolean","kind":"value"}
+            }
+        },
+        "pg_publication_namespace": {
+            "natural_key": ["pnpubid","pnnspid"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "pnpubid": {"type":"oid","kind":"reference","references":"pg_publication"},
+                "pnnspid": {"type":"oid","kind":"reference","references":"pg_namespace"}
+            }
+        },
+        "pg_publication_rel": {
+            "natural_key": ["prpubid","prrelid"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "prpubid": {"type":"oid","kind":"reference","references":"pg_publication"},
+                "prrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "prqual": {"type":"pg_node_tree","kind":"value"},
+                "prattrs": {"type":"int2vector","kind":"value"}
+            }
+        },
+        "pg_range": {
+            "natural_key": ["rngtypid"],
+            "columns": {
+                "rngtypid": {"type":"oid","kind":"reference","references":"pg_type"},
+                "rngsubtype": {"type":"oid","kind":"reference","references":"pg_type"},
+                "rngmultitypid": {"type":"oid","kind":"reference","references":"pg_type"},
+                "rngcollation": {"type":"oid","kind":"reference","references":"pg_collation"},
+                "rngsubopc": {"type":"oid","kind":"reference","references":"pg_opclass"},
+                "rngcanonical": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "rngsubdiff": {"type":"regproc","kind":"reference","references":"pg_proc"}
+            }
+        },
+        "pg_replication_origin": {
+            "natural_key": ["roname"],
+            "columns": {
+                "roident": {"type":"oid","kind":"own_oid"},
+                "roname": {"type":"text","kind":"value"}
+            }
+        },
+        "pg_rewrite": {
+            "natural_key": ["ev_class","rulename"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "rulename": {"type":"name","kind":"value"},
+                "ev_class": {"type":"oid","kind":"reference","references":"pg_class"},
+                "ev_type": {"type":"\"char\"","kind":"value"},
+                "ev_enabled": {"type":"\"char\"","kind":"value"},
+                "is_instead": {"type":"boolean","kind":"value"},
+                "ev_qual": {"type":"pg_node_tree","kind":"value"},
+                "ev_action": {"type":"pg_node_tree","kind":"value"}
+            }
+        },
+        "pg_seclabel": {
+            "natural_key": ["classoid","objoid","objsubid","provider"],
+            "columns": {
+                "objoid": {"type":"oid","kind":"object","classid":"classoid","subid":"objsubid"},
+                "classoid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "objsubid": {"type":"integer","kind":"value"},
+                "provider": {"type":"text","kind":"value"},
+                "label": {"type":"text","kind":"value"}
+            }
+        },
+        "pg_sequence": {
+            "natural_key": ["seqrelid"],
+            "columns": {
+                "seqrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "seqtypid": {"type":"oid","kind":"reference","references":"pg_type"},
+                "seqstart": {"type":"bigint","kind":"value"},
+                "seqincrement": {"type":"bigint","kind":"value"},
+                "seqmax": {"type":"bigint","kind":"value"},
+                "seqmin": {"type":"bigint","kind":"value"},
+                "seqcache": {"type":"bigint","kind":"value"},
+                "seqcycle": {"type":"boolean","kind":"value"}
+            }
+        },
+        "pg_shdepend": {
+            "natural_key": null,
+            "columns": {
+                "dbid": {"type":"oid","kind":"reference","references":"pg_database"},
+                "classid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "objid": {"type":"oid","kind":"shdepend_object","classid":"classid","subid":"objsubid","dbid":"dbid"},
+                "objsubid": {"type":"integer","kind":"value"},
+                "refclassid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "refobjid": {"type":"oid","kind":"object","classid":"refclassid","subid":null},
+                "deptype": {"type":"\"char\"","kind":"value"}
+            }
+        },
+        "pg_shdescription": {
+            "natural_key": ["classoid","objoid"],
+            "columns": {
+                "objoid": {"type":"oid","kind":"object","classid":"classoid","subid":null},
+                "classoid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "description": {"type":"text","kind":"value"}
+            }
+        },
+        "pg_shseclabel": {
+            "natural_key": ["classoid","objoid","provider"],
+            "columns": {
+                "objoid": {"type":"oid","kind":"object","classid":"classoid","subid":null},
+                "classoid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "provider": {"type":"text","kind":"value"},
+                "label": {"type":"text","kind":"value"}
+            }
+        },
+        "pg_statistic": {
+            "excluded": true,
+            "columns": {
+                "starelid": {"type":"oid","kind":"excluded"},
+                "staattnum": {"type":"smallint","kind":"excluded"},
+                "stainherit": {"type":"boolean","kind":"excluded"},
+                "stanullfrac": {"type":"real","kind":"excluded"},
+                "stawidth": {"type":"integer","kind":"excluded"},
+                "stadistinct": {"type":"real","kind":"excluded"},
+                "stakind1": {"type":"smallint","kind":"excluded"},
+                "stakind2": {"type":"smallint","kind":"excluded"},
+                "stakind3": {"type":"smallint","kind":"excluded"},
+                "stakind4": {"type":"smallint","kind":"excluded"},
+                "stakind5": {"type":"smallint","kind":"excluded"},
+                "staop1": {"type":"oid","kind":"excluded"},
+                "staop2": {"type":"oid","kind":"excluded"},
+                "staop3": {"type":"oid","kind":"excluded"},
+                "staop4": {"type":"oid","kind":"excluded"},
+                "staop5": {"type":"oid","kind":"excluded"},
+                "stacoll1": {"type":"oid","kind":"excluded"},
+                "stacoll2": {"type":"oid","kind":"excluded"},
+                "stacoll3": {"type":"oid","kind":"excluded"},
+                "stacoll4": {"type":"oid","kind":"excluded"},
+                "stacoll5": {"type":"oid","kind":"excluded"},
+                "stanumbers1": {"type":"real[]","kind":"excluded"},
+                "stanumbers2": {"type":"real[]","kind":"excluded"},
+                "stanumbers3": {"type":"real[]","kind":"excluded"},
+                "stanumbers4": {"type":"real[]","kind":"excluded"},
+                "stanumbers5": {"type":"real[]","kind":"excluded"},
+                "stavalues1": {"type":"anyarray","kind":"excluded"},
+                "stavalues2": {"type":"anyarray","kind":"excluded"},
+                "stavalues3": {"type":"anyarray","kind":"excluded"},
+                "stavalues4": {"type":"anyarray","kind":"excluded"},
+                "stavalues5": {"type":"anyarray","kind":"excluded"}
+            }
+        },
+        "pg_statistic_ext": {
+            "natural_key": ["stxnamespace","stxname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "stxrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "stxname": {"type":"name","kind":"value"},
+                "stxnamespace": {"type":"oid","kind":"reference","references":"pg_namespace"},
+                "stxowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "stxstattarget": {"type":"integer","kind":"value"},
+                "stxkeys": {"type":"int2vector","kind":"value"},
+                "stxkind": {"type":"\"char\"[]","kind":"value"},
+                "stxexprs": {"type":"pg_node_tree","kind":"value"}
+            }
+        },
+        "pg_statistic_ext_data": {
+            "excluded": true,
+            "columns": {
+                "stxoid": {"type":"oid","kind":"excluded"},
+                "stxdinherit": {"type":"boolean","kind":"excluded"},
+                "stxdndistinct": {"type":"pg_ndistinct","kind":"excluded"},
+                "stxddependencies": {"type":"pg_dependencies","kind":"excluded"},
+                "stxdmcv": {"type":"pg_mcv_list","kind":"excluded"},
+                "stxdexpr": {"type":"pg_statistic[]","kind":"excluded"}
+            }
+        },
+        "pg_subscription": {
+            "natural_key": ["subdbid","subname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "subdbid": {"type":"oid","kind":"reference","references":"pg_database"},
+                "subskiplsn": {"type":"pg_lsn","kind":"value"},
+                "subname": {"type":"name","kind":"value"},
+                "subowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "subenabled": {"type":"boolean","kind":"value"},
+                "subbinary": {"type":"boolean","kind":"value"},
+                "substream": {"type":"\"char\"","kind":"value"},
+                "subtwophasestate": {"type":"\"char\"","kind":"value"},
+                "subdisableonerr": {"type":"boolean","kind":"value"},
+                "subpasswordrequired": {"type":"boolean","kind":"value"},
+                "subrunasowner": {"type":"boolean","kind":"value"},
+                "subconninfo": {"type":"text","kind":"excluded"},
+                "subslotname": {"type":"name","kind":"value"},
+                "subsynccommit": {"type":"text","kind":"value"},
+                "subpublications": {"type":"text[]","kind":"value"},
+                "suborigin": {"type":"text","kind":"value"}
+            }
+        },
+        "pg_subscription_rel": {
+            "natural_key": ["srsubid","srrelid"],
+            "columns": {
+                "srsubid": {"type":"oid","kind":"reference","references":"pg_subscription"},
+                "srrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "srsubstate": {"type":"\"char\"","kind":"value"},
+                "srsublsn": {"type":"pg_lsn","kind":"value"}
+            }
+        },
+        "pg_tablespace": {
+            "natural_key": ["spcname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "spcname": {"type":"name","kind":"value"},
+                "spcowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "spcacl": {"type":"aclitem[]","kind":"acl","acl_type":"t","owner":"spcowner"},
+                "spcoptions": {"type":"text[]","kind":"value"}
+            }
+        },
+        "pg_transform": {
+            "natural_key": ["trftype","trflang"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "trftype": {"type":"oid","kind":"reference","references":"pg_type"},
+                "trflang": {"type":"oid","kind":"reference","references":"pg_language"},
+                "trffromsql": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "trftosql": {"type":"regproc","kind":"reference","references":"pg_proc"}
+            }
+        },
+        "pg_trigger": {
+            "natural_key": ["tgrelid","tgname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "tgrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "tgparentid": {"type":"oid","kind":"reference","references":"pg_trigger"},
+                "tgname": {"type":"name","kind":"value"},
+                "tgfoid": {"type":"oid","kind":"reference","references":"pg_proc"},
+                "tgtype": {"type":"smallint","kind":"value"},
+                "tgenabled": {"type":"\"char\"","kind":"value"},
+                "tgisinternal": {"type":"boolean","kind":"value"},
+                "tgconstrrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "tgconstrindid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "tgconstraint": {"type":"oid","kind":"reference","references":"pg_constraint"},
+                "tgdeferrable": {"type":"boolean","kind":"value"},
+                "tginitdeferred": {"type":"boolean","kind":"value"},
+                "tgnargs": {"type":"smallint","kind":"value"},
+                "tgattr": {"type":"int2vector","kind":"value"},
+                "tgargs": {"type":"bytea","kind":"value"},
+                "tgqual": {"type":"pg_node_tree","kind":"value"},
+                "tgoldtable": {"type":"name","kind":"value"},
+                "tgnewtable": {"type":"name","kind":"value"}
+            }
+        },
+        "pg_ts_config": {
+            "natural_key": ["cfgnamespace","cfgname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "cfgname": {"type":"name","kind":"value"},
+                "cfgnamespace": {"type":"oid","kind":"reference","references":"pg_namespace"},
+                "cfgowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "cfgparser": {"type":"oid","kind":"reference","references":"pg_ts_parser"}
+            }
+        },
+        "pg_ts_config_map": {
+            "natural_key": ["mapcfg","maptokentype","mapseqno"],
+            "columns": {
+                "mapcfg": {"type":"oid","kind":"reference","references":"pg_ts_config"},
+                "maptokentype": {"type":"integer","kind":"value"},
+                "mapseqno": {"type":"integer","kind":"value"},
+                "mapdict": {"type":"oid","kind":"reference","references":"pg_ts_dict"}
+            }
+        },
+        "pg_ts_dict": {
+            "natural_key": ["dictnamespace","dictname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "dictname": {"type":"name","kind":"value"},
+                "dictnamespace": {"type":"oid","kind":"reference","references":"pg_namespace"},
+                "dictowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "dicttemplate": {"type":"oid","kind":"reference","references":"pg_ts_template"},
+                "dictinitoption": {"type":"text","kind":"value"}
+            }
+        },
+        "pg_ts_parser": {
+            "natural_key": ["prsnamespace","prsname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "prsname": {"type":"name","kind":"value"},
+                "prsnamespace": {"type":"oid","kind":"reference","references":"pg_namespace"},
+                "prsstart": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "prstoken": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "prsend": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "prsheadline": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "prslextype": {"type":"regproc","kind":"reference","references":"pg_proc"}
+            }
+        },
+        "pg_ts_template": {
+            "natural_key": ["tmplnamespace","tmplname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "tmplname": {"type":"name","kind":"value"},
+                "tmplnamespace": {"type":"oid","kind":"reference","references":"pg_namespace"},
+                "tmplinit": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "tmpllexize": {"type":"regproc","kind":"reference","references":"pg_proc"}
+            }
+        },
+        "pg_type": {
+            "natural_key": ["typnamespace","typname"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "typname": {"type":"name","kind":"value"},
+                "typnamespace": {"type":"oid","kind":"reference","references":"pg_namespace"},
+                "typowner": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "typlen": {"type":"smallint","kind":"value"},
+                "typbyval": {"type":"boolean","kind":"value"},
+                "typtype": {"type":"\"char\"","kind":"value"},
+                "typcategory": {"type":"\"char\"","kind":"value"},
+                "typispreferred": {"type":"boolean","kind":"value"},
+                "typisdefined": {"type":"boolean","kind":"value"},
+                "typdelim": {"type":"\"char\"","kind":"value"},
+                "typrelid": {"type":"oid","kind":"reference","references":"pg_class"},
+                "typsubscript": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "typelem": {"type":"oid","kind":"reference","references":"pg_type"},
+                "typarray": {"type":"oid","kind":"reference","references":"pg_type"},
+                "typinput": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "typoutput": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "typreceive": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "typsend": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "typmodin": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "typmodout": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "typanalyze": {"type":"regproc","kind":"reference","references":"pg_proc"},
+                "typalign": {"type":"\"char\"","kind":"value"},
+                "typstorage": {"type":"\"char\"","kind":"value"},
+                "typnotnull": {"type":"boolean","kind":"value"},
+                "typbasetype": {"type":"oid","kind":"reference","references":"pg_type"},
+                "typtypmod": {"type":"integer","kind":"value"},
+                "typndims": {"type":"integer","kind":"value"},
+                "typcollation": {"type":"oid","kind":"reference","references":"pg_collation"},
+                "typdefaultbin": {"type":"pg_node_tree","kind":"value"},
+                "typdefault": {"type":"text","kind":"value"},
+                "typacl": {"type":"aclitem[]","kind":"acl","acl_type":"T","owner":"typowner"}
+            }
+        },
+        "pg_user_mapping": {
+            "natural_key": ["umuser","umserver"],
+            "columns": {
+                "oid": {"type":"oid","kind":"own_oid"},
+                "umuser": {"type":"oid","kind":"reference","references":"pg_authid"},
+                "umserver": {"type":"oid","kind":"reference","references":"pg_foreign_server"},
+                "umoptions": {"type":"text[]","kind":"excluded"}
+            }
+        }
+    }
+}

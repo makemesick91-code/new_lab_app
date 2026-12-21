@@ -2195,6 +2195,15 @@ return [
         // critical variants; declared so it stays enforced.
         'tests/Feature/Deploy/DeployHardenApprovedShaGuardTest.php',
 
+        // DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C), OD-R6-2 v20 §5.8: the write-set
+        // snapshot tool — the committed column map (every oid/reg* column of
+        // every PostgreSQL 16 catalog classified; only pg_class.relfilenode a
+        // number), the exclusion list equal to §5.8, fail-closed on catalog
+        // drift, and the forward/inverse proofs (A2 item 5). Selected by the
+        // `DeployHarden` token in BOTH critical variants; declared so it stays
+        // enforced.
+        'tests/Feature/Deploy/DeployHardenR6cSnapshotTest.php',
+
         // DMS-SPN4-READY-PILOT-1 R6-B4 (rule 245): the deploy's migrate step
         // behind the host switch for the migrator — its preflight before the
         // backup, the migration account's empty environment and identity
@@ -2218,6 +2227,14 @@ return [
         // rejected form and the positive R6-B3 / narrowing-row tests (A3 item 1).
         // Selected by the `DeployHarden` token; declared so it stays enforced.
         'tests/Feature/Deploy/DeployHardenR6cLintLTest.php',
+
+        // DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C), OD-R6-2 v20 §5: the catalog
+        // digest pack (D-cat, settings record S, inventory I) — packs equal their
+        // bodies, §5.1 qualification lint with a negative per rule, and on a
+        // PostgreSQL 16 superuser connection the §5.2 canonical behaviour, drift
+        // detection and A10 item 5 hash parity. Selected by the `DeployHarden`
+        // token; declared so it stays enforced.
+        'tests/Feature/Deploy/DeployHardenR6cDigestPackTest.php',
 
         // R6-C PR-7 (G6-R6C, OD-R6-2 v20 §6.6 path 3, §7.3, §7.4): the host
         // scripts HF, HI, CS, CR and RB — root only, a target guard that never
