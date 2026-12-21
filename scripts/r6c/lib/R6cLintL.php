@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 /*
-| DMS-SPN4-READY-PILOT-1 R6-C — lint L (OD-R6-2 v19 §6.5; rows A3 item 1, A20).
+| DMS-SPN4-READY-PILOT-1 R6-C — lint L (OD-R6-2 v20 §6.5; rows A3 item 1, A20).
+| Effective successor sha256
+| cbb6b14a155b3ca72ada3d99bc36a319759b29dc83afc79cee488872b26c19d0.
 |
 | An ALLOWLIST over the four generated SQL artefacts F, T, F-held and T-held.
 | Anything this class does not recognise as one of the seventeen rows of §6.5
@@ -19,6 +21,8 @@ declare(strict_types=1);
 | §6.1/§11.3 require (off the production host for G, and at B6 on the staged
 | files) without the application.
 */
+
+require_once __DIR__.'/R6cAssertionBodies.php';
 
 final class R6cLintL
 {
@@ -227,8 +231,9 @@ final class R6cLintL
                 $previous = $statements[$i - 1];
                 if (! str_starts_with($previous, 'DO ') || $this->doKind($previous, $i, false) !== 't2_guard') {
                     $this->fail($number, 'row 12', 'every DROP ROLE must be preceded by its pinned T2 guard');
-                } elseif (($this->context['t2_guard_roles'][self::doBodyHash($previous)] ?? null) !== self::unquote($drop[1])) {
+                } elseif (! $this->t2GuardMatchesRole($previous, self::unquote($drop[1]))) {
                     // §6.4 "for that role", row 12 "each preceded by ITS guard" (review 68st L-1).
+                    // The role is the approved DROP ROLE binding; L reconstructs that guard itself.
                     $this->fail($number, 'row 12', 'the preceding T2 guard is pinned for another role');
                 }
             } elseif (preg_match('/\ADROP ROLE /', $statement) === 1) {
@@ -869,10 +874,18 @@ final class R6cLintL
             return null;
         }
         $body = $m[3];
-        $hash = self::doBodyHash($statement) ?? '';
-        foreach ($this->context['assertion_bodies'] as $kind => $hashes) {
-            if (in_array($hash, $hashes, true)) {
-                $problem = self::doBodyProblem($body);
+        try {
+            $expected = $this->reconstructedBodies();
+        } catch (InvalidArgumentException) {
+            if ($report) {
+                $this->fail($n, 'row 4', 'the DO body is not the reconstructed assertion instantiation');
+            }
+
+            return null;
+        }
+        foreach ($expected as $kind => $bodies) {
+            if (in_array($body, $bodies, true)) {
+                $problem = self::doBodyProblem($body, $kind !== 't2_guard');
                 if ($problem !== null) {
                     if ($report) {
                         $this->fail($n, 'row 4', 'a pinned DO body '.$problem);
@@ -885,24 +898,51 @@ final class R6cLintL
             }
         }
         if ($report) {
-            $this->fail($n, 'row 4', 'the DO body is not in the reviewed set (sha256 not pinned)');
+            $this->fail($n, 'row 4', 'the DO body is not the reconstructed assertion instantiation');
         }
 
         return null;
     }
 
-    /** The sha256 of a DO statement's body, or null when it is not a DO $tag$ … $tag$ block. */
-    private static function doBodyHash(string $statement): ?string
+    /**
+     * Expected DO bodies reconstructed from the committed templates, digest body
+     * and approved bindings. Caller-supplied hashes are not authority.
+     *
+     * @return array{precondition: list<string>, postcondition: list<string>, t2_guard: list<string>}
+     */
+    private function reconstructedBodies(): array
     {
-        if (preg_match('/\ADO (\$([a-z_][a-z0-9_]{0,31})\$)(.*)\1\z/s', $statement, $m) !== 1) {
-            return null;
+        $pre = (string) ($this->context['expected_dcat']['precondition'] ?? '');
+        $post = (string) ($this->context['expected_dcat']['postcondition'] ?? '');
+        $guards = [];
+        foreach ((array) ($this->context['change_set']['created_roles'] ?? []) as $role) {
+            if (is_string($role)) {
+                $guards[] = R6cAssertionBodies::t2Guard($role);
+            }
         }
 
-        return hash('sha256', $m[3]);
+        return [
+            'precondition' => [R6cAssertionBodies::precondition($pre)],
+            'postcondition' => [R6cAssertionBodies::postcondition($post)],
+            't2_guard' => array_values(array_unique($guards)),
+        ];
+    }
+
+    /** True when the DO statement is the reconstructed T2 guard for that approved role. */
+    private function t2GuardMatchesRole(string $statement, string $role): bool
+    {
+        if (preg_match('/\ADO (\$([a-z_][a-z0-9_]{0,31})\$)(.*)\1\z/s', $statement, $m) !== 1) {
+            return false;
+        }
+        try {
+            return $m[3] === R6cAssertionBodies::t2Guard($role);
+        } catch (InvalidArgumentException) {
+            return false;
+        }
     }
 
     /** Defence in depth: a reviewed body still may not carry a writing or dynamic word. */
-    private static function doBodyProblem(string $body): ?string
+    private static function doBodyProblem(string $body, bool $allowSetConfig = false): ?string
     {
         if (str_contains($body, '\\')) {
             return 'carries a backslash';
@@ -910,6 +950,9 @@ final class R6cLintL
         $code = preg_replace("/'(?:[^']|'')*'/", "''", $body) ?? '';
         $code = preg_replace('/--[^\n]*/', '', $code) ?? '';
         foreach (self::DO_BODY_FORBIDDEN as $word) {
+            if ($allowSetConfig && $word === 'SET_CONFIG') {
+                continue;
+            }
             if (preg_match('/(?<![A-Za-z0-9_])'.$word.'(?![A-Za-z0-9_])/i', $code) === 1) {
                 return 'uses a forbidden word';
             }
@@ -1084,14 +1127,31 @@ final class R6cLintL
         if (! is_string($c['application_database'] ?? null)) {
             $problems[] = 'application_database missing';
         }
-        foreach (['precondition', 'postcondition', 't2_guard'] as $kind) {
-            $hashes = $c['assertion_bodies'][$kind] ?? null;
-            if (! is_array($hashes) || array_filter($hashes, fn ($h): bool => ! is_string($h) || preg_match('/\A[0-9a-f]{64}\z/', $h) !== 1) !== []) {
-                $problems[] = "assertion_bodies.{$kind} must be a list of sha256 values";
+        foreach (['precondition', 'postcondition'] as $kind) {
+            $hash = $c['expected_dcat'][$kind] ?? null;
+            if (! is_string($hash) || preg_match('/\A[0-9a-f]{64}\z/', $hash) !== 1) {
+                $problems[] = "expected_dcat.{$kind} must be a sha256 value";
             }
         }
-        if (isset($c['assertion_bodies']) && is_array($c['assertion_bodies']) && array_diff(array_keys($c['assertion_bodies']), ['precondition', 'postcondition', 't2_guard']) !== []) {
-            $problems[] = 'assertion_bodies has an unknown kind';
+        // Caller-supplied body hashes are not authority (v20 §6.5 row 4). If present they
+        // must still be well-formed, but L reconstructs expected bytes itself.
+        if (isset($c['assertion_bodies'])) {
+            if (! is_array($c['assertion_bodies'])) {
+                $problems[] = 'assertion_bodies must be an array when present';
+            } else {
+                foreach (['precondition', 'postcondition', 't2_guard'] as $kind) {
+                    if (! isset($c['assertion_bodies'][$kind])) {
+                        continue;
+                    }
+                    $hashes = $c['assertion_bodies'][$kind];
+                    if (! is_array($hashes) || array_filter($hashes, fn ($h): bool => ! is_string($h) || preg_match('/\A[0-9a-f]{64}\z/', $h) !== 1) !== []) {
+                        $problems[] = "assertion_bodies.{$kind} must be a list of sha256 values";
+                    }
+                }
+                if (array_diff(array_keys($c['assertion_bodies']), ['precondition', 'postcondition', 't2_guard']) !== []) {
+                    $problems[] = 'assertion_bodies has an unknown kind';
+                }
+            }
         }
         foreach (['objects', 'columns', 'owners', 'grantees', 'grant_option_entries', 'databases', 'roles', 'memberships', 'default_acl', 'function_settings', 'triggers_enabled_origin', 'role_settings'] as $key) {
             if (! is_array($c['iar0'][$key] ?? null)) {
@@ -1178,15 +1238,13 @@ final class R6cLintL
                 }
             }
         }
-        // Each pinned T2 guard body maps to the one role it guards (review 68st L-1).
-        $guards = $c['assertion_bodies']['t2_guard'] ?? null;
-        $guardRoles = $c['t2_guard_roles'] ?? null;
-        if (! is_array($guardRoles) || ! is_array($guards)
-            || array_diff((array) $guards, array_map('strval', array_keys($guardRoles))) !== []
-            || array_diff(array_map('strval', array_keys($guardRoles)), (array) $guards) !== []
-            || ! self::isStringList(array_values($guardRoles))
-            || array_filter($guardRoles, fn ($r): bool => ! is_string($r) || preg_match('/\A'.self::IDENT.'\z/', $r) !== 1) !== []) {
-            $problems[] = 't2_guard_roles must map every t2_guard sha256 to one plain role identifier';
+        // T2 role bindings come from the change set. A caller hash map is not authority.
+        if (isset($c['t2_guard_roles'])) {
+            $guardRoles = $c['t2_guard_roles'];
+            if (! is_array($guardRoles) || ! self::isStringList(array_values($guardRoles))
+                || array_filter($guardRoles, fn ($r): bool => ! is_string($r) || preg_match('/\A'.self::IDENT.'\z/', $r) !== 1) !== []) {
+                $problems[] = 't2_guard_roles must map to plain role identifiers when present';
+            }
         }
         // The change-set memberships may only take the shapes §6.5 row 7 declares.
         $roles = $c['roles'] ?? [];
