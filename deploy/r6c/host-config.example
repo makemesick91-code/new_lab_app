@@ -1,0 +1,62 @@
+# R6-C PR-7 — host configuration of scripts/r6c/host/*.sh (OD-R6-2 v20 §7).
+# PLACEHOLDERS ONLY. The real values live in the restricted evidence pack and
+# on the host (§0.3, §0.5); never commit a filled copy. Read as data
+# (KEY=value per line), never sourced. Every key named here is required by the
+# steps that use it; a missing key stops the step (exit 2).
+R6C_TARGET=synthetic
+R6C_PRODUCTION_AUTHORITY=/path/to/deploy/production-host.conf
+R6C_PG16_BIN=/usr/lib/postgresql/16/bin
+R6C_PG_OS_ACCOUNT=<PostgreSQL OS account>
+R6C_PG_SOCKET_DIR=<PostgreSQL socket dir>
+R6C_PG_PORT=<port>
+R6C_SUPERUSER_ROLE=<bootstrap superuser>
+R6C_APP_DB=<application database>
+R6C_B1_IDENTITY=<sha256 of the IAR-0 superuser identity>
+R6C_PG_HBA_FILE=<pg_hba path>
+R6C_PG_HBA_FILE_MPRE_SHA256=<sha256>
+R6C_HBA_NEW_SHA256=<sha256 of staged/pg_hba.conf.new>
+R6C_PG_IDENT_FILE=<pg_ident path>
+R6C_PG_IDENT_FILE_MPRE_SHA256=<sha256>
+R6C_IDENT_NEW_SHA256=<sha256 of staged/pg_ident.conf.new>
+R6C_MIGRATION_OS_ACCOUNT=<migration OS account>
+R6C_RUNTIME_OS_ACCOUNT=<runtime OS account>
+R6C_NOLOGIN_SHELL=/usr/sbin/nologin
+R6C_WINDOW_DIR=<window dir>
+R6C_SWITCH_FILE=<switch file>
+R6C_SWITCH_OWNER=0:0
+R6C_SWITCH_NEW_SHA256=<sha256 of staged/switch.new>
+R6C_SWITCH_PRESENT_AT_MPRE=0
+# only when R6C_SWITCH_PRESENT_AT_MPRE=1:
+# R6C_SWITCH_MPRE_SHA256=<sha256>
+# R6C_SWITCH_MPRE_META=<uid>:<gid> <mode>
+R6C_FPM_POOL_DIR=<FPM pool dir>
+R6C_FPM_POOL_FILE=<pool file name>
+R6C_FPM_POOL_SHA256=<sha256>
+R6C_FPM_MASTER_UNIT=<PHP-FPM master unit>
+R6C_FPM_TEST_BIN=<absolute php-fpm binary, run with -t>
+R6C_FPM_SOCKET=<pool listen socket>
+R6C_FPM_WAIT_SECONDS=<process_control_timeout + A11 item 7 margin>
+R6C_PHP_BIN=<absolute php cli>
+R6C_CS2_MAINTENANCE=0
+R6C_NGINX_SITE_FILE=<DMS site configuration>
+R6C_NGINX_SITE_MPRE_SHA256=<sha256>
+R6C_NGINX_MAINT_SHA256=<sha256>
+R6C_NGINX_BIN=/usr/sbin/nginx
+R6C_NGINX_UNIT=<nginx unit>
+R6C_QUEUE_UNIT=<queue worker unit>
+R6C_TS_PAUSE_UNITS=<space-separated units the B4 decision pauses>
+R6C_HOLD_DROPIN=<hold drop-in file name>
+R6C_ODUPD_RECORD=<OD-UPD record (A24-S, A8 item 11)>
+R6C_ODUPD_RECORD_SHA256=<sha256>
+R6C_HOLD_PACKAGES=<name=version ... (table D3-P from A24-S)>
+R6C_MANIFEST_PATHS=<file listing the manifest paths>
+R6C_HI4_EXPECTED=<expected manifest (in-window values)>
+R6C_HI4_EXPECTED_SHA256=<sha256>
+R6C_OWNERSHIP_SCAN_ROOTS=/
+R6C_LOCK_ROOT=<lock root>
+R6C_HELD_SHELL_PID=
+R6C_HELD_BACKEND_PID=
+R6C_RB_HASHES=<window dir>/rb.sha256
+R6C_T_FILE=<window dir>/<T file>
+R6C_T_SHA256=<sha256>
+R6C_DIGEST_PACK_FILE=<window dir>/<D-cat pack (PR-2): prints one sha256>
