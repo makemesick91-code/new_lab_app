@@ -8,10 +8,12 @@
 |
 | Static: templates instantiate from the committed D-cat body; SHA256SUMS is
 | current; the reconstructed bodies embed that body unchanged; T2 guards do
-| not call set_config. Live PostgreSQL runs only on the isolated cluster
-| 127.0.0.1:55472 as r6c_eng against database r6c_pr3. Ports 5432 and 55461
-| are never used. Skip unless that cluster is a PostgreSQL 16 superuser,
-| unless R6C_DIGEST_PG_REQUIRED=1. Synthetic names only.
+| not call set_config. Live PostgreSQL runs on a PostgreSQL 16 superuser:
+| the Laravel pgsql connection and/or R6C_DIGEST_PG_DSN (GitHub-hosted
+| critical gate on 5432), or the isolated cluster 127.0.0.1:55472 as r6c_eng
+| against database r6c_pr3 when that cluster is present. FAC port 55461 is
+| refused. Skip unless a usable superuser is available, unless
+| R6C_DIGEST_PG_REQUIRED=1. Synthetic names only.
 |
 | Named DeployHarden… so the `DeployHarden` token selects it in BOTH critical
 | variants; declared in config/ci_runner.php critical_gate_mandatory_suites.
@@ -28,18 +30,62 @@ function r6caRefuseForbiddenPorts(): void
 {
     foreach (['R6C_DIGEST_PG_DSN', 'R6C_PR3_PG_DSN'] as $key) {
         $value = getenv($key);
-        if (is_string($value) && (str_contains($value, '5432') || str_contains($value, '55461'))) {
-            throw new RuntimeException('PR-3 live tests refuse ports 5432 and 55461.');
+        if (is_string($value) && str_contains($value, '55461')) {
+            throw new RuntimeException('PR-3 live tests refuse FAC port 55461.');
         }
     }
+    if (config('database.default') === 'pgsql') {
+        $c = config('database.connections.pgsql');
+        if (is_array($c) && (string) ($c['port'] ?? '') === '55461') {
+            throw new RuntimeException('PR-3 live tests refuse FAC port 55461.');
+        }
+    }
+}
+
+function r6caPg16Superuser(PDO $pdo): bool
+{
+    $row = $pdo->query("select current_setting('server_version_num')::int as v, (select rolsuper from pg_catalog.pg_roles where rolname = session_user) as s, inet_server_port() as p")->fetch(PDO::FETCH_ASSOC);
+    if ((int) $row['p'] === 55461) {
+        throw new RuntimeException('PR-3 live tests refuse FAC port 55461.');
+    }
+
+    return (int) $row['v'] >= 160000 && (int) $row['v'] < 170000 && (bool) $row['s'];
 }
 
 function r6caPdo(): ?PDO
 {
     r6caRefuseForbiddenPorts();
+    $dsn = getenv('R6C_DIGEST_PG_DSN');
+    $user = getenv('R6C_DIGEST_PG_USER') ?: null;
+    $password = getenv('R6C_DIGEST_PG_PASSWORD') ?: null;
+    if (! is_string($dsn) || $dsn === '') {
+        $c = config('database.connections.pgsql');
+        if (config('database.default') === 'pgsql' && is_array($c)) {
+            $host = (string) ($c['host'] ?? '');
+            $dsn = 'pgsql:'.($host !== '' ? 'host='.$host.';' : '').'port='.($c['port'] ?? 5432).';dbname='.($c['database'] ?? '');
+            $user = (string) ($c['username'] ?? '');
+            $password = (string) ($c['password'] ?? '');
+        }
+    }
+    if (is_string($dsn) && $dsn !== '') {
+        try {
+            $pdo = new PDO($dsn, $user, $password ?? (getenv('R6C_DIGEST_PG_PASSWORD') ?: null), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            if (r6caPg16Superuser($pdo)) {
+                return $pdo;
+            }
+        } catch (RuntimeException $e) {
+            throw $e;
+        } catch (Throwable) {
+            // Fall through to the isolated cluster when the CI/DSN path is absent.
+        }
+    }
+
     try {
         $admin = new PDO('pgsql:host=127.0.0.1;port=55472;dbname=postgres', 'r6c_eng', null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $row = $admin->query("select current_setting('server_version_num')::int as v, (select rolsuper from pg_catalog.pg_roles where rolname = session_user) as s, inet_server_port() as p")->fetch(PDO::FETCH_ASSOC);
+        if ((int) $row['p'] === 55461) {
+            throw new RuntimeException('PR-3 live tests refuse FAC port 55461.');
+        }
         if ((int) $row['v'] < 160000 || (int) $row['v'] >= 170000 || ! $row['s'] || (int) $row['p'] !== 55472) {
             return null;
         }
@@ -48,8 +94,11 @@ function r6caPdo(): ?PDO
             $admin->exec('CREATE DATABASE r6c_pr3');
         }
         $pdo = new PDO('pgsql:host=127.0.0.1;port=55472;dbname=r6c_pr3', 'r6c_eng', null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        if ((int) $pdo->query('select inet_server_port()')->fetchColumn() === 55461) {
+            throw new RuntimeException('PR-3 live tests refuse FAC port 55461.');
+        }
         if ((int) $pdo->query('select inet_server_port()')->fetchColumn() !== 55472) {
-            throw new RuntimeException('PR-3 live tests refuse any port other than 55472.');
+            return null;
         }
 
         return $pdo;
@@ -65,9 +114,9 @@ function r6caTx(): PDO
     $pdo = r6caPdo();
     if ($pdo === null) {
         if (getenv('R6C_DIGEST_PG_REQUIRED') === '1') {
-            throw new RuntimeException('R6C_DIGEST_PG_REQUIRED=1 but isolated PostgreSQL 16 superuser 127.0.0.1:55472 user r6c_eng is not available.');
+            throw new RuntimeException('R6C_DIGEST_PG_REQUIRED=1 but no PostgreSQL 16 superuser connection is available.');
         }
-        test()->markTestSkipped('needs isolated PostgreSQL 16 superuser 127.0.0.1:55472 user r6c_eng (or R6C_DIGEST_PG_REQUIRED=1).');
+        test()->markTestSkipped('needs a PostgreSQL 16 superuser connection (GitHub-hosted critical gate, R6C_DIGEST_PG_DSN, or isolated 127.0.0.1:55472).');
     }
     $pdo->beginTransaction();
     $pdo->exec('SET LOCAL search_path = pg_catalog, pg_temp');
@@ -103,12 +152,44 @@ it('covers the complete save/pin/query/restore/assert sequence in the body hash'
         ->and($body)->toContain('r6c d-cat assertion restore failed');
 });
 
-it('refuses live connections on ports 5432 and 55461', function () {
-    $source = (string) file_get_contents(__FILE__);
-    expect($source)->toContain('127.0.0.1;port=55472')
+it('uses the CI pgsql service for live proofs and still refuses FAC port 55461', function () {
+    $pdoFn = new ReflectionFunction('r6caPdo');
+    $refuseFn = new ReflectionFunction('r6caRefuseForbiddenPorts');
+    $lines = file(__FILE__);
+    $pdoSource = implode('', array_slice($lines, $pdoFn->getStartLine() - 1, $pdoFn->getEndLine() - $pdoFn->getStartLine() + 1));
+    $refuseSource = implode('', array_slice($lines, $refuseFn->getStartLine() - 1, $refuseFn->getEndLine() - $refuseFn->getStartLine() + 1));
+
+    expect($pdoSource)->toContain("config('database.connections.pgsql')")
+        ->toContain('R6C_DIGEST_PG_DSN')
+        ->toContain("port='.(\$c['port'] ?? 5432)")
+        ->toContain('127.0.0.1;port=55472')
         ->toContain('dbname=r6c_pr3')
         ->toContain('r6c_eng')
-        ->not->toContain("port='.(\$c['port'] ?? 5432)");
+        ->not->toContain('refuse any port other than 55472');
+    expect($refuseSource)->toContain('55461')
+        ->not->toContain('5432');
+
+    $previousDigest = getenv('R6C_DIGEST_PG_DSN');
+    $previousPr3 = getenv('R6C_PR3_PG_DSN');
+    try {
+        putenv('R6C_PR3_PG_DSN');
+        putenv('R6C_DIGEST_PG_DSN=pgsql:host=127.0.0.1;port=5432;dbname=testing');
+        r6caRefuseForbiddenPorts();
+
+        putenv('R6C_DIGEST_PG_DSN=pgsql:host=127.0.0.1;port=55461;dbname=testing');
+        expect(fn () => r6caRefuseForbiddenPorts())->toThrow(RuntimeException::class);
+    } finally {
+        if ($previousDigest === false) {
+            putenv('R6C_DIGEST_PG_DSN');
+        } else {
+            putenv('R6C_DIGEST_PG_DSN='.$previousDigest);
+        }
+        if ($previousPr3 === false) {
+            putenv('R6C_PR3_PG_DSN');
+        } else {
+            putenv('R6C_PR3_PG_DSN='.$previousPr3);
+        }
+    }
 });
 
 it('keeps committed templates, SHA256SUMS and --check current', function () {
