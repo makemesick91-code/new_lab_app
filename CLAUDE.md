@@ -188,6 +188,7 @@ after you open a file it covers. When you plan work in a domain before opening a
   read `graphify-out/GRAPH_REPORT.md` only for broad architecture review; run `graphify update .` after code changes.
   Check the toolchain with `bash scripts/dev/toolchain-readiness-check.sh` (rule 234); a missing tool's step is NOT RUN.
 - **CG-23a Token-efficient hybrid execution (rule 254, `docs/governance/token-efficient-hybrid-execution-policy.md`).** Parallel independent work, sequential shared-critical work, scoped workers, evidence reuse, delta-only interim reports. Never overrides safety, testing or authorization.
+- **CG-23b Host RAM limit (rule 254 addendum, `docs/governance/rule-254-host-ram-limit-addendum.md`).** Maximum aggregate physical host RAM is 25 GB. Measure host-wide physical memory. Never overrides safety, testing or authorization.
 - **CG-24 Do not grow this file.** A sprint closure record goes to `docs/sprints/<sprint-id>.md` (the
   `sprint-doc-writer` skill). A durable rule goes to `.cursor/rules/NNN-*.mdc`, plus one line in the matching
   `.claude/rules/<domain>.md`. The GO tag itself is the release record. Edit this file only when a

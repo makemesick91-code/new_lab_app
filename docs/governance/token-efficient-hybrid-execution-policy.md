@@ -17,6 +17,8 @@ modules, sprints, phases, workers, agents and development sessions. Enforcement:
 - Article 4's "up to three concurrent subagents" is a default, not a limit; independent-review separation is kept.
 - Rule 255 (2026-12-20, ODAS) qualifies TEHE "mandatory signature" blockers: request Owner digital approval or
   legally required clinical/patient signatures, never non-Owner internal administrative wet signatures.
+- Host RAM limit addendum (2026-12-22, ODAS-TEHE-RAM25-PUBLICATION): maximum aggregate physical host RAM is 25 GB.
+  Canonical text: `docs/governance/rule-254-host-ram-limit-addendum.md`.
 
 ---
 
