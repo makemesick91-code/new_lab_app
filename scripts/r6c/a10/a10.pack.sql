@@ -666,12 +666,51 @@ SELECT line FROM (
       WHEN k.cls OPERATOR(pg_catalog.=) 'FULL_DML' AND p.priv OPERATOR(pg_catalog.=) ANY (ARRAY['INSERT', 'UPDATE', 'DELETE']::pg_catalog.text[]) THEN true
       WHEN k.cls OPERATOR(pg_catalog.=) 'APPEND_ONLY' AND p.priv OPERATOR(pg_catalog.=) 'INSERT' THEN true
       WHEN k.cls OPERATOR(pg_catalog.=) 'APPEND_ONLY_WITH_COLUMNS' AND p.priv OPERATOR(pg_catalog.=) 'INSERT' THEN true
-      WHEN k.cls OPERATOR(pg_catalog.=) 'APPEND_ONLY_WITH_COLUMNS' AND p.priv OPERATOR(pg_catalog.=) 'UPDATE' THEN true
       ELSE false
     END AS ok
   ) AS e
   WHERE n.nspname OPERATOR(pg_catalog.=) 'public'
     AND pg_catalog.has_table_privilege(b.runtime, c.oid, p.priv) IS DISTINCT FROM e.ok
+  UNION ALL
+  SELECT 'drift|col|' OPERATOR(pg_catalog.||) c.relname OPERATOR(pg_catalog.||) '|' OPERATOR(pg_catalog.||) a.attname
+         OPERATOR(pg_catalog.||) '|UPDATE|expected|' OPERATOR(pg_catalog.||) e.ok::pg_catalog.text
+         OPERATOR(pg_catalog.||) '|actual|' OPERATOR(pg_catalog.||) pg_catalog.has_column_privilege(b.runtime, c.oid, a.attnum, 'UPDATE')::pg_catalog.text
+  FROM classes AS k
+  JOIN pg_catalog.pg_class AS c ON c.relname OPERATOR(pg_catalog.=) k.tbl
+  JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+  JOIN pg_catalog.pg_attribute AS a ON a.attrelid OPERATOR(pg_catalog.=) c.oid
+  CROSS JOIN bind AS b
+  CROSS JOIN LATERAL (
+    SELECT CASE
+      WHEN k.cls OPERATOR(pg_catalog.=) 'FULL_DML' THEN true
+      WHEN k.cls OPERATOR(pg_catalog.=) 'APPEND_ONLY_WITH_COLUMNS'
+           AND (',' OPERATOR(pg_catalog.||) k.cols OPERATOR(pg_catalog.||) ',') OPERATOR(pg_catalog.~~) ('%,' OPERATOR(pg_catalog.||) a.attname OPERATOR(pg_catalog.||) ',%') THEN true
+      ELSE false
+    END AS ok
+  ) AS e
+  WHERE n.nspname OPERATOR(pg_catalog.=) 'public' AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped
+    AND pg_catalog.has_column_privilege(b.runtime, c.oid, a.attnum, 'UPDATE') IS DISTINCT FROM e.ok
+  UNION ALL
+  SELECT 'drift|seq|' OPERATOR(pg_catalog.||) c.relname OPERATOR(pg_catalog.||) '|' OPERATOR(pg_catalog.||) p.priv
+         OPERATOR(pg_catalog.||) '|expected|' OPERATOR(pg_catalog.||) e.ok::pg_catalog.text
+         OPERATOR(pg_catalog.||) '|actual|' OPERATOR(pg_catalog.||) pg_catalog.has_sequence_privilege(b.runtime, c.oid, p.priv)::pg_catalog.text
+  FROM pg_catalog.pg_class AS c
+  JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+  CROSS JOIN bind AS b
+  CROSS JOIN (VALUES ('USAGE'), ('SELECT'), ('UPDATE')) AS p(priv)
+  CROSS JOIN LATERAL (
+    SELECT (p.priv OPERATOR(pg_catalog.=) ANY (ARRAY['USAGE', 'SELECT']::pg_catalog.text[])) AS ok
+  ) AS e
+  WHERE n.nspname OPERATOR(pg_catalog.=) 'public' AND c.relkind OPERATOR(pg_catalog.=) 'S'
+    AND pg_catalog.has_sequence_privilege(b.runtime, c.oid, p.priv) IS DISTINCT FROM e.ok
+  UNION ALL
+  SELECT 'drift|fn|' OPERATOR(pg_catalog.||) p.oid::pg_catalog.regprocedure::pg_catalog.text
+         OPERATOR(pg_catalog.||) '|EXECUTE|expected|false|actual|' OPERATOR(pg_catalog.||) pg_catalog.has_function_privilege(b.runtime, p.oid, 'EXECUTE')::pg_catalog.text
+  FROM pg_catalog.pg_proc AS p
+  JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) p.pronamespace
+  CROSS JOIN bind AS b
+  WHERE n.nspname OPERATOR(pg_catalog.=) 'public' AND p.prosecdef
+    AND pg_catalog.has_function_privilege(b.runtime, p.oid, 'EXECUTE')
   UNION ALL
   SELECT 'r245|runtime_owns|' OPERATOR(pg_catalog.||) (
     SELECT pg_catalog.count(*)::pg_catalog.text FROM pg_catalog.pg_shdepend AS d
@@ -757,7 +796,7 @@ SELECT line FROM (
          OPERATOR(pg_catalog.||) '|temp|' OPERATOR(pg_catalog.||) pg_catalog.has_database_privilege('public', d.oid, 'TEMPORARY')::pg_catalog.text
   FROM pg_catalog.pg_database AS d
   CROSS JOIN bind AS b
-  WHERE d.datname OPERATOR(pg_catalog.<>) b.appdb AND NOT d.datistemplate
+  WHERE d.datname OPERATOR(pg_catalog.<>) b.appdb
   UNION ALL
   SELECT 'a21|pg_stat_statements_schema|' OPERATOR(pg_catalog.||) COALESCE((
     SELECT n.nspname FROM pg_catalog.pg_extension AS e
