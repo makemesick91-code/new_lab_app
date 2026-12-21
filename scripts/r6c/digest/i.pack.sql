@@ -1,4 +1,4 @@
--- r6c-digest-pack/1 i — OD-R6-2 v19 §5 (G6-R6C). GENERATED from i.body.sql by
+-- r6c-digest-pack/1 i — OD-R6-2 v20 §5 (G6-R6C). GENERATED from i.body.sql by
 -- scripts/r6c/lib/R6cDigestPack.php; never edit by hand (php scripts/r6c/digest-pack.php --check).
 -- Run (§5.1, B1 read-only form, pack on stdin):
 --   sudo -u <PostgreSQL OS account> env PGOPTIONS='-c default_transaction_read_only=on' \
@@ -36,7 +36,7 @@ SET LOCAL client_encoding = 'UTF8';
 \pset tuples_only on
 \pset pager off
 SELECT d.line FROM (
--- r6c-digest-body/1 i — OD-R6-2 v19 §5.7, the inventory I (no row data) (G6-R6C). One read-only SELECT whose single
+-- r6c-digest-body/1 i — OD-R6-2 v20 §5.7, the inventory I (no row data) (G6-R6C). One read-only SELECT whose single
 -- column `line` is canonical text. Definition hashes are sha256 over pg_catalog renderings; no row data of any
 -- application table is read except the migration names of public.migrations, which the pack's preamble first proves
 -- to be an ordinary table with a character-typed `migration` column (no view, so no code runs as the superuser).
@@ -71,13 +71,27 @@ WITH
     WHERE NOT t.tgisinternal
     UNION ALL
     -- internal (constraint) triggers: their names embed OIDs, so each is identified by its constraint, table, timing/event
-    -- bits and function, never by name; the definition is its enabled state (ALTER TABLE ... DISABLE TRIGGER ALL)
+    -- bits and function, never by name; the definition is its enabled state (ALTER TABLE ... DISABLE TRIGGER ALL).
+    -- pg_get_triggerdef is not used. An unresolved required identity raises.
     SELECT 'internal-trigger',
            pg_catalog.format('%s|%s|%s|%s|%s',
-                             COALESCE((pg_catalog.pg_identify_object('pg_catalog.pg_constraint'::pg_catalog.regclass, k.oid, 0)).identity, '?'),
-                             COALESCE(k.contype::pg_catalog.text, '?'),
+                             CASE
+                               WHEN t.tgconstraint OPERATOR(pg_catalog.=) 0
+                                 OR k.oid IS NULL
+                                 OR (pg_catalog.pg_identify_object('pg_catalog.pg_constraint'::pg_catalog.regclass, k.oid, 0)).identity IS NULL
+                                 THEN (1 OPERATOR(pg_catalog./) COALESCE(pg_catalog.length((pg_catalog.pg_identify_object('pg_catalog.pg_constraint'::pg_catalog.regclass, k.oid, 0)).identity), 0))::pg_catalog.text
+                               ELSE (pg_catalog.pg_identify_object('pg_catalog.pg_constraint'::pg_catalog.regclass, k.oid, 0)).identity
+                             END,
+                             CASE
+                               WHEN k.contype IS NULL THEN (1 OPERATOR(pg_catalog./) COALESCE(pg_catalog.length(k.contype::pg_catalog.text), 0))::pg_catalog.text
+                               ELSE k.contype::pg_catalog.text
+                             END,
                              (pg_catalog.pg_identify_object('pg_catalog.pg_class'::pg_catalog.regclass, c.oid, 0)).identity, t.tgtype,
-                             (pg_catalog.pg_identify_object('pg_catalog.pg_proc'::pg_catalog.regclass, t.tgfoid, 0)).identity),
+                             CASE
+                               WHEN (pg_catalog.pg_identify_object('pg_catalog.pg_proc'::pg_catalog.regclass, t.tgfoid, 0)).identity IS NULL
+                                 THEN (1 OPERATOR(pg_catalog./) COALESCE(pg_catalog.length((pg_catalog.pg_identify_object('pg_catalog.pg_proc'::pg_catalog.regclass, t.tgfoid, 0)).identity), 0))::pg_catalog.text
+                               ELSE (pg_catalog.pg_identify_object('pg_catalog.pg_proc'::pg_catalog.regclass, t.tgfoid, 0)).identity
+                             END),
            pg_catalog.format('%L', t.tgenabled)
     FROM pg_catalog.pg_trigger AS t
     JOIN pg_catalog.pg_class AS c ON c.oid OPERATOR(pg_catalog.=) t.tgrelid

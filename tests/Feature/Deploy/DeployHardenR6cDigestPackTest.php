@@ -1,7 +1,7 @@
 <?php
 
 /*
-| DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C) — the catalog digest pack: D-cat (OD-R6-2 v19 §5.1-§5.5), the settings
+| DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C) — the catalog digest pack: D-cat (OD-R6-2 v20 §5.1-§5.5), the settings
 | record S (§5.6) and the inventory I (§5.7).
 |
 | Two layers:
@@ -251,6 +251,33 @@ it('records every §5.7 part in I', function () {
     }
 });
 
+it('uses v20 typed N2 identities and refuses unresolved required names (A1 item 9)', function () {
+    $dcat = R6cDigestPack::default()->body('d-cat');
+    expect($dcat)->toContain("role:%I")
+        ->toContain("namespace:%I")
+        ->toContain("'no-namespace'")
+        ->toContain("'all-databases'")
+        ->toContain("'all-roles'")
+        ->toContain("database:%I")
+        ->not->toContain("COALESCE(dn.name, 'none')")
+        ->not->toContain("COALESCE(d.datname::pg_catalog.text, 'all')")
+        ->not->toContain("COALESCE(r.name, 'all')");
+    expect($dcat)->toContain('OPERATOR(pg_catalog./)')
+        ->not->toContain("COALESCE(dr.name, '?')");
+});
+
+it('refuses unresolved internal-trigger identity and omits generated OID-bearing names from I (A1 item 10)', function () {
+    $dcat = R6cDigestPack::default()->body('d-cat');
+    $inv = R6cDigestPack::default()->body('i');
+    expect($dcat)->not->toContain("COALESCE((pg_catalog.pg_identify_object('pg_catalog.pg_constraint'::pg_catalog.regclass, k.oid, 0)).identity, '?')")
+        ->not->toContain("COALESCE(k.contype::pg_catalog.text, '?')");
+    expect($inv)->not->toContain("COALESCE((pg_catalog.pg_identify_object('pg_catalog.pg_constraint'::pg_catalog.regclass, k.oid, 0)).identity, '?')")
+        ->not->toContain("COALESCE(k.contype::pg_catalog.text, '?')");
+    $internal = substr($inv, (int) strpos($inv, "'internal-trigger'"));
+    $internal = substr($internal, 0, (int) strpos($internal, 'UNION ALL'));
+    expect($internal)->not->toContain('pg_get_triggerdef');
+});
+
 it('rejects each unsafe body form', function (string $body, string $finding) {
     expect(implode("\n", R6cDigestPack::lintBody($body)))->toContain($finding);
 })->with([
@@ -369,11 +396,11 @@ it('detects every kind of drift', function (string $setup, string $change, strin
     'membership' => ['', 'GRANT r6cd_a TO r6cd_b', "membership|'r6cd_a'|'r6cd_b'|"],
     'membership option' => ['GRANT r6cd_a TO r6cd_b', 'GRANT r6cd_a TO r6cd_b WITH INHERIT FALSE', "membership|'r6cd_a'|'r6cd_b'|"],
     'predefined role membership' => ['', 'GRANT pg_read_all_data TO r6cd_b', "role|'pg_read_all_data'|"],
-    'default privilege' => ['', 'ALTER DEFAULT PRIVILEGES FOR ROLE r6cd_a IN SCHEMA public GRANT SELECT ON TABLES TO r6cd_b', "default-acl|'r6cd_a'|'public'|'r'"],
-    'global default privilege' => ['', 'ALTER DEFAULT PRIVILEGES FOR ROLE r6cd_a REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC', "default-acl|'r6cd_a'|'none'|'f'"],
+    'default privilege' => ['', 'ALTER DEFAULT PRIVILEGES FOR ROLE r6cd_a IN SCHEMA public GRANT SELECT ON TABLES TO r6cd_b', "default-acl|'role:r6cd_a'|'namespace:public'|'r'"],
+    'global default privilege' => ['', 'ALTER DEFAULT PRIVILEGES FOR ROLE r6cd_a REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC', "default-acl|'role:r6cd_a'|'no-namespace'|'f'"],
     'role attribute' => ['', 'ALTER ROLE r6cd_a CREATEDB', "role|'r6cd_a'|f|t|f|t|"],
     'password presence' => ['', "ALTER ROLE r6cd_a PASSWORD 'syn-throwaway-r6cd'", "role|'r6cd_a'|f|t|f|f|f|f|f|-1|NULL|t"],
-    'role setting' => ['', "ALTER ROLE r6cd_a SET statement_timeout = '5s'", "db-role-setting|'all'|'r6cd_a'|"],
+    'role setting' => ['', "ALTER ROLE r6cd_a SET statement_timeout = '5s'", "db-role-setting|'all-databases'|'role:r6cd_a'|"],
     'database ACL' => ['', 'REVOKE TEMPORARY ON DATABASE postgres FROM PUBLIC', "acl|database|'postgres'|"],
     'function security' => ['CREATE FUNCTION public.r6cd_f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$', 'ALTER FUNCTION public.r6cd_f() SECURITY DEFINER', "function|'f'|'public.r6cd_f()'|"],
     'row security' => ['', 'ALTER TABLE public.r6cd_d ENABLE ROW LEVEL SECURITY', "relation|'r'|'public.r6cd_d'|"],
@@ -420,6 +447,87 @@ it('records internal FK triggers OID-free and changes D-cat and I when they are 
     'DISABLE TRIGGER ALL' => ['ALTER TABLE public.r6cd_c DISABLE TRIGGER ALL'],
     'ENABLE REPLICA TRIGGER (internal)' => [R6CD_FK_REPLICA],
 ]);
+
+it('keeps a global default ACL distinct from a schema named none, and a global setting distinct from a database or role named all (v20 N2)', function () {
+    $pdo = r6cdTx();
+    $pdo->exec('CREATE ROLE r6cd_n2');
+    $pdo->exec('CREATE ROLE "all"');
+    $pdo->exec('CREATE SCHEMA none');
+    $pdo->exec('ALTER DEFAULT PRIVILEGES FOR ROLE r6cd_n2 REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC');
+    $pdo->exec('ALTER DEFAULT PRIVILEGES FOR ROLE r6cd_n2 IN SCHEMA none GRANT SELECT ON TABLES TO r6cd_n2');
+    $pdo->exec('ALTER ROLE ALL SET statement_timeout = \'7s\'');
+    $pdo->exec('ALTER ROLE "all" SET statement_timeout = \'8s\'');
+    $text = implode("\n", r6cdLines($pdo, 'd-cat'));
+    expect($text)->toContain("default-acl|'role:r6cd_n2'|'no-namespace'|'f'")
+        ->toContain("default-acl|'role:r6cd_n2'|'namespace:\"none\"'|'r'")
+        ->toContain("db-role-setting|'all-databases'|'all-roles'|")
+        ->toContain("db-role-setting|'all-databases'|'role:\"all\"'|")
+        ->not->toContain("default-acl|'r6cd_n2'|'none'|")
+        ->not->toContain("db-role-setting|'all'|'all'|");
+});
+
+it('records a named database setting as database: and refuses an unresolved default-ACL role (v20 N2)', function () {
+    $admin = r6cdPdo();
+    if ($admin === null) {
+        if (getenv('R6C_DIGEST_PG_REQUIRED') === '1') {
+            throw new RuntimeException('R6C_DIGEST_PG_REQUIRED=1 but no PostgreSQL 16 superuser connection is available.');
+        }
+        test()->markTestSkipped('needs a PostgreSQL 16 superuser connection (GitHub-hosted critical gate, or R6C_DIGEST_PG_DSN).');
+    }
+    $admin->exec('DROP DATABASE IF EXISTS "all"');
+    $admin->exec('CREATE DATABASE "all"');
+    try {
+        $admin->exec('ALTER DATABASE "all" SET statement_timeout = \'9s\'');
+        $pdo = r6cdTx();
+        $text = implode("\n", r6cdLines($pdo, 'd-cat'));
+        expect($text)->toContain("db-role-setting|'database:\"all\"'|'all-roles'|")
+            ->not->toContain("db-role-setting|'all'|");
+        $pdo->exec("INSERT INTO pg_catalog.pg_default_acl (oid, defaclrole, defaclnamespace, defaclobjtype, defaclacl) VALUES (999991, 999992, 0, 'r', '{}')");
+        expect(fn () => r6cdLines($pdo, 'd-cat'))->toThrow(PDOException::class);
+    } finally {
+        if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        $admin->exec('DROP DATABASE IF EXISTS "all"');
+    }
+});
+
+it('refuses an internal trigger whose constraint identity cannot be reconstructed (v20 MA02)', function () {
+    $pdo = r6cdTx();
+    $pdo->exec(R6CD_FK);
+    $pdo->exec("UPDATE pg_catalog.pg_trigger SET tgconstraint = 0 WHERE tgisinternal AND tgrelid = 'public.r6cd_c'::regclass");
+    expect(fn () => r6cdLines($pdo, 'd-cat'))->toThrow(PDOException::class)
+        ->and(fn () => r6cdLines($pdo, 'i'))->toThrow(PDOException::class);
+});
+
+it('quotes legal N2 names stably (v20 N2)', function () {
+    $pdo = r6cdTx();
+    $pdo->exec('CREATE ROLE "r6cd n2"');
+    $pdo->exec('CREATE SCHEMA "n2 schema"');
+    $pdo->exec('ALTER DEFAULT PRIVILEGES FOR ROLE "r6cd n2" IN SCHEMA "n2 schema" GRANT SELECT ON TABLES TO "r6cd n2"');
+    $text = implode("\n", r6cdLines($pdo, 'd-cat'));
+    expect($text)->toContain('default-acl|\'role:"r6cd n2"\'|\'namespace:"n2 schema"\'|\'r\'');
+});
+
+it('keeps partition-parent internal-trigger identities reconstructable, preserves multiplicity, and omits generated names (v20 MA02)', function () {
+    $pdo = r6cdTx();
+    $pdo->exec('CREATE TABLE public.r6cd_pref (id int PRIMARY KEY)');
+    $pdo->exec('CREATE TABLE public.r6cd_pchild (id int, pref int REFERENCES public.r6cd_pref(id)) PARTITION BY RANGE (id)');
+    $pdo->exec('CREATE TABLE public.r6cd_pchild_1 PARTITION OF public.r6cd_pchild FOR VALUES FROM (0) TO (10)');
+    expect((int) $pdo->query("SELECT count(*) FROM pg_trigger WHERE tgisinternal AND tgparentid <> 0 AND tgrelid = 'public.r6cd_pchild_1'::regclass")->fetchColumn())->toBe(2);
+    $catText = implode("\n", r6cdLines($pdo, 'd-cat'));
+    $invText = implode("\n", r6cdLines($pdo, 'i'));
+    expect($catText)->not->toContain('RI_ConstraintTrigger')
+        ->not->toContain("trigger-internal|'?'")
+        ->and(substr_count($catText, "trigger-internal|'r6cd_pchild_pref_fkey on public.r6cd_pchild'|'f'|'public.r6cd_pchild'|"))->toBe(2)
+        ->and(substr_count($catText, "trigger-internal|'r6cd_pchild_pref_fkey on public.r6cd_pchild_1'|'f'|'public.r6cd_pchild_1'|"))->toBe(2)
+        ->and(substr_count($catText, "trigger-internal|'r6cd_pchild_pref_fkey on public.r6cd_pchild'|'f'|'public.r6cd_pref'|"))->toBe(2);
+    expect($invText)->not->toContain('RI_ConstraintTrigger');
+    $cat = r6cdHash($pdo, 'd-cat');
+    $pdo->exec('ALTER TABLE public.r6cd_pchild DROP CONSTRAINT r6cd_pchild_pref_fkey');
+    $pdo->exec('ALTER TABLE public.r6cd_pchild ADD CONSTRAINT r6cd_pchild_pref_fkey FOREIGN KEY (pref) REFERENCES public.r6cd_pref (id)');
+    expect(r6cdHash($pdo, 'd-cat'))->toBe($cat);
+});
 
 it('gives identical D-cat and I under any session TimeZone, DateStyle, IntervalStyle and identifier quoting (68sy F1)', function () {
     $pdo = r6cdTx();

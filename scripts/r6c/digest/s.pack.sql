@@ -1,4 +1,4 @@
--- r6c-digest-pack/1 s — OD-R6-2 v19 §5 (G6-R6C). GENERATED from s.body.sql by
+-- r6c-digest-pack/1 s — OD-R6-2 v20 §5 (G6-R6C). GENERATED from s.body.sql by
 -- scripts/r6c/lib/R6cDigestPack.php; never edit by hand (php scripts/r6c/digest-pack.php --check).
 -- Run (§5.1, B1 read-only form, pack on stdin):
 --   sudo -u <PostgreSQL OS account> env PGOPTIONS='-c default_transaction_read_only=on' \
@@ -22,7 +22,7 @@ SET LOCAL client_encoding = 'UTF8';
 \pset tuples_only on
 \pset pager off
 SELECT d.line FROM (
--- r6c-digest-body/1 s — OD-R6-2 v19 §5.6, the settings record S (G6-R6C). One read-only SELECT whose single
+-- r6c-digest-body/1 s — OD-R6-2 v20 §5.6, the settings record S (G6-R6C). One read-only SELECT whose single
 -- column `line` is canonical text; recorded separately from D-cat. The connection-pooler item of §5.6 is read from
 -- the host's configuration, not from SQL, and is therefore not part of this pack. Every name is pg_catalog-qualified.
 WITH

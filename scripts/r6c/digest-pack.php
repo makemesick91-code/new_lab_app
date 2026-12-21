@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /*
-| DMS-SPN4-READY-PILOT-1 R6-C — catalog digest pack maintenance (OD-R6-2 v19 §5).
+| DMS-SPN4-READY-PILOT-1 R6-C — catalog digest pack maintenance (OD-R6-2 v20 §5).
 |
 |   php scripts/r6c/digest-pack.php --check   exit 0 when every pack equals the rendering of its body, every body
 |                                             passes the static lint and SHA256SUMS is current; 1 otherwise

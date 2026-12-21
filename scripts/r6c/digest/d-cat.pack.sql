@@ -1,4 +1,4 @@
--- r6c-digest-pack/1 d-cat — OD-R6-2 v19 §5 (G6-R6C). GENERATED from d-cat.body.sql by
+-- r6c-digest-pack/1 d-cat — OD-R6-2 v20 §5 (G6-R6C). GENERATED from d-cat.body.sql by
 -- scripts/r6c/lib/R6cDigestPack.php; never edit by hand (php scripts/r6c/digest-pack.php --check).
 -- Run (§5.1, B1 read-only form, pack on stdin):
 --   sudo -u <PostgreSQL OS account> env PGOPTIONS='-c default_transaction_read_only=on' \
@@ -28,7 +28,7 @@ SET LOCAL client_encoding = 'UTF8';
 \pset tuples_only on
 \pset pager off
 SELECT d.line FROM (
--- r6c-digest-body/1 d-cat — OD-R6-2 v19 §5.1-§5.5 (G6-R6C). One read-only SELECT whose single column `line`
+-- r6c-digest-body/1 d-cat — OD-R6-2 v20 §5.1-§5.5 (G6-R6C). One read-only SELECT whose single column `line`
 -- is the canonical form (§5.2). Embedded unchanged by the pinned assertion bodies (§6.2 item 3); wrapped by
 -- scripts/r6c/lib/R6cDigestPack.php into d-cat.pack.sql. Every relation, function, operator, type and collation
 -- is pg_catalog-qualified (§5.1). No OID is output except a large-object OID (§5.2). No credential column is read.
@@ -153,7 +153,13 @@ WITH
     SELECT 'type', t.ident, COALESCE(t.acl, pg_catalog.acldefault('T', t.owner)) FROM ty AS t WHERE t.is_user
     UNION ALL
     SELECT 'default-acl',
-           pg_catalog.format('%L|%L|%L', COALESCE(dr.name, '?'), COALESCE(dn.name, 'none'), da.defaclobjtype),
+           CASE
+             WHEN dr.name IS NULL THEN (1 OPERATOR(pg_catalog./) COALESCE(pg_catalog.length(dr.name), 0))::pg_catalog.text
+             WHEN da.defaclnamespace OPERATOR(pg_catalog.=) 0 THEN
+               pg_catalog.format('%L|%L|%L', pg_catalog.format('role:%I', dr.name), 'no-namespace', da.defaclobjtype)
+             WHEN dn.name IS NULL THEN (1 OPERATOR(pg_catalog./) COALESCE(pg_catalog.length(dn.name), 0))::pg_catalog.text
+             ELSE pg_catalog.format('%L|%L|%L', pg_catalog.format('role:%I', dr.name), pg_catalog.format('namespace:%I', dn.name), da.defaclobjtype)
+           END,
            da.defaclacl
     FROM pg_catalog.pg_default_acl AS da
     LEFT JOIN ro AS dr ON dr.oid OPERATOR(pg_catalog.=) da.defaclrole
@@ -271,7 +277,7 @@ SELECT pg_catalog.format('type|%L|%L', t.ident, COALESCE(r.name, '?'))
 FROM ty AS t LEFT JOIN ro AS r ON r.oid OPERATOR(pg_catalog.=) t.owner
 WHERE t.is_user
 UNION ALL
--- item 9: pg_default_acl rows, identified by (role, namespace or none, object type)
+-- item 9: pg_default_acl rows, identified by (typed role, typed namespace, object type)
 SELECT pg_catalog.format('default-acl|%s', x.ident) FROM acls AS x WHERE x.kind OPERATOR(pg_catalog.=) 'default-acl'
 UNION ALL
 -- item 10: pg_init_privs rows
@@ -329,10 +335,27 @@ UNION ALL
 -- item 18: internal (constraint) triggers on user tables. Their generated names embed OIDs (§5.2), so each is
 -- identified by its constraint (identity and type), its table, its timing/event bits (tgtype) and its function;
 -- tgenabled is recorded, so ALTER TABLE ... DISABLE TRIGGER ALL (referential integrity off) changes the digest.
+-- An unresolved required identity raises; a placeholder is never emitted. Partition children reconstruct through
+-- the cloned constraint identity, which is stable; a missing constraint is FAIL.
 SELECT pg_catalog.format('trigger-internal|%L|%L|%L|%s|%L|%L',
-                         COALESCE((pg_catalog.pg_identify_object('pg_catalog.pg_constraint'::pg_catalog.regclass, k.oid, 0)).identity, '?'),
-                         COALESCE(k.contype::pg_catalog.text, '?'), x.ident, t.tgtype,
-                         (pg_catalog.pg_identify_object('pg_catalog.pg_proc'::pg_catalog.regclass, t.tgfoid, 0)).identity, t.tgenabled)
+                         CASE
+                           WHEN t.tgconstraint OPERATOR(pg_catalog.=) 0
+                             OR k.oid IS NULL
+                             OR (pg_catalog.pg_identify_object('pg_catalog.pg_constraint'::pg_catalog.regclass, k.oid, 0)).identity IS NULL
+                             THEN (1 OPERATOR(pg_catalog./) COALESCE(pg_catalog.length((pg_catalog.pg_identify_object('pg_catalog.pg_constraint'::pg_catalog.regclass, k.oid, 0)).identity), 0))::pg_catalog.text
+                           ELSE (pg_catalog.pg_identify_object('pg_catalog.pg_constraint'::pg_catalog.regclass, k.oid, 0)).identity
+                         END,
+                         CASE
+                           WHEN k.contype IS NULL THEN (1 OPERATOR(pg_catalog./) COALESCE(pg_catalog.length(k.contype::pg_catalog.text), 0))::pg_catalog.text
+                           ELSE k.contype::pg_catalog.text
+                         END,
+                         x.ident, t.tgtype,
+                         CASE
+                           WHEN (pg_catalog.pg_identify_object('pg_catalog.pg_proc'::pg_catalog.regclass, t.tgfoid, 0)).identity IS NULL
+                             THEN (1 OPERATOR(pg_catalog./) COALESCE(pg_catalog.length((pg_catalog.pg_identify_object('pg_catalog.pg_proc'::pg_catalog.regclass, t.tgfoid, 0)).identity), 0))::pg_catalog.text
+                           ELSE (pg_catalog.pg_identify_object('pg_catalog.pg_proc'::pg_catalog.regclass, t.tgfoid, 0)).identity
+                         END,
+                         t.tgenabled)
 FROM pg_catalog.pg_trigger AS t JOIN rel AS x ON x.oid OPERATOR(pg_catalog.=) t.tgrelid
 LEFT JOIN pg_catalog.pg_constraint AS k ON k.oid OPERATOR(pg_catalog.=) t.tgconstraint
 WHERE x.is_user AND t.tgisinternal
@@ -358,8 +381,18 @@ FROM scope AS s
 JOIN pg_catalog.pg_roles AS g ON g.oid OPERATOR(pg_catalog.=) s.oid
 JOIN pg_catalog.pg_authid AS a ON a.oid OPERATOR(pg_catalog.=) s.oid
 UNION ALL
--- item 22: pg_db_role_setting
-SELECT pg_catalog.format('db-role-setting|%L|%L|%L', COALESCE(d.datname::pg_catalog.text, 'all'), COALESCE(r.name, 'all'),
+-- item 22: pg_db_role_setting, typed database and role fields; a legal name `all` cannot select the global branch
+SELECT pg_catalog.format('db-role-setting|%L|%L|%L',
+                         CASE
+                           WHEN t.setdatabase OPERATOR(pg_catalog.=) 0 THEN 'all-databases'
+                           WHEN d.datname IS NULL THEN (1 OPERATOR(pg_catalog./) COALESCE(pg_catalog.length(d.datname::pg_catalog.text), 0))::pg_catalog.text
+                           ELSE pg_catalog.format('database:%I', d.datname)
+                         END,
+                         CASE
+                           WHEN t.setrole OPERATOR(pg_catalog.=) 0 THEN 'all-roles'
+                           WHEN r.name IS NULL THEN (1 OPERATOR(pg_catalog./) COALESCE(pg_catalog.length(r.name), 0))::pg_catalog.text
+                           ELSE pg_catalog.format('role:%I', r.name)
+                         END,
                          (SELECT pg_catalog.array_agg(c ORDER BY c COLLATE pg_catalog."C") FROM pg_catalog.unnest(t.setconfig) AS c))
 FROM pg_catalog.pg_db_role_setting AS t
 LEFT JOIN pg_catalog.pg_database AS d ON d.oid OPERATOR(pg_catalog.=) t.setdatabase AND t.setdatabase OPERATOR(pg_catalog.<>) 0

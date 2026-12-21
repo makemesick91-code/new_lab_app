@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /*
-| DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C) — the catalog digest pack: D-cat (OD-R6-2 v19 §5.1-§5.5), the settings
+| DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C) — the catalog digest pack: D-cat (OD-R6-2 v20 §5.1-§5.5), the settings
 | record S (§5.6) and the inventory I (§5.7).
 |
 | Each pack is generated from a committed body (scripts/r6c/digest/<name>.body.sql): ONE read-only SELECT whose
@@ -94,7 +94,7 @@ final class R6cDigestPack
         self::assertPack($pack);
         $body = rtrim($body, "\n");
         $lines = [
-            '-- '.self::SCHEMA.' '.$pack.' — OD-R6-2 v19 §5 (G6-R6C). GENERATED from '.$pack.'.body.sql by',
+            '-- '.self::SCHEMA.' '.$pack.' — OD-R6-2 v20 §5 (G6-R6C). GENERATED from '.$pack.'.body.sql by',
             '-- scripts/r6c/lib/R6cDigestPack.php; never edit by hand (php scripts/r6c/digest-pack.php --check).',
             '-- Run (§5.1, B1 read-only form, pack on stdin):',
             "--   sudo -u <PostgreSQL OS account> env PGOPTIONS='-c default_transaction_read_only=on' \\",

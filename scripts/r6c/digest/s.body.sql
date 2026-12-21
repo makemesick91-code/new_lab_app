@@ -1,4 +1,4 @@
--- r6c-digest-body/1 s — OD-R6-2 v19 §5.6, the settings record S (G6-R6C). One read-only SELECT whose single
+-- r6c-digest-body/1 s — OD-R6-2 v20 §5.6, the settings record S (G6-R6C). One read-only SELECT whose single
 -- column `line` is canonical text; recorded separately from D-cat. The connection-pooler item of §5.6 is read from
 -- the host's configuration, not from SQL, and is therefore not part of this pack. Every name is pg_catalog-qualified.
 WITH
