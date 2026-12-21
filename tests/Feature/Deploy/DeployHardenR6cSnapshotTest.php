@@ -1,7 +1,7 @@
 <?php
 
 /*
-| DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C) — the write-set snapshot tool, OD-R6-2 v19
+| DMS-SPN4-READY-PILOT-1 R6-C (G6-R6C) — the write-set snapshot tool, OD-R6-2 v20
 | §5.8 (row A2 item 5): the committed column map, the exclusion list, the
 | OID-to-identity mapping, and the forward and inverse proofs.
 |
@@ -27,7 +27,7 @@ require_once __DIR__.'/../../../scripts/r6c/lib/R6cSnapshot.php';
 const R6CS_MAP = __DIR__.'/../../../scripts/r6c/snapshot-column-map.json';
 const R6CS_EXCLUSIONS = __DIR__.'/../../../scripts/r6c/snapshot-exclusion-list.txt';
 
-/** The §5.8 exclusion list of OD-R6-2 v19, entry for entry, in the order of the text. */
+/** The §5.8 exclusion list of OD-R6-2 v20, entry for entry, in the order of the text. */
 const R6CS_V19_EXCLUSIONS = [
     'system_columns ctid xmin xmax cmin cmax tableoid',
     'column pg_class.relpages',
@@ -500,7 +500,7 @@ it('snapshots the live PostgreSQL 16 catalog: the map is complete and nothing ex
         ->and($snap)->not->toContain('rolpassword=')
         ->and($snap)->not->toContain('relpages=')
         ->and($snap)->not->toContain('datfrozenxid=')
-        ->and($snap)->not->toContain('unresolved')
+        ->and($snap)->not->toMatch('/="unresolved"/')
         // A row's own OID is never output; a reference holding 0 is `none`, never a number.
         ->and($snap)->not->toMatch('/^pg_(?!largeobject_metadata\t)[a-z_]+\t(.*\t)?oid=/m')
         // A NULL ACL is replaced by its acldefault() (§5.2), so none is output as NULL.
@@ -699,10 +699,137 @@ it('counts the shared dependencies of another database, never identifies them (�
         $other = null;
         $snap = r6csRun($admin, R6cSnapshot::committed());
 
-        expect((bool) preg_match('/^pg_shdepend#other_database\tdatabase="'.$tag.'_other"\tcatalog="pg_class"\tdeptype="o"\trole="role:'.$tag.'_owner"\tcount="1"$/m', $snap))->toBeTrue()
-            ->and(str_contains($snap, 'unresolved'))->toBeFalse();
+        expect((bool) preg_match('/^pg_shdepend#other_database\tdatabase="'.$tag.'_other"\tcatalog="pg_class"\tdeptype="o"\tref="role:'.$tag.'_owner"\tcount="[1-9][0-9]*"$/m', $snap))->toBeTrue()
+            ->and($snap)->not->toMatch('/="unresolved"/');
     } finally {
         $admin->exec("DROP DATABASE IF EXISTS {$tag}_other");
         $admin->exec("DROP ROLE IF EXISTS {$tag}_owner");
     }
 })->skip(fn () => r6csLiveSkip(), 'needs PostgreSQL 16 as a superuser');
+
+it('keeps other-database tablespace dependencies typed and distinct from roles (SNAP-05)', function () {
+    $c = config('database.connections.'.config('database.default'));
+    $admin = r6csPdo();
+    $tag = 'r6cs_'.bin2hex(random_bytes(3));
+    $tsA = '/tmp/'.$tag.'_tsa';
+    $tsB = '/tmp/'.$tag.'_tsb';
+    try {
+        foreach ([$tsA, $tsB] as $dir) {
+            if (! preg_match('#^/tmp/r6cs_[0-9a-f]+_ts[ab]$#D', $dir)) {
+                throw new RuntimeException('unexpected tablespace path');
+            }
+            $admin->exec('COPY (SELECT 1) TO PROGRAM '.$admin->quote('mkdir -m 700 -p '.$dir));
+        }
+        $admin->exec("CREATE ROLE {$tag}_owner");
+        $admin->exec("CREATE TABLESPACE {$tag}_tsa LOCATION '{$tsA}'");
+        $admin->exec("CREATE TABLESPACE {$tag}_tsb LOCATION '{$tsB}'");
+        $admin->exec("CREATE DATABASE {$tag}_other");
+        $other = new PDO("pgsql:host={$c['host']};port={$c['port']};dbname={$tag}_other", $c['username'], $c['password'] ?? '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $other->exec("CREATE TABLE syn_p (a int) PARTITION BY RANGE (a) TABLESPACE {$tag}_tsa");
+        $other->exec("ALTER TABLE syn_p OWNER TO {$tag}_owner");
+        $other = null;
+        $tool = R6cSnapshot::committed();
+        $before = r6csRun($admin, $tool);
+        expect((bool) preg_match('/^pg_shdepend#other_database\tdatabase="'.$tag.'_other"\tcatalog="pg_class"\tdeptype="t"\tref="tablespace:'.$tag.'_tsa"\tcount="[1-9][0-9]*"$/m', $before))->toBeTrue()
+            ->and((bool) preg_match('/ref="role:'.$tag.'_owner"/', $before))->toBeTrue()
+            ->and($before)->not->toContain('tablespace:'.$tag.'_tsb');
+        $other = new PDO("pgsql:host={$c['host']};port={$c['port']};dbname={$tag}_other", $c['username'], $c['password'] ?? '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $other->exec("ALTER TABLE syn_p SET TABLESPACE {$tag}_tsb");
+        $other = null;
+        $moved = r6csRun($admin, $tool);
+        expect($tool->inverseProof($before, $moved))->not->toBe([])
+            ->and($moved)->toContain('tablespace:'.$tag.'_tsb')
+            ->and($moved)->not->toContain('tablespace:'.$tag.'_tsa');
+        $other = new PDO("pgsql:host={$c['host']};port={$c['port']};dbname={$tag}_other", $c['username'], $c['password'] ?? '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $other->exec("ALTER TABLE syn_p SET TABLESPACE {$tag}_tsa");
+        $other = null;
+        $restored = r6csRun($admin, $tool);
+        expect($tool->inverseProof($before, $restored))->toBe([])
+            ->and($restored)->toBe($before);
+    } finally {
+        $admin->exec("DROP DATABASE IF EXISTS {$tag}_other");
+        $admin->exec("DROP TABLESPACE IF EXISTS {$tag}_tsa");
+        $admin->exec("DROP TABLESPACE IF EXISTS {$tag}_tsb");
+        $admin->exec("DROP ROLE IF EXISTS {$tag}_owner");
+        foreach ([$tsA, $tsB] as $dir) {
+            try {
+                $admin->exec('COPY (SELECT 1) TO PROGRAM '.$admin->quote('rmdir '.$dir));
+            } catch (Throwable) {
+            }
+        }
+    }
+})->skip(fn () => r6csLiveSkip(), 'needs PostgreSQL 16 as a superuser');
+
+it('keeps snapshot unique keys distinct for global settings, a name all, a global default ACL and a schema named none (v20 N2)', function () {
+    $admin = r6csPdo();
+    try {
+        $admin->exec('CREATE ROLE r6cs_n2');
+        $admin->exec('CREATE ROLE "all"');
+        $admin->exec('CREATE SCHEMA none');
+        $admin->exec('CREATE DATABASE "all"');
+        $admin->exec("ALTER ROLE ALL SET statement_timeout = '7s'");
+        $admin->exec("ALTER ROLE \"all\" SET statement_timeout = '8s'");
+        $admin->exec("ALTER DATABASE \"all\" SET statement_timeout = '9s'");
+        $admin->exec('ALTER DEFAULT PRIVILEGES FOR ROLE r6cs_n2 REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC');
+        $admin->exec('ALTER DEFAULT PRIVILEGES FOR ROLE r6cs_n2 IN SCHEMA none GRANT SELECT ON TABLES TO r6cs_n2');
+        $snap = r6csRun($admin, R6cSnapshot::committed());
+        expect($snap)->toContain('setdatabase="all-databases"')
+            ->toContain('setrole="all-roles"')
+            ->toContain('setrole="role:\\"all\\""')
+            ->toContain('setdatabase="database:\\"all\\""')
+            ->toContain('defaclnamespace="no-namespace"')
+            ->toContain('defaclnamespace="namespace:\\"none\\""')
+            ->toContain('defaclrole="role:r6cs_n2"');
+        expect(R6cSnapshot::committed()->parse($snap)['rows'])->not->toBe([]);
+    } finally {
+        $admin->exec('ALTER ROLE ALL RESET statement_timeout');
+        $admin->exec('ALTER ROLE "all" RESET statement_timeout');
+        $admin->exec('ALTER DEFAULT PRIVILEGES FOR ROLE r6cs_n2 GRANT EXECUTE ON FUNCTIONS TO PUBLIC');
+        $admin->exec('ALTER DEFAULT PRIVILEGES FOR ROLE r6cs_n2 IN SCHEMA none REVOKE SELECT ON TABLES FROM r6cs_n2');
+        $admin->exec('DROP SCHEMA IF EXISTS none');
+        $admin->exec('DROP DATABASE IF EXISTS "all"');
+        $admin->exec('DROP ROLE IF EXISTS "all"');
+        $admin->exec('DROP ROLE IF EXISTS r6cs_n2');
+    }
+})->skip(fn () => r6csLiveSkip(), 'needs PostgreSQL 16 as a superuser');
+
+it('refuses older snapshot schemas, malformed SNAP-05 rows and duplicate shared-reference keys', function () {
+    $tool = R6cSnapshot::committed();
+    $anchor = r6csCompleteRow("pg_namespace\tnspname=\"syn\"", $tool);
+    $good = r6csSnap([
+        $anchor,
+        'pg_shdepend#other_database	database="syn_other"	catalog="pg_class"	deptype="o"	ref="role:syn_owner"	count="1"',
+    ], $tool, false);
+    expect($tool->inverseProof($good, $good))->toBe([]);
+    foreach ([
+        'pg_shdepend#other_database	database="syn_other"	catalog="pg_class"	deptype="o"	ref="role:unresolved"	count="1"',
+        'pg_shdepend#other_database	database="syn_other"	catalog="pg_class"	deptype="o"	ref="role:\\"all\\""	count="1"',
+        'pg_shdepend#other_database	database="syn_other"	catalog="pg_class"	deptype="t"	ref="tablespace:\\"none\\""	count="1"',
+        'pg_shdepend#other_database	database="syn_other"	catalog="pg_class"	deptype="o"	ref="role:\\"MyRole\\""	count="1"',
+    ] as $row) {
+        $ok = r6csSnap([$anchor, $row], $tool, false);
+        expect($tool->inverseProof($ok, $ok))->toBe([]);
+    }
+    $old = str_replace('#'.R6cSnapshot::SCHEMA, '#r6c-snapshot/3', $good);
+    expect(fn () => $tool->inverseProof($old, $old))->toThrow(InvalidArgumentException::class);
+    foreach ([
+        'pg_shdepend#other_database	database="syn_other"	catalog="pg_class"	deptype="o"	role="role:syn_owner"	count="1"',
+        'pg_shdepend#other_database	database="syn_other"	catalog="pg_class"	deptype="o"	ref="unresolved"	count="1"',
+        'pg_shdepend#other_database	database="syn_other"	catalog="pg_class"	deptype="o"	ref="role:all"	count="1"',
+        'pg_shdepend#other_database	database="syn_other"	catalog="pg_class"	deptype="o"	ref="role:order"	count="1"',
+        'pg_shdepend#other_database	database="syn_other"	catalog="pg_class"	deptype="o"	ref="role:\\"syn_owner\\""	count="1"',
+        'pg_shdepend#other_database	database=syn_other	catalog="pg_class"	deptype="o"	ref="role:syn_owner"	count="1"',
+        'pg_shdepend#other_database	database="syn_other"	catalog=pg_class	deptype="o"	ref="role:syn_owner"	count="1"',
+        'pg_shdepend#other_database	database="syn_other"	catalog="pg_class"	deptype=o	ref="role:syn_owner"	count="1"',
+        'pg_shdepend#other_database	database="syn_other"	catalog="pg_class"	deptype="t"	ref="tablespace:syn_ts"	count="0"',
+    ] as $row) {
+        $bad = r6csSnap([$anchor, $row], $tool, false);
+        expect(fn () => $tool->inverseProof($bad, $bad))->toThrow(InvalidArgumentException::class);
+    }
+    $dup = r6csSnap([
+        $anchor,
+        'pg_shdepend#other_database	database="syn_other"	catalog="pg_class"	deptype="o"	ref="role:syn_owner"	count="1"',
+        'pg_shdepend#other_database	database="syn_other"	catalog="pg_class"	deptype="o"	ref="role:syn_owner"	count="2"',
+    ], $tool, false);
+    expect(fn () => $tool->inverseProof($dup, $dup))->toThrow(InvalidArgumentException::class);
+});

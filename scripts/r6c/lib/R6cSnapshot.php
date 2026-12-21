@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /*
-| DMS-SPN4-READY-PILOT-1 R6-C — the write-set snapshot tool (OD-R6-2 v19 §5.8;
+| DMS-SPN4-READY-PILOT-1 R6-C — the write-set snapshot tool (OD-R6-2 v20 §5.8;
 | row A2 item 5).
 |
 | A whole-catalog snapshot of a PostgreSQL 16 database, run on R6-C1 only. It
@@ -37,7 +37,7 @@ declare(strict_types=1);
 
 final class R6cSnapshot
 {
-    public const SCHEMA = 'r6c-snapshot/3';
+    public const SCHEMA = 'r6c-snapshot/4';
 
     public const MAP_SCHEMA = 'r6c-snapshot-column-map/1';
 
@@ -356,7 +356,7 @@ final class R6cSnapshot
     public function sql(): string
     {
         $q = [];
-        $q[] = '-- '.self::SCHEMA.' — OD-R6-2 v19 §5.8 write-set snapshot (R6-C1 only).';
+        $q[] = '-- '.self::SCHEMA.' — OD-R6-2 v20 §5.8 write-set snapshot (R6-C1 only).';
         $q[] = '-- column map sha256 '.$this->mapSha256.'; exclusion list sha256 '.$this->exclusionSha256.'.';
         $q[] = 'SET LOCAL search_path = pg_catalog, pg_temp;';
         $q[] = 'SET LOCAL standard_conforming_strings = on;';
@@ -426,6 +426,28 @@ BEGIN
   IF v_problem IS NOT NULL THEN
     RAISE EXCEPTION 'r6c snapshot: the live catalog differs from the column map: %', v_problem;
   END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_shdepend t
+    WHERE t.dbid <> 0
+      AND t.dbid <> (SELECT d.oid FROM pg_catalog.pg_database d WHERE d.datname = pg_catalog.current_database())
+      AND t.refclassid <> 'pg_catalog.pg_authid'::pg_catalog.regclass
+      AND t.refclassid <> 'pg_catalog.pg_tablespace'::pg_catalog.regclass
+  ) THEN
+    RAISE EXCEPTION 'r6c snapshot: unknown other-database shared-reference class';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_shdepend t
+    WHERE t.dbid <> 0
+      AND t.dbid <> (SELECT d.oid FROM pg_catalog.pg_database d WHERE d.datname = pg_catalog.current_database())
+      AND (
+        (t.refclassid = 'pg_catalog.pg_authid'::pg_catalog.regclass
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_authid a WHERE a.oid = t.refobjid))
+        OR (t.refclassid = 'pg_catalog.pg_tablespace'::pg_catalog.regclass
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_tablespace s WHERE s.oid = t.refobjid))
+      )
+  ) THEN
+    RAISE EXCEPTION 'r6c snapshot: unresolved other-database shared-reference identity';
+  END IF;
 END
 \$r6c_snapshot_preflight\$;
 SQL;
@@ -454,23 +476,41 @@ SQL;
         return "SELECT {$line} AS line FROM pg_catalog.{$table} t{$where}";
     }
 
-    /** §5.5 applied to the snapshot: pg_shdepend rows of another database are counted, never identified. */
+    /** SNAP-05: other-database pg_shdepend rows counted by typed role or tablespace identity. */
     private function otherDatabaseShdependCounts(): string
     {
+        $ref = "(CASE WHEN t.refclassid = 'pg_catalog.pg_authid'::pg_catalog.regclass THEN"
+            ." 'role:'||pg_catalog.quote_ident((SELECT a.rolname FROM pg_catalog.pg_authid a WHERE a.oid = t.refobjid))"
+            ." WHEN t.refclassid = 'pg_catalog.pg_tablespace'::pg_catalog.regclass THEN"
+            ." 'tablespace:'||pg_catalog.quote_ident((SELECT s.spcname FROM pg_catalog.pg_tablespace s WHERE s.oid = t.refobjid))"
+            ." ELSE 'unresolved' END)";
+
         return "SELECT 'pg_shdepend#other_database'||pg_catalog.chr(9)||'database='||".self::esc('d.datname')
             ."||pg_catalog.chr(9)||'catalog='||".self::esc('t.classid::pg_catalog.regclass::pg_catalog.text')
             ."||pg_catalog.chr(9)||'deptype='||".self::esc('t.deptype::pg_catalog.text')
-            ."||pg_catalog.chr(9)||'role='||".$this->ref('t.refobjid', 'pg_authid')
+            ."||pg_catalog.chr(9)||'ref='||".self::esc($ref)
             ."||pg_catalog.chr(9)||'count='||".self::esc('pg_catalog.count(*)::pg_catalog.text').' AS line'
             .' FROM pg_catalog.pg_shdepend t JOIN pg_catalog.pg_database d ON d.oid = t.dbid'
             .' WHERE d.datname <> pg_catalog.current_database()'
-            .' GROUP BY d.datname, t.classid, t.deptype, t.refobjid';
+            .' GROUP BY d.datname, t.classid, t.deptype, t.refclassid, t.refobjid';
     }
 
     /** @param array<string, mixed> $spec */
     private function renderColumn(string $table, string $column, array $spec): ?string
     {
         $col = 't.'.$column;
+        if ($table === 'pg_default_acl' && $column === 'defaclrole') {
+            return self::esc("(CASE WHEN {$col} = 0 OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_authid a WHERE a.oid = {$col}) THEN (1 / COALESCE(pg_catalog.length((SELECT a.rolname FROM pg_catalog.pg_authid a WHERE a.oid = {$col})), 0))::pg_catalog.text ELSE 'role:'||pg_catalog.quote_ident((SELECT a.rolname FROM pg_catalog.pg_authid a WHERE a.oid = {$col})) END)");
+        }
+        if ($table === 'pg_default_acl' && $column === 'defaclnamespace') {
+            return self::esc("(CASE WHEN {$col} = 0 THEN 'no-namespace' WHEN NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.oid = {$col}) THEN (1 / COALESCE(pg_catalog.length((SELECT n.nspname FROM pg_catalog.pg_namespace n WHERE n.oid = {$col})), 0))::pg_catalog.text ELSE 'namespace:'||pg_catalog.quote_ident((SELECT n.nspname FROM pg_catalog.pg_namespace n WHERE n.oid = {$col})) END)");
+        }
+        if ($table === 'pg_db_role_setting' && $column === 'setdatabase') {
+            return self::esc("(CASE WHEN {$col} = 0 THEN 'all-databases' WHEN NOT EXISTS (SELECT 1 FROM pg_catalog.pg_database d WHERE d.oid = {$col}) THEN (1 / COALESCE(pg_catalog.length((SELECT d.datname FROM pg_catalog.pg_database d WHERE d.oid = {$col})), 0))::pg_catalog.text ELSE 'database:'||pg_catalog.quote_ident((SELECT d.datname FROM pg_catalog.pg_database d WHERE d.oid = {$col})) END)");
+        }
+        if ($table === 'pg_db_role_setting' && $column === 'setrole') {
+            return self::esc("(CASE WHEN {$col} = 0 THEN 'all-roles' WHEN NOT EXISTS (SELECT 1 FROM pg_catalog.pg_authid a WHERE a.oid = {$col}) THEN (1 / COALESCE(pg_catalog.length((SELECT a.rolname FROM pg_catalog.pg_authid a WHERE a.oid = {$col})), 0))::pg_catalog.text ELSE 'role:'||pg_catalog.quote_ident((SELECT a.rolname FROM pg_catalog.pg_authid a WHERE a.oid = {$col})) END)");
+        }
 
         return match ($spec['kind']) {
             'excluded', 'own_oid' => null,
@@ -552,6 +592,121 @@ SQL;
         return "'".str_replace("'", "''", $value)."'";
     }
 
+    /** SNAP-05 parse: typed %I identity. A legal name `unresolved` is allowed; a bare unresolved token is not. */
+    private static function typedSharedRef(string $ref): bool
+    {
+        $decoded = self::snapshotUnquote($ref);
+        if ($decoded === null || ! preg_match('/^(role|tablespace):(.*)$/s', $decoded, $m)) {
+            return false;
+        }
+        $name = self::decodeQuoteIdent($m[2]);
+
+        return $name !== null && $m[2] === self::quoteIdent($name);
+    }
+
+    /** Reverse of esc() for one snapshot field, including the surrounding quotes. */
+    private static function snapshotUnquote(string $field): ?string
+    {
+        if (strlen($field) < 2 || $field[0] !== '"' || $field[strlen($field) - 1] !== '"') {
+            return null;
+        }
+        $in = substr($field, 1, -1);
+        $out = '';
+        $len = strlen($in);
+        for ($i = 0; $i < $len; $i++) {
+            $ch = $in[$i];
+            if ($ch !== '\\') {
+                if ($ch === '"') {
+                    return null;
+                }
+                $out .= $ch;
+
+                continue;
+            }
+            if ($i + 3 < $len && substr($in, $i, 4) === '\\x01') {
+                $out .= "\x01";
+                $i += 3;
+
+                continue;
+            }
+            if ($i + 1 >= $len) {
+                return null;
+            }
+            $n = $in[++$i];
+            $out .= match ($n) {
+                '\\' => '\\',
+                '"' => '"',
+                't' => "\t",
+                'n' => "\n",
+                'r' => "\r",
+                default => '',
+            };
+            if (! in_array($n, ['\\', '"', 't', 'n', 'r'], true)) {
+                return null;
+            }
+        }
+
+        return $out;
+    }
+
+    private static function decodeQuoteIdent(string $ident): ?string
+    {
+        if (preg_match('/^[a-z_][a-z0-9_]*$/D', $ident) === 1) {
+            return $ident;
+        }
+        if (! preg_match('/^"(.*)"$/s', $ident, $m)) {
+            return null;
+        }
+        $inner = $m[1];
+        $name = '';
+        $len = strlen($inner);
+        for ($i = 0; $i < $len; $i++) {
+            if ($inner[$i] !== '"') {
+                $name .= $inner[$i];
+
+                continue;
+            }
+            if ($i + 1 >= $len || $inner[$i + 1] !== '"') {
+                return null;
+            }
+            $name .= '"';
+            $i++;
+        }
+
+        return $name;
+    }
+
+    private static function quoteIdent(string $name): string
+    {
+        if (preg_match('/^[a-z_][a-z0-9_]*$/D', $name) === 1 && ! in_array($name, self::QUOTE_IDENT_KEYWORDS, true)) {
+            return $name;
+        }
+
+        return '"'.str_replace('"', '""', $name).'"';
+    }
+
+    /** PostgreSQL 16 keywords that quote_ident() quotes (catcode <> U). */
+    private const QUOTE_IDENT_KEYWORDS = [
+        'all', 'analyse', 'analyze', 'and', 'any', 'array', 'as', 'asc', 'asymmetric', 'authorization',
+        'between', 'bigint', 'binary', 'bit', 'boolean', 'both', 'case', 'cast', 'char', 'character',
+        'check', 'coalesce', 'collate', 'collation', 'column', 'concurrently', 'constraint', 'create',
+        'cross', 'current_catalog', 'current_date', 'current_role', 'current_schema', 'current_time',
+        'current_timestamp', 'current_user', 'dec', 'decimal', 'default', 'deferrable', 'desc', 'distinct',
+        'do', 'else', 'end', 'except', 'exists', 'extract', 'false', 'fetch', 'float', 'for', 'foreign',
+        'freeze', 'from', 'full', 'grant', 'greatest', 'group', 'grouping', 'having', 'ilike', 'in',
+        'initially', 'inner', 'inout', 'int', 'integer', 'intersect', 'interval', 'into', 'is', 'isnull',
+        'join', 'json_array', 'json_arrayagg', 'json_object', 'json_objectagg', 'lateral', 'leading',
+        'least', 'left', 'like', 'limit', 'localtime', 'localtimestamp', 'national', 'natural', 'nchar',
+        'none', 'normalize', 'not', 'notnull', 'null', 'nullif', 'numeric', 'offset', 'on', 'only', 'or',
+        'order', 'out', 'outer', 'overlaps', 'overlay', 'placing', 'position', 'precision', 'primary',
+        'real', 'references', 'returning', 'right', 'row', 'select', 'session_user', 'setof', 'similar',
+        'smallint', 'some', 'substring', 'symmetric', 'system_user', 'table', 'tablesample', 'then',
+        'time', 'timestamp', 'to', 'trailing', 'treat', 'trim', 'true', 'union', 'unique', 'user',
+        'using', 'values', 'varchar', 'variadic', 'verbose', 'when', 'where', 'window', 'with',
+        'xmlattributes', 'xmlconcat', 'xmlelement', 'xmlexists', 'xmlforest', 'xmlnamespaces', 'xmlparse',
+        'xmlpi', 'xmlroot', 'xmlserialize', 'xmltable',
+    ];
+
     /* ------------------------------------------------------------------ */
     /* Parsing and the two proofs */
     /* ------------------------------------------------------------------ */
@@ -585,7 +740,7 @@ SQL;
         if ($lines === []) {
             throw new InvalidArgumentException('snapshot: no catalog rows.');
         }
-        $expectedColumns = ['pg_shdepend#other_database' => ['database', 'catalog', 'deptype', 'role', 'count']];
+        $expectedColumns = ['pg_shdepend#other_database' => ['database', 'catalog', 'deptype', 'ref', 'count']];
         foreach ($this->catalogs as $catalog => $entry) {
             if ($entry['excluded']) {
                 continue;
@@ -595,6 +750,7 @@ SQL;
                 $expectedColumns[$catalog][] = 'has_password';
             }
         }
+        $seenOther = [];
         foreach ($lines as $line) {
             if (! preg_match('/^pg_[a-z_]+(#other_database)?\t/', $line)) {
                 throw new InvalidArgumentException('snapshot: malformed row.');
@@ -611,6 +767,22 @@ SQL;
             }
             if (array_keys($cols) !== $expectedColumns[$catalog]) {
                 throw new InvalidArgumentException('snapshot: row columns differ from the committed map.');
+            }
+            if ($catalog === 'pg_shdepend#other_database') {
+                $ref = $cols['ref'];
+                $count = $cols['count'];
+                if (self::snapshotUnquote($cols['database']) === null
+                    || self::snapshotUnquote($cols['catalog']) === null
+                    || self::snapshotUnquote($cols['deptype']) === null
+                    || ! self::typedSharedRef($ref)
+                    || ! preg_match('/^"[1-9][0-9]*"$/D', $count)) {
+                    throw new InvalidArgumentException('snapshot: malformed other-database shared-reference row.');
+                }
+                $dup = $cols['database']."\0".$cols['catalog']."\0".$cols['deptype']."\0".$ref;
+                if (isset($seenOther[$dup])) {
+                    throw new InvalidArgumentException('snapshot: duplicate other-database shared-reference key.');
+                }
+                $seenOther[$dup] = true;
             }
         }
         $sorted = $lines;

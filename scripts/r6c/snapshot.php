@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /*
-| DMS-SPN4-READY-PILOT-1 R6-C — write-set snapshot tool entry point (OD-R6-2 v19 §5.8).
+| DMS-SPN4-READY-PILOT-1 R6-C — write-set snapshot tool entry point (OD-R6-2 v20 §5.8).
 |
 |   php scripts/r6c/snapshot.php sql                       the snapshot SQL pack, on stdout
 |   php scripts/r6c/snapshot.php inverse <before> <after>  inverse proof: the diff is empty
