@@ -693,6 +693,70 @@ SELECT line FROM (
   CROSS JOIN bind AS b
   WHERE n.nspname OPERATOR(pg_catalog.=) 'public'
   UNION ALL
+  SELECT pg_catalog.format('drift|table|%s|%s|expected|%s|actual|%s', c.relname, p.priv,
+           CASE WHEN e.ok THEN 't' ELSE 'f' END,
+           CASE WHEN pg_catalog.has_table_privilege(b.runtime, c.oid, p.priv) THEN 't' ELSE 'f' END)
+  FROM classes AS k
+  JOIN pg_catalog.pg_class AS c ON c.relname OPERATOR(pg_catalog.=) k.tbl
+  JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+  CROSS JOIN bind AS b
+  CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE'), ('REFERENCES'), ('TRIGGER')) AS p(priv)
+  CROSS JOIN LATERAL (
+    SELECT CASE
+      WHEN p.priv OPERATOR(pg_catalog.=) 'SELECT' THEN true
+      WHEN k.cls OPERATOR(pg_catalog.=) 'FULL_DML' AND p.priv OPERATOR(pg_catalog.=) ANY (ARRAY['INSERT', 'UPDATE', 'DELETE']::pg_catalog.text[]) THEN true
+      WHEN k.cls OPERATOR(pg_catalog.=) 'APPEND_ONLY' AND p.priv OPERATOR(pg_catalog.=) 'INSERT' THEN true
+      WHEN k.cls OPERATOR(pg_catalog.=) 'APPEND_ONLY_WITH_COLUMNS' AND p.priv OPERATOR(pg_catalog.=) 'INSERT' THEN true
+      ELSE false
+    END AS ok
+  ) AS e
+  WHERE n.nspname OPERATOR(pg_catalog.=) 'public' AND c.relkind OPERATOR(pg_catalog.=) ANY (ARRAY['r', 'p']::pg_catalog."char"[])
+    AND pg_catalog.has_table_privilege(b.runtime, c.oid, p.priv) OPERATOR(pg_catalog.<>) e.ok
+  UNION ALL
+  SELECT pg_catalog.format('drift|col|%s|%s|%s|expected|%s|actual|%s', c.relname, a.attname, p.priv,
+           CASE WHEN e.ok THEN 't' ELSE 'f' END,
+           CASE WHEN pg_catalog.has_column_privilege(b.runtime, c.oid, a.attnum, p.priv) THEN 't' ELSE 'f' END)
+  FROM classes AS k
+  JOIN pg_catalog.pg_class AS c ON c.relname OPERATOR(pg_catalog.=) k.tbl
+  JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+  JOIN pg_catalog.pg_attribute AS a ON a.attrelid OPERATOR(pg_catalog.=) c.oid
+  CROSS JOIN bind AS b
+  CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('REFERENCES')) AS p(priv)
+  CROSS JOIN LATERAL (
+    SELECT CASE
+      WHEN p.priv OPERATOR(pg_catalog.=) 'SELECT' THEN true
+      WHEN p.priv OPERATOR(pg_catalog.=) 'INSERT' AND k.cls OPERATOR(pg_catalog.=) ANY (ARRAY['FULL_DML', 'APPEND_ONLY', 'APPEND_ONLY_WITH_COLUMNS']::pg_catalog.text[]) THEN true
+      WHEN p.priv OPERATOR(pg_catalog.=) 'UPDATE' AND k.cls OPERATOR(pg_catalog.=) 'FULL_DML' THEN true
+      WHEN p.priv OPERATOR(pg_catalog.=) 'UPDATE' AND k.cls OPERATOR(pg_catalog.=) 'APPEND_ONLY_WITH_COLUMNS'
+           AND a.attname OPERATOR(pg_catalog.=) ANY (pg_catalog.string_to_array(k.cols, ',')) THEN true
+      ELSE false
+    END AS ok
+  ) AS e
+  WHERE n.nspname OPERATOR(pg_catalog.=) 'public' AND c.relkind OPERATOR(pg_catalog.=) ANY (ARRAY['r', 'p']::pg_catalog."char"[])
+    AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped
+    AND pg_catalog.has_column_privilege(b.runtime, c.oid, a.attnum, p.priv) OPERATOR(pg_catalog.<>) e.ok
+  UNION ALL
+  SELECT pg_catalog.format('drift|seq|%s|%s|expected|%s|actual|%s', c.relname, p.priv,
+           CASE WHEN e.ok THEN 't' ELSE 'f' END,
+           CASE WHEN pg_catalog.has_sequence_privilege(b.runtime, c.oid, p.priv) THEN 't' ELSE 'f' END)
+  FROM pg_catalog.pg_class AS c
+  JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+  CROSS JOIN bind AS b
+  CROSS JOIN (VALUES ('USAGE'), ('SELECT'), ('UPDATE')) AS p(priv)
+  CROSS JOIN LATERAL (
+    SELECT (p.priv OPERATOR(pg_catalog.=) ANY (ARRAY['USAGE', 'SELECT']::pg_catalog.text[])) AS ok
+  ) AS e
+  WHERE n.nspname OPERATOR(pg_catalog.=) 'public' AND c.relkind OPERATOR(pg_catalog.=) 'S'
+    AND pg_catalog.has_sequence_privilege(b.runtime, c.oid, p.priv) OPERATOR(pg_catalog.<>) e.ok
+  UNION ALL
+  SELECT pg_catalog.format('drift|fn|%s|EXECUTE|expected|f|actual|t',
+           (pg_catalog.pg_identify_object('pg_catalog.pg_proc'::pg_catalog.regclass, p.oid, 0)).identity)
+  FROM pg_catalog.pg_proc AS p
+  JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) p.pronamespace
+  CROSS JOIN bind AS b
+  WHERE n.nspname OPERATOR(pg_catalog.=) 'public' AND p.prosecdef
+    AND pg_catalog.has_function_privilege(b.runtime, p.oid, 'EXECUTE')
+  UNION ALL
   SELECT pg_catalog.format('class-expect|%s|%s|%s', k.tbl, k.cls, k.cols) FROM classes AS k
   UNION ALL
   SELECT pg_catalog.format('class-upd-col|%s|%s', u.tbl, u.col) FROM upd_cols AS u

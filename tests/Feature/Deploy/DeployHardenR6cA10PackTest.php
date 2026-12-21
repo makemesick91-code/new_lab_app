@@ -11,11 +11,12 @@
 |    class registry is the existing RuntimePrivilegeClass registry, rule 245
 |    facts, A21 facts and the pg_default_acl count are present, and the lint
 |    rejects each unsafe form;
-|  - real PostgreSQL 16 (isolated cluster 127.0.0.1:55472, user r6c_eng,
-|    database r6c_pr6 only; never 5432 or 55461): two consecutive runs give the
-|    same output hash, injected ACL drift and membership drift are reported, and
-|    the D-cat hash equals the digest pack hash on the same state (A10 item 5).
-|    Skips unless the connection is a PostgreSQL 16 superuser, unless
+|  - real PostgreSQL 16 (GitHub-hosted critical gate via Laravel pgsql /
+|    R6C_DIGEST_PG_DSN, or isolated cluster 127.0.0.1:55472): two consecutive
+|    runs give the same output hash, injected ACL drift and membership drift
+|    are reported, a class mismatch emits a drift row, and the D-cat hash
+|    equals the digest pack hash on the same state (A10 item 5). FAC 55461 is
+|    refused. Skips unless the connection is a PostgreSQL 16 superuser, unless
 |    R6C_DIGEST_PG_REQUIRED=1. Synthetic names only. This suite does not claim
 |    formal A10 PASS or SYN-C1 execution, and does not rehearse W2 R6-A/R1-S packs.
 |
@@ -50,41 +51,79 @@ function r6ca10ForbiddenPort(?string $value): bool
         return false;
     }
 
-    return preg_match('/(?:^|[^\d])(5432|55461)(?:[^\d]|$)/', $value) === 1;
+    return preg_match('/(?:^|[^\d])55461(?:[^\d]|$)/', $value) === 1;
+}
+
+function r6ca10RefuseFac(): void
+{
+    if (getenv('R6C_DIGEST_PG_REQUIRED') === '1') {
+        throw new RuntimeException('A10 live tests refuse FAC port 55461.');
+    }
+    test()->markTestSkipped('A10 live tests refuse FAC port 55461.');
 }
 
 function r6ca10Pdo(): ?PDO
 {
     $dsn = getenv('R6C_DIGEST_PG_DSN');
-    $user = getenv('R6C_DIGEST_PG_USER') ?: R6CA10_USER;
+    $user = getenv('R6C_DIGEST_PG_USER') ?: null;
     $password = getenv('R6C_DIGEST_PG_PASSWORD') ?: null;
+    $host = R6CA10_HOST;
+    $port = R6CA10_PORT;
+    $db = R6CA10_DB;
+    if (r6ca10ForbiddenPort(is_string($dsn) ? $dsn : '') || r6ca10ForbiddenPort((string) getenv('PGPORT')) || r6ca10ForbiddenPort((string) getenv('DB_PORT'))) {
+        r6ca10RefuseFac();
+    }
     if (! is_string($dsn) || $dsn === '') {
-        $dsn = 'pgsql:host='.R6CA10_HOST.';port='.R6CA10_PORT.';dbname='.R6CA10_DB;
-        $user = R6CA10_USER;
-    }
-    if (r6ca10ForbiddenPort($dsn) || r6ca10ForbiddenPort((string) getenv('PGPORT'))) {
-        if (getenv('R6C_DIGEST_PG_REQUIRED') === '1') {
-            throw new RuntimeException('A10 live tests refuse ports 5432 and 55461.');
+        $c = config('database.connections.pgsql');
+        if (config('database.default') === 'pgsql' && is_array($c)) {
+            $host = (string) ($c['host'] ?? '');
+            $port = (string) ($c['port'] ?? 5432);
+            $db = (string) ($c['database'] ?? '');
+            if (r6ca10ForbiddenPort($port) || r6ca10ForbiddenPort($host)) {
+                r6ca10RefuseFac();
+            }
+            $dsn = 'pgsql:'.($host !== '' ? 'host='.$host.';' : '').'port='.$port.';dbname='.$db;
+            $user = (string) ($c['username'] ?? '');
+            $password = (string) ($c['password'] ?? '');
+        } else {
+            $dsn = 'pgsql:host='.R6CA10_HOST.';port='.R6CA10_PORT.';dbname='.R6CA10_DB;
+            $user = R6CA10_USER;
+            $host = R6CA10_HOST;
+            $port = R6CA10_PORT;
+            $db = R6CA10_DB;
         }
-        test()->markTestSkipped('A10 live tests run only on 127.0.0.1:55472; ports 5432 and 55461 are refused.');
-    }
-    if (! str_contains($dsn, 'port='.R6CA10_PORT) || ! str_contains($dsn, 'dbname='.R6CA10_DB)) {
-        if (getenv('R6C_DIGEST_PG_REQUIRED') === '1') {
-            throw new RuntimeException('A10 live tests require 127.0.0.1:55472 database r6c_pr6.');
+    } else {
+        if (preg_match('/host=([^;]+)/', $dsn, $m) === 1) {
+            $host = $m[1];
         }
-        test()->markTestSkipped('A10 live tests run only on 127.0.0.1:55472 database r6c_pr6.');
+        if (preg_match('/port=([^;]+)/', $dsn, $m) === 1) {
+            $port = $m[1];
+        }
+        if (preg_match('/dbname=([^;]+)/', $dsn, $m) === 1) {
+            $db = $m[1];
+        }
+        $user = $user ?: R6CA10_USER;
     }
     try {
         $pdo = new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-        $row = $pdo->query("select current_setting('server_version_num')::int as v, (select rolsuper from pg_roles where rolname = session_user) as s, inet_server_port() as p, current_database() as d")->fetch(PDO::FETCH_ASSOC);
+        $row = $pdo->query("select current_setting('server_version_num')::int as v, (select rolsuper from pg_roles where rolname = session_user) as s, inet_server_port() as p, current_database() as d, session_user as u")->fetch(PDO::FETCH_ASSOC);
         if ((int) $row['v'] < 160000 || (int) $row['v'] >= 170000 || ! $row['s']) {
             return null;
         }
-        if ((int) $row['p'] !== 55472 || (string) $row['d'] !== R6CA10_DB) {
-            return null;
+        if ((int) $row['p'] === 55461) {
+            r6ca10RefuseFac();
         }
+        $GLOBALS['r6ca10Conn'] = [
+            'host' => $host !== '' ? $host : R6CA10_HOST,
+            'port' => (string) $row['p'],
+            'db' => (string) $row['d'],
+            'user' => (string) ($user ?: $row['u']),
+            'password' => $password,
+        ];
 
         return $pdo;
+    } catch (RuntimeException $e) {
+        throw $e;
     } catch (Throwable) {
         return null;
     }
@@ -96,9 +135,9 @@ function r6ca10Tx(): PDO
     $pdo = r6ca10Pdo();
     if ($pdo === null) {
         if (getenv('R6C_DIGEST_PG_REQUIRED') === '1') {
-            throw new RuntimeException('R6C_DIGEST_PG_REQUIRED=1 but no PostgreSQL 16 superuser connection is available on 127.0.0.1:55472/r6c_pr6.');
+            throw new RuntimeException('R6C_DIGEST_PG_REQUIRED=1 but no PostgreSQL 16 superuser connection is available.');
         }
-        test()->markTestSkipped('needs a PostgreSQL 16 superuser connection on 127.0.0.1:55472 database r6c_pr6.');
+        test()->markTestSkipped('needs a PostgreSQL 16 superuser connection (GitHub-hosted critical gate, R6C_DIGEST_PG_DSN, or 127.0.0.1:55472).');
     }
     $pdo->beginTransaction();
     $pdo->exec('SET LOCAL search_path = pg_catalog, pg_temp');
@@ -153,6 +192,8 @@ function r6ca10DigestPackHash(PDO $pdo): string
 /** Synthetic roles on the isolated cluster; existing migrated tables stay in the transaction. */
 function r6ca10SyntheticRoles(PDO $pdo): void
 {
+    $pdo->exec('DROP ROLE IF EXISTS '.R6CA10_RUNTIME);
+    $pdo->exec('DROP ROLE IF EXISTS '.R6CA10_OWNER);
     $pdo->exec('CREATE ROLE '.R6CA10_OWNER.' NOLOGIN');
     $pdo->exec('CREATE ROLE '.R6CA10_RUNTIME.' LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS');
     $pdo->exec('GRANT pg_read_all_stats TO '.R6CA10_RUNTIME.' WITH INHERIT TRUE, ADMIN FALSE');
@@ -183,7 +224,8 @@ it('registers this suite and preserves the existing R6-C suites', function () {
     expect($suites)->toContain('tests/Feature/Deploy/DeployHardenR6cA10PackTest.php')
         ->toContain('tests/Feature/Deploy/DeployHardenR6cSnapshotTest.php')
         ->toContain('tests/Feature/Deploy/DeployHardenR6cLintLTest.php')
-        ->toContain('tests/Feature/Deploy/DeployHardenR6cDigestPackTest.php');
+        ->toContain('tests/Feature/Deploy/DeployHardenR6cDigestPackTest.php')
+        ->toContain('tests/Feature/Deploy/DeployHardenR6cHostScriptsTest.php');
 });
 
 it('keeps the committed pack equal to the rendering of its body and SHA256SUMS current', function () {
@@ -263,7 +305,11 @@ it('checks the runtime class registry with the four has_*_privilege functions', 
     expect($body)->toContain('pg_catalog.has_table_privilege(')
         ->toContain('pg_catalog.has_column_privilege(')
         ->toContain('pg_catalog.has_sequence_privilege(')
-        ->toContain('pg_catalog.has_function_privilege(');
+        ->toContain('pg_catalog.has_function_privilege(')
+        ->toContain('drift|table|')
+        ->toContain('drift|col|')
+        ->toContain('drift|seq|')
+        ->toContain('drift|fn|');
     [$entries] = (new RuntimePrivilegeRegistry)->expected();
     expect($entries)->not->toBe([]);
     foreach ($entries as $table => $entry) {
@@ -344,10 +390,13 @@ it('does not embed production role names', function () {
         ->toContain("current_setting('r6c.owner_role'");
 });
 
-it('refuses live connections on ports 5432 and 55461', function () {
-    expect(r6ca10ForbiddenPort('pgsql:host=127.0.0.1;port=5432;dbname=r6c_pr6'))->toBeTrue()
+it('does not hard-refuse CI PostgreSQL 5432 and still refuses FAC 55461', function () {
+    expect(r6ca10ForbiddenPort('pgsql:host=127.0.0.1;port=5432;dbname=testing'))->toBeFalse()
         ->and(r6ca10ForbiddenPort('pgsql:host=127.0.0.1;port=55461;dbname=r6c_pr6'))->toBeTrue()
         ->and(r6ca10ForbiddenPort('pgsql:host=127.0.0.1;port=55472;dbname=r6c_pr6'))->toBeFalse();
+    $src = file_get_contents(__FILE__);
+    expect($src)->toContain("config('database.connections.pgsql')")
+        ->and($src)->toContain("config('database.default') === 'pgsql'");
 });
 
 // ---------------------------------------------------------------- real PostgreSQL 16 layer
@@ -371,6 +420,16 @@ it('reports injected ACL drift', function () {
     expect(r6ca10OutputHash($pdo))->not->toBe($before);
     expect($afterText)->not->toBe($beforeText);
     expect($afterText)->toMatch('/rule245\|append-only-write\|sys_audit_logs\|UPDATE\|(1|t|true)/');
+});
+
+it('emits a class drift row when a runtime table privilege disagrees with the class grant plan', function () {
+    $pdo = r6ca10Tx();
+    r6ca10SyntheticRoles($pdo);
+    $beforeText = implode("\n", r6ca10Lines($pdo));
+    expect($beforeText)->not->toMatch('/^drift\|table\|sys_audit_logs\|UPDATE\|/m');
+    $pdo->exec('GRANT UPDATE ON TABLE public.sys_audit_logs TO '.R6CA10_RUNTIME);
+    $afterText = implode("\n", r6ca10Lines($pdo));
+    expect($afterText)->toMatch('/^drift\|table\|sys_audit_logs\|UPDATE\|expected\|(f|false)\|actual\|(t|true)$/m');
 });
 
 it('reports injected membership drift', function () {
@@ -401,6 +460,7 @@ it('runs read-only as the superuser and refuses otherwise', function () {
     $pdo->exec('SAVEPOINT r6ca10_ro');
     expect(fn () => $pdo->exec($m[0]))->toThrow(PDOException::class, 'is not read-only');
     $pdo->exec('ROLLBACK TO SAVEPOINT r6ca10_ro');
+    $pdo->exec('DROP ROLE IF EXISTS r6ca10_plain');
     $pdo->exec('CREATE ROLE r6ca10_plain');
     $pdo->exec('SET LOCAL SESSION AUTHORIZATION r6ca10_plain');
     $pdo->exec('SAVEPOINT r6ca10_su');
@@ -426,9 +486,9 @@ it('produces through pg16 psql the same output hash the transaction computes', f
     $pdo = r6ca10Pdo();
     if ($pdo === null) {
         if (getenv('R6C_DIGEST_PG_REQUIRED') === '1') {
-            throw new RuntimeException('R6C_DIGEST_PG_REQUIRED=1 but no PostgreSQL 16 superuser connection is available on 127.0.0.1:55472/r6c_pr6.');
+            throw new RuntimeException('R6C_DIGEST_PG_REQUIRED=1 but no PostgreSQL 16 superuser connection is available.');
         }
-        test()->markTestSkipped('needs a PostgreSQL 16 superuser connection on 127.0.0.1:55472 database r6c_pr6.');
+        test()->markTestSkipped('needs a PostgreSQL 16 superuser connection (GitHub-hosted critical gate, R6C_DIGEST_PG_DSN, or 127.0.0.1:55472).');
     }
     $pdo->exec('DROP ROLE IF EXISTS '.R6CA10_RUNTIME);
     $pdo->exec('DROP ROLE IF EXISTS '.R6CA10_OWNER);
@@ -444,10 +504,20 @@ it('produces through pg16 psql the same output hash the transaction computes', f
         $GLOBALS['r6ca10Open'] = null;
 
         $pack = R6cA10Pack::default()->packPath();
+        $conn = $GLOBALS['r6ca10Conn'] ?? [
+            'host' => R6CA10_HOST,
+            'port' => R6CA10_PORT,
+            'db' => R6CA10_DB,
+            'user' => R6CA10_USER,
+            'password' => null,
+        ];
+        if (is_string($conn['password'] ?? null) && $conn['password'] !== '') {
+            putenv('PGPASSWORD='.$conn['password']);
+        }
         $command = 'PGOPTIONS='.escapeshellarg('-c default_transaction_read_only=on -c r6c.runtime_role='.R6CA10_RUNTIME.' -c r6c.owner_role='.R6CA10_OWNER).' '
             .escapeshellarg(R6CA10_PSQL)
-            .' -h '.escapeshellarg(R6CA10_HOST).' -p '.escapeshellarg(R6CA10_PORT)
-            .' -U '.escapeshellarg(R6CA10_USER).' -d '.escapeshellarg(R6CA10_DB)
+            .' -h '.escapeshellarg((string) $conn['host']).' -p '.escapeshellarg((string) $conn['port'])
+            .' -U '.escapeshellarg((string) $conn['user']).' -d '.escapeshellarg((string) $conn['db'])
             .' -X -v ON_ERROR_STOP=1 --single-transaction'
             .' -f '.escapeshellarg($pack);
         exec($command.' 2>&1', $out, $rc);
