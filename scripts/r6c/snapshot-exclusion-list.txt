@@ -1,0 +1,21 @@
+# r6c-snapshot-exclusion-list/1
+# OD-R6-2 v19 §5.8, the exclusion list (complete). One entry per line, in the
+# order of the text. Growth of this list is a change of that text: a difference
+# in a column not named here is not added during a run (A2 item 5 FAIL).
+system_columns ctid xmin xmax cmin cmax tableoid
+column pg_class.relpages
+column pg_class.reltuples
+column pg_class.relallvisible
+column pg_class.relfrozenxid
+column pg_class.relminmxid
+column pg_database.datfrozenxid
+column pg_database.datminmxid
+table pg_statistic
+table pg_statistic_ext_data
+table pg_largeobject
+column pg_authid.rolpassword
+column pg_user_mapping.umoptions
+column pg_foreign_server.srvoptions
+column pg_foreign_data_wrapper.fdwoptions
+column pg_subscription.subconninfo
+rows temporary_namespace
