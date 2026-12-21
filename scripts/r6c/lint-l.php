@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 /*
-| DMS-SPN4-READY-PILOT-1 R6-C — lint L entry point (OD-R6-2 v19 §6.5).
+| DMS-SPN4-READY-PILOT-1 R6-C — lint L entry point (OD-R6-2 v20 §6.5).
+| Effective successor sha256
+| cbb6b14a155b3ca72ada3d99bc36a319759b29dc83afc79cee488872b26c19d0.
 |
 |   php scripts/r6c/lint-l.php --variant=F|T|F-held|T-held --context=<context.json> <artefact.sql>
 |

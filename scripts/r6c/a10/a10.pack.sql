@@ -274,10 +274,10 @@ WITH
 SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(COALESCE(
   pg_catalog.string_agg(d.line OPERATOR(pg_catalog.||) pg_catalog.chr(10), '' ORDER BY d.line COLLATE pg_catalog."C"), ''),
   'UTF8')), 'hex') AS digest FROM (
--- r6c-digest-body/1 d-cat — OD-R6-2 v20 §5.1-§5.5 (G6-R6C). One read-only SELECT whose single column `line`
--- is the canonical form (§5.2). Embedded unchanged by the pinned assertion bodies (§6.2 item 3); wrapped by
+-- r6c-digest-body/1 d-cat - OD-R6-2 v20 S5.1-S5.5 (G6-R6C). One read-only SELECT whose single column `line`
+-- is the canonical form (S5.2). Embedded unchanged by the pinned assertion bodies (S6.2 item 3); wrapped by
 -- scripts/r6c/lib/R6cDigestPack.php into d-cat.pack.sql. Every relation, function, operator, type and collation
--- is pg_catalog-qualified (§5.1). No OID is output except a large-object OID (§5.2). No credential column is read.
+-- is pg_catalog-qualified (S5.1). No OID is output except a large-object OID (S5.2). No credential column is read.
 WITH
   ro AS (
     SELECT a.oid AS oid, a.rolname::pg_catalog.text AS name FROM pg_catalog.pg_authid AS a
@@ -329,7 +329,7 @@ WITH
     FROM pg_catalog.pg_init_privs AS i
   ),
   -- Item 23: built-in objects whose ACL is non-NULL and differs from pg_init_privs. The two ACLs are compared as
-  -- sorted sets of aclexplode() rows (§5.2), never as arrays, so equal ACLs in a different item order are equal.
+  -- sorted sets of aclexplode() rows (S5.2), never as arrays, so equal ACLs in a different item order are equal.
   sysobj AS (
     SELECT 'sys-relation'::pg_catalog.text AS kind, r.ident AS ident, r.acl AS acl
     FROM rel AS r
@@ -375,7 +375,7 @@ WITH
                                     ORDER BY pg_catalog.format('%s|%s|%s|%s', e.grantor, e.grantee, e.privilege_type, e.is_grantable) COLLATE pg_catalog."C")
                    FROM pg_catalog.aclexplode(i.initprivs) AS e), '{}'::pg_catalog.text[])))
   ),
-  -- Every ACL in scope, normalised (§5.2): a NULL ACL is replaced by acldefault(<type>, <owner>) first.
+  -- Every ACL in scope, normalised (S5.2): a NULL ACL is replaced by acldefault(<type>, <owner>) first.
   acls AS (
     SELECT 'database'::pg_catalog.text AS kind, d.datname::pg_catalog.text AS ident,
            COALESCE(d.datacl, pg_catalog.acldefault('d', d.datdba)) AS acl
@@ -439,7 +439,7 @@ WITH
            e.privilege_type AS privilege, e.is_grantable AS grantable
     FROM acls AS x CROSS JOIN LATERAL pg_catalog.aclexplode(x.acl) AS e
   ),
-  -- §5.3: every non-predefined role (the bootstrap superuser included), plus every predefined role that has a
+  -- S5.3: every non-predefined role (the bootstrap superuser included), plus every predefined role that has a
   -- member or is a grantee of an ACL in scope.
   scope AS (
     SELECT a.oid AS oid, a.rolname::pg_catalog.text AS name
@@ -473,7 +473,7 @@ WHERE (q.dbid OPERATOR(pg_catalog.=) 0 OR q.dbid OPERATOR(pg_catalog.=) (SELECT 
                   WHERE q.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_policy'::pg_catalog.regclass
                     AND pp.oid OPERATOR(pg_catalog.=) q.objid AND pn.is_temp)
 UNION ALL
--- §5.5: rows of other databases, as counts per (database, catalog, dependency type, role)
+-- S5.5: rows of other databases, as counts per (database, catalog, dependency type, role)
 SELECT pg_catalog.format('shdep-other|%L|%L|%L|%L|%s', db.datname, COALESCE(k.relname::pg_catalog.text, '?'), q.deptype, q.role,
                          pg_catalog.count(*))
 FROM shd AS q
@@ -578,7 +578,7 @@ SELECT pg_catalog.format('trigger|%L|%L|%L|%L', t.tgname, x.ident, t.tgenabled,
 FROM pg_catalog.pg_trigger AS t JOIN rel AS x ON x.oid OPERATOR(pg_catalog.=) t.tgrelid
 WHERE x.is_user AND NOT t.tgisinternal
 UNION ALL
--- item 18: internal (constraint) triggers on user tables. Their generated names embed OIDs (§5.2), so each is
+-- item 18: internal (constraint) triggers on user tables. Their generated names embed OIDs (S5.2), so each is
 -- identified by its constraint (identity and type), its table, its timing/event bits (tgtype) and its function;
 -- tgenabled is recorded, so ALTER TABLE ... DISABLE TRIGGER ALL (referential integrity off) changes the digest.
 -- An unresolved required identity raises; a placeholder is never emitted. Partition children reconstruct through
@@ -647,7 +647,7 @@ UNION ALL
 -- item 23: built-in objects with a non-default ACL (their entries appear through the ACL rows)
 SELECT pg_catalog.format('%s|%L', o.kind, o.ident) FROM sysobj AS o
 UNION ALL
--- every ACL in scope, as sorted aclexplode() rows (grantor, grantee, privilege, is_grantable), by names (§5.2)
+-- every ACL in scope, as sorted aclexplode() rows (grantor, grantee, privilege, is_grantable), by names (S5.2)
 SELECT pg_catalog.format('acl|%s|%L|%L|%L|%L|%s', z.kind, z.ident, COALESCE(gr.name, '?'), COALESCE(ge.name, '?'), z.privilege, z.grantable)
 FROM aclrows AS z
 LEFT JOIN ro AS gr ON gr.oid OPERATOR(pg_catalog.=) z.grantor
