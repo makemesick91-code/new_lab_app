@@ -178,8 +178,10 @@ final class R6cA10Pack
         } catch (InvalidArgumentException $e) {
             $findings[] = $e->getMessage();
         }
-        if (is_string($actual) && (! str_contains($actual, 'has_table_privilege') || ! str_contains($actual, 'pg_default_acl') || ! str_contains($actual, 'dcat|'))) {
-            $findings[] = 'a10.pack.sql is missing a required A10 check';
+        foreach (['has_table_privilege', 'has_column_privilege', 'has_sequence_privilege', 'has_function_privilege', 'pg_default_acl', 'dcat|', 'r245|', '|inherit|', 'drift|table|'] as $needle) {
+            if (! is_string($actual) || ! str_contains($actual, $needle)) {
+                $findings[] = 'a10.pack.sql is missing '.$needle;
+            }
         }
 
         return $findings;

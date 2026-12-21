@@ -1,6 +1,9 @@
 -- r6c-a10-pack/1 - OD-R6-2 v20 A10 (G6-R6C). GENERATED from a10.template.sql by
 -- scripts/r6c/lib/R6cA10Pack.php; never edit by hand (php scripts/r6c/a10-pack.php --check).
--- Read-only superuser pack. Bind {{RUNTIME}} {{OWNER}} {{BOOTSTRAP}} {{APP_DB}} at run.
+-- Run (S5.1, B1 read-only form, pack on stdin):
+--   sudo -u <PostgreSQL OS account> env PGOPTIONS='-c default_transaction_read_only=on' \
+--     <pg16 bin>/psql -X -v ON_ERROR_STOP=1 --single-transaction -d <application database> -f - < a10.pack.sql
+-- Bind {{RUNTIME}} {{OWNER}} {{BOOTSTRAP}} {{APP_DB}} at run.
 \set QUIET on
 SET LOCAL search_path = pg_catalog, pg_temp;
 SET LOCAL standard_conforming_strings = on;
@@ -620,11 +623,13 @@ SELECT line FROM (
   WHERE n.nspname OPERATOR(pg_catalog.=) 'public' AND c.relkind OPERATOR(pg_catalog.=) ANY (ARRAY['r', 'p']::pg_catalog."char"[])
   UNION ALL
   SELECT 'col|' OPERATOR(pg_catalog.||) c.relname OPERATOR(pg_catalog.||) '|' OPERATOR(pg_catalog.||) a.attname
-         OPERATOR(pg_catalog.||) '|UPDATE|' OPERATOR(pg_catalog.||) pg_catalog.has_column_privilege(b.runtime, c.oid, a.attnum, 'UPDATE')::pg_catalog.text
+         OPERATOR(pg_catalog.||) '|' OPERATOR(pg_catalog.||) p.priv
+         OPERATOR(pg_catalog.||) '|' OPERATOR(pg_catalog.||) pg_catalog.has_column_privilege(b.runtime, c.oid, a.attnum, p.priv)::pg_catalog.text
   FROM pg_catalog.pg_class AS c
   JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
   JOIN pg_catalog.pg_attribute AS a ON a.attrelid OPERATOR(pg_catalog.=) c.oid
   CROSS JOIN bind AS b
+  CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('REFERENCES')) AS p(priv)
   WHERE n.nspname OPERATOR(pg_catalog.=) 'public' AND c.relkind OPERATOR(pg_catalog.=) ANY (ARRAY['r', 'p']::pg_catalog."char"[])
     AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped
   UNION ALL
@@ -636,7 +641,7 @@ SELECT line FROM (
   CROSS JOIN (VALUES ('USAGE'), ('SELECT'), ('UPDATE')) AS p(priv)
   WHERE n.nspname OPERATOR(pg_catalog.=) 'public' AND c.relkind OPERATOR(pg_catalog.=) 'S'
   UNION ALL
-  SELECT 'fn|' OPERATOR(pg_catalog.||) p.proname OPERATOR(pg_catalog.||) '|EXECUTE|'
+  SELECT 'fn|' OPERATOR(pg_catalog.||) p.oid::pg_catalog.regprocedure::pg_catalog.text OPERATOR(pg_catalog.||) '|EXECUTE|'
          OPERATOR(pg_catalog.||) pg_catalog.has_function_privilege(b.runtime, p.oid, 'EXECUTE')::pg_catalog.text
   FROM pg_catalog.pg_proc AS p
   JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) p.pronamespace
@@ -646,6 +651,27 @@ SELECT line FROM (
   SELECT 'expect|' OPERATOR(pg_catalog.||) k.tbl OPERATOR(pg_catalog.||) '|' OPERATOR(pg_catalog.||) k.cls
          OPERATOR(pg_catalog.||) '|' OPERATOR(pg_catalog.||) k.cols
   FROM classes AS k
+  UNION ALL
+  SELECT 'drift|table|' OPERATOR(pg_catalog.||) c.relname OPERATOR(pg_catalog.||) '|' OPERATOR(pg_catalog.||) p.priv
+         OPERATOR(pg_catalog.||) '|expected|' OPERATOR(pg_catalog.||) e.ok::pg_catalog.text
+         OPERATOR(pg_catalog.||) '|actual|' OPERATOR(pg_catalog.||) pg_catalog.has_table_privilege(b.runtime, c.oid, p.priv)::pg_catalog.text
+  FROM classes AS k
+  JOIN pg_catalog.pg_class AS c ON c.relname OPERATOR(pg_catalog.=) k.tbl
+  JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+  CROSS JOIN bind AS b
+  CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE')) AS p(priv)
+  CROSS JOIN LATERAL (
+    SELECT CASE
+      WHEN p.priv OPERATOR(pg_catalog.=) 'SELECT' THEN true
+      WHEN k.cls OPERATOR(pg_catalog.=) 'FULL_DML' AND p.priv OPERATOR(pg_catalog.=) ANY (ARRAY['INSERT', 'UPDATE', 'DELETE']::pg_catalog.text[]) THEN true
+      WHEN k.cls OPERATOR(pg_catalog.=) 'APPEND_ONLY' AND p.priv OPERATOR(pg_catalog.=) 'INSERT' THEN true
+      WHEN k.cls OPERATOR(pg_catalog.=) 'APPEND_ONLY_WITH_COLUMNS' AND p.priv OPERATOR(pg_catalog.=) 'INSERT' THEN true
+      WHEN k.cls OPERATOR(pg_catalog.=) 'APPEND_ONLY_WITH_COLUMNS' AND p.priv OPERATOR(pg_catalog.=) 'UPDATE' THEN true
+      ELSE false
+    END AS ok
+  ) AS e
+  WHERE n.nspname OPERATOR(pg_catalog.=) 'public'
+    AND pg_catalog.has_table_privilege(b.runtime, c.oid, p.priv) IS DISTINCT FROM e.ok
   UNION ALL
   SELECT 'r245|runtime_owns|' OPERATOR(pg_catalog.||) (
     SELECT pg_catalog.count(*)::pg_catalog.text FROM pg_catalog.pg_shdepend AS d
@@ -675,7 +701,8 @@ SELECT line FROM (
   JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
   CROSS JOIN bind AS b
   CROSS JOIN (VALUES ('UPDATE'), ('DELETE'), ('TRUNCATE')) AS p(priv)
-  WHERE n.nspname OPERATOR(pg_catalog.=) 'public' AND k.cls OPERATOR(pg_catalog.=) 'APPEND_ONLY'
+  WHERE n.nspname OPERATOR(pg_catalog.=) 'public'
+    AND k.cls OPERATOR(pg_catalog.=) ANY (ARRAY['APPEND_ONLY', 'APPEND_ONLY_WITH_COLUMNS']::pg_catalog.text[])
   UNION ALL
   SELECT 'r245|guard_trigger|' OPERATOR(pg_catalog.||) t.tgname OPERATOR(pg_catalog.||) '|' OPERATOR(pg_catalog.||) t.tgenabled::pg_catalog.text
   FROM pg_catalog.pg_trigger AS t
@@ -684,17 +711,50 @@ SELECT line FROM (
   WHERE n.nspname OPERATOR(pg_catalog.=) 'public' AND NOT t.tgisinternal
   UNION ALL
   SELECT 'a21|runtime_read_all_stats|' OPERATOR(pg_catalog.||) pg_catalog.pg_has_role(b.runtime, 'pg_read_all_stats', 'MEMBER')::pg_catalog.text
+         OPERATOR(pg_catalog.||) '|inherit|' OPERATOR(pg_catalog.||) COALESCE((
+           SELECT m.inherit_option::pg_catalog.text FROM pg_catalog.pg_auth_members AS m
+           JOIN pg_catalog.pg_roles AS r ON r.oid OPERATOR(pg_catalog.=) m.roleid
+           JOIN pg_catalog.pg_roles AS u ON u.oid OPERATOR(pg_catalog.=) m.member
+           WHERE r.rolname OPERATOR(pg_catalog.=) 'pg_read_all_stats' AND u.rolname OPERATOR(pg_catalog.=) b.runtime
+         ), '')
+         OPERATOR(pg_catalog.||) '|admin|' OPERATOR(pg_catalog.||) COALESCE((
+           SELECT m.admin_option::pg_catalog.text FROM pg_catalog.pg_auth_members AS m
+           JOIN pg_catalog.pg_roles AS r ON r.oid OPERATOR(pg_catalog.=) m.roleid
+           JOIN pg_catalog.pg_roles AS u ON u.oid OPERATOR(pg_catalog.=) m.member
+           WHERE r.rolname OPERATOR(pg_catalog.=) 'pg_read_all_stats' AND u.rolname OPERATOR(pg_catalog.=) b.runtime
+         ), '')
   FROM bind AS b
   UNION ALL
   SELECT 'a21|runtime_read_all_settings|' OPERATOR(pg_catalog.||) pg_catalog.pg_has_role(b.runtime, 'pg_read_all_settings', 'MEMBER')::pg_catalog.text
+         OPERATOR(pg_catalog.||) '|inherit|' OPERATOR(pg_catalog.||) COALESCE((
+           SELECT m.inherit_option::pg_catalog.text FROM pg_catalog.pg_auth_members AS m
+           JOIN pg_catalog.pg_roles AS r ON r.oid OPERATOR(pg_catalog.=) m.roleid
+           JOIN pg_catalog.pg_roles AS u ON u.oid OPERATOR(pg_catalog.=) m.member
+           WHERE r.rolname OPERATOR(pg_catalog.=) 'pg_read_all_settings' AND u.rolname OPERATOR(pg_catalog.=) b.runtime
+         ), '')
+         OPERATOR(pg_catalog.||) '|admin|' OPERATOR(pg_catalog.||) COALESCE((
+           SELECT m.admin_option::pg_catalog.text FROM pg_catalog.pg_auth_members AS m
+           JOIN pg_catalog.pg_roles AS r ON r.oid OPERATOR(pg_catalog.=) m.roleid
+           JOIN pg_catalog.pg_roles AS u ON u.oid OPERATOR(pg_catalog.=) m.member
+           WHERE r.rolname OPERATOR(pg_catalog.=) 'pg_read_all_settings' AND u.rolname OPERATOR(pg_catalog.=) b.runtime
+         ), '')
   FROM bind AS b
   UNION ALL
   SELECT 'a21|guard_search_path|' OPERATOR(pg_catalog.||) p.proname OPERATOR(pg_catalog.||) '|' OPERATOR(pg_catalog.||) COALESCE(pg_catalog.array_to_string(p.proconfig, ','), '')
   FROM pg_catalog.pg_proc AS p
   JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) p.pronamespace
-  WHERE n.nspname OPERATOR(pg_catalog.=) 'public' AND p.proname LIKE 'dms_%guard'
+  WHERE n.nspname OPERATOR(pg_catalog.=) 'public'
+    AND (
+      p.proname OPERATOR(pg_catalog.=) ANY (ARRAY[
+        'dms_append_only_guard', 'dms_enforcement_switch_guard', 'dms_inventory_ledger_guard',
+        'dms_previsit_consent_insert_guard', 'dms_previsit_consent_link_guard', 'dms_registration_consent_guard',
+        'trx_prpcr_refuse_change', 'trx_rme_amendments_guard', 'trx_rme_record_versions_immutable'
+      ]::pg_catalog.text[])
+    )
   UNION ALL
-  SELECT 'a21|public_connect_temp|' OPERATOR(pg_catalog.||) d.datname OPERATOR(pg_catalog.||) '|' OPERATOR(pg_catalog.||) COALESCE(d.datacl::pg_catalog.text, '')
+  SELECT 'a21|public_connect_temp|' OPERATOR(pg_catalog.||) d.datname
+         OPERATOR(pg_catalog.||) '|connect|' OPERATOR(pg_catalog.||) pg_catalog.has_database_privilege('public', d.oid, 'CONNECT')::pg_catalog.text
+         OPERATOR(pg_catalog.||) '|temp|' OPERATOR(pg_catalog.||) pg_catalog.has_database_privilege('public', d.oid, 'TEMPORARY')::pg_catalog.text
   FROM pg_catalog.pg_database AS d
   CROSS JOIN bind AS b
   WHERE d.datname OPERATOR(pg_catalog.<>) b.appdb AND NOT d.datistemplate

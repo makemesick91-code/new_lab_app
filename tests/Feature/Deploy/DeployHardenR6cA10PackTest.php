@@ -69,8 +69,37 @@ function r6ca10Run(PDO $pdo, array $bind): array
     $file = tempnam(sys_get_temp_dir(), 'r6ca10');
     file_put_contents($file, $sql);
     $db = (string) $pdo->query('SELECT current_database()')->fetchColumn();
+    $host = '127.0.0.1';
+    $port = '5432';
+    $user = (string) $pdo->query('SELECT session_user')->fetchColumn();
+    $dsn = getenv('R6C_DIGEST_PG_DSN');
+    if (is_string($dsn) && $dsn !== '') {
+        if (preg_match('/host=([^;]+)/', $dsn, $m) === 1) {
+            $host = $m[1];
+        }
+        if (preg_match('/port=([^;]+)/', $dsn, $m) === 1) {
+            $port = $m[1];
+        }
+        $user = getenv('R6C_DIGEST_PG_USER') ?: $user;
+        if (preg_match('/dbname=([^;]+)/', $dsn, $m) === 1) {
+            $db = $m[1];
+        }
+    } else {
+        $c = config('database.connections.pgsql');
+        if (is_array($c)) {
+            $host = (string) ($c['host'] ?? $host);
+            $port = (string) ($c['port'] ?? $port);
+            $user = (string) ($c['username'] ?? $user);
+            $db = (string) ($c['database'] ?? $db);
+            if (! empty($c['password'])) {
+                putenv('PGPASSWORD='.$c['password']);
+            }
+        }
+    }
+    $psql = getenv('R6C_A10_PSQL') ?: 'psql';
     $cmd = 'PGOPTIONS='.escapeshellarg('-c default_transaction_read_only=on')
-        .' psql -h 127.0.0.1 -p 55472 -U r6c_eng -d '.escapeshellarg($db)
+        .' '.escapeshellcmd($psql).' -h '.escapeshellarg($host).' -p '.escapeshellarg($port)
+        .' -U '.escapeshellarg($user).' -d '.escapeshellarg($db)
         .' -X -v ON_ERROR_STOP=1 --single-transaction -f '.escapeshellarg($file).' 2>&1';
     exec($cmd, $out, $code);
     @unlink($file);
