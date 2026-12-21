@@ -253,12 +253,12 @@ it('records every §5.7 part in I', function () {
 
 it('uses v20 typed N2 identities and refuses unresolved required names (A1 item 9)', function () {
     $dcat = R6cDigestPack::default()->body('d-cat');
-    expect($dcat)->toContain("role:%I")
-        ->toContain("namespace:%I")
+    expect($dcat)->toContain('role:%I')
+        ->toContain('namespace:%I')
         ->toContain("'no-namespace'")
         ->toContain("'all-databases'")
         ->toContain("'all-roles'")
-        ->toContain("database:%I")
+        ->toContain('database:%I')
         ->not->toContain("COALESCE(dn.name, 'none')")
         ->not->toContain("COALESCE(d.datname::pg_catalog.text, 'all')")
         ->not->toContain("COALESCE(r.name, 'all')");
