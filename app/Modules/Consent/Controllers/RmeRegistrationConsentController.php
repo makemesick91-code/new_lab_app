@@ -18,6 +18,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\View\View;
+use Throwable;
 
 /**
  * RME-PREVISIT-CONSENT-GATE-1 PR-D — the Front Office screens of the pre-visit
@@ -73,6 +74,10 @@ class RmeRegistrationConsentController extends Controller
                 'title' => (string) ($template['title'] ?? 'PERSETUJUAN UMUM'),
                 'clauses' => array_values(array_map('strval', (array) ($template['clauses'] ?? []))),
                 'declaration' => (string) ($template['declaration'] ?? ''),
+                'signature_labels' => [
+                    'consenter' => (string) ($template['signature_labels']['consenter'] ?? ''),
+                ],
+                'location' => (string) ($template['location'] ?? ''),
                 // Fail closed: only an explicit true lets the page offer a submit.
                 'activatable' => ($template['activatable'] ?? false) === true,
             ],
@@ -104,10 +109,79 @@ class RmeRegistrationConsentController extends Controller
             // Doctor read the status, never the signature); the route and the
             // service decide again.
             'canViewSignature' => $user->can('manage_registration_consents'),
+            // Print is a capture-role act (SOP step 5 / U12). View permission
+            // alone never offers it; the print route decides again.
+            'canPrint' => $user->can('print', $consent),
             // A hint for the button; the policy, the route and the service decide.
             'canVoid' => $consent->getAttribute('voided_at') === null
                 && $user->can('void', $consent)
                 && (int) $consent->getAttribute('signed_by') !== (int) $user->getKey(),
+        ]);
+    }
+
+    /**
+     * Unsigned copy of the current capture template (SOP step 5). Printing
+     * never creates a consent record and never presents pending wording as
+     * approved clinical text.
+     */
+    public function printUnsigned(Request $request, Patient $patient): View
+    {
+        $this->authorize('create', [RmeRegistrationConsent::class, $patient]);
+
+        $template = $this->consents->captureTemplate();
+
+        return view('rme.registration-consents.print-unsigned', [
+            'patient' => $patient,
+            'document' => $this->panels->forUnsignedPrint($patient, [
+                'code' => (string) ($template['code'] ?? ''),
+                'version' => (string) ($template['version'] ?? ''),
+                'title' => (string) ($template['title'] ?? ''),
+                'clauses' => array_values(array_map('strval', (array) ($template['clauses'] ?? []))),
+                'declaration' => (string) ($template['declaration'] ?? ''),
+                'signature_labels' => [
+                    'consenter' => (string) ($template['signature_labels']['consenter'] ?? ''),
+                ],
+                'location' => (string) ($template['location'] ?? ''),
+                'activatable' => ($template['activatable'] ?? false) === true,
+            ]),
+        ]);
+    }
+
+    /**
+     * Signed historical print. Authorization first. A valid signed clinical
+     * copy requires complete evidence verification, structurally valid
+     * historical wording, and successfully retrieved signature bytes.
+     * Any other authorized response is diagnostic: explicit reason, no
+     * signature embed, no clinical print control, no valid signed banner.
+     */
+    public function print(Request $request, RmeRegistrationConsent $consent): View
+    {
+        $this->authorize('print', $consent);
+
+        $user = $request->user();
+        $document = $this->panels->forConsentShow($consent, $user);
+        $canViewSignature = $user->can('viewSignature', $consent);
+        $signatureDataUri = null;
+        $signatureReady = false;
+
+        if ($document['clinical_print_eligible'] === true && $canViewSignature) {
+            try {
+                $png = $this->consents->signaturePng($consent, $user);
+                if (is_string($png) && $png !== '') {
+                    $signatureDataUri = 'data:image/png;base64,'.base64_encode($png);
+                    $signatureReady = true;
+                }
+            } catch (Throwable) {
+                $signatureReady = false;
+            }
+        }
+
+        return view('rme.registration-consents.print', [
+            'consent' => $consent,
+            'document' => $document,
+            'clinicalPrintEligible' => $signatureReady,
+            'canViewSignature' => $canViewSignature,
+            'signatureDataUri' => $signatureDataUri,
         ]);
     }
 

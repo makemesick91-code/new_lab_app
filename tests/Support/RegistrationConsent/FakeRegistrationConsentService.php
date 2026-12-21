@@ -36,6 +36,8 @@ final class FakeRegistrationConsentService implements RegistrationConsentService
             self::SYNTHETIC_PREFIX.' Klausul uji dua.',
         ],
         'declaration' => self::SYNTHETIC_PREFIX.' Pernyataan uji.',
+        'signature_labels' => ['consenter' => self::SYNTHETIC_PREFIX.' Pemberi persetujuan'],
+        'location' => self::SYNTHETIC_PREFIX.' Lokasi uji',
         'wording_status' => 'approved',
         'activatable' => true,
     ];
@@ -63,6 +65,9 @@ final class FakeRegistrationConsentService implements RegistrationConsentService
     public array $voidCalls = [];
 
     public ?string $png = null;
+
+    /** Evidence code returned by verifyEvidence(); default is a verified document. */
+    public string $evidence = 'ok';
 
     /** Bind this fake and the fake policy for the current test application. */
     public static function install(): self
@@ -140,5 +145,10 @@ final class FakeRegistrationConsentService implements RegistrationConsentService
     public function signaturePng(RmeRegistrationConsent $consent, User $viewer): ?string
     {
         return $this->png;
+    }
+
+    public function verifyEvidence(RmeRegistrationConsent $consent): string
+    {
+        return $this->evidence;
     }
 }

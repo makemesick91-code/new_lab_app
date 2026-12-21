@@ -9,6 +9,13 @@
     <div class="space-y-6">
         <x-ui.page-header title="Persetujuan Umum" :subtitle="$document['consent_number']">
             <x-slot:breadcrumb>Rekam Medis Elektronik</x-slot:breadcrumb>
+            @if ($canPrint)
+                <x-slot:actions>
+                    <x-ui.button variant="secondary" :href="route('rme.registration-consents.print', $consent)" data-testid="registration-consent-print">
+                        Cetak salinan
+                    </x-ui.button>
+                </x-slot:actions>
+            @endif
         </x-ui.page-header>
 
         <x-ui.card title="Status">
@@ -39,7 +46,13 @@
                 <div class="flex gap-2"><dt class="text-ink-soft">No. KTP/SIM penanda tangan</dt><dd class="text-ink" data-testid="registration-consent-consenter-identity">{{ $document['consenter_masked_identity_number'] }}</dd></div>
                 <div class="flex gap-2"><dt class="text-ink-soft">Waktu tanda tangan</dt><dd class="text-ink">{{ $document['signed_at_wita'] ?? '-' }}</dd></div>
                 <div class="flex gap-2"><dt class="text-ink-soft">Berlaku s.d.</dt><dd class="text-ink">{{ $document['valid_until_wita'] ?? '-' }}</dd></div>
+                <div class="flex gap-2"><dt class="text-ink-soft">SHA-256 dokumen</dt><dd class="break-all font-mono text-xs text-ink" data-testid="registration-consent-document-sha256">{{ $document['document_sha256'] }}</dd></div>
+                <div class="flex gap-2"><dt class="text-ink-soft">SHA-256 tanda tangan</dt><dd class="break-all font-mono text-xs text-ink" data-testid="registration-consent-signature-sha256">{{ $document['signature_sha256'] }}</dd></div>
             </dl>
+
+            <p class="mt-3 text-sm {{ $document['evidence']['verified'] ? 'text-success-700' : 'text-danger-700' }}" data-testid="registration-consent-evidence">
+                {{ $document['evidence']['label'] }}
+            </p>
 
             @if ($canViewSignature)
                 <div class="mt-4">
@@ -47,6 +60,35 @@
                     <img src="{{ route('rme.registration-consents.signature', $consent) }}" alt="Tanda tangan pemberi persetujuan"
                          class="mt-1 max-h-40 rounded-lg border border-hairline bg-white" data-testid="registration-consent-signature">
                 </div>
+            @endif
+        </x-ui.card>
+
+        <x-ui.card title="Isi yang ditandatangani">
+            @if (! $document['wording']['available'])
+                <p class="text-sm text-danger-700" data-testid="registration-consent-wording-unavailable">{{ $document['wording']['unavailable_reason'] }}</p>
+            @else
+                @if ($document['wording']['title'])
+                    <h3 class="text-center text-base font-semibold text-navy">{{ $document['wording']['title'] }}</h3>
+                @endif
+                @if ($document['wording']['version'])
+                    <p class="mt-1 text-center text-xs text-ink-soft">Versi {{ $document['wording']['version'] }}</p>
+                @endif
+                @if ($document['wording']['clauses'] !== [])
+                    <ol class="mt-3 list-decimal space-y-2 pl-5 text-sm text-ink" data-testid="registration-consent-historical-clauses">
+                        @foreach ($document['wording']['clauses'] as $clause)
+                            <li>{{ $clause }}</li>
+                        @endforeach
+                    </ol>
+                @endif
+                @if ($document['wording']['declaration'])
+                    <p class="mt-4 text-sm text-ink" data-testid="registration-consent-historical-declaration">{{ $document['wording']['declaration'] }}</p>
+                @endif
+                @if ($document['wording']['location'])
+                    <p class="mt-3 text-sm text-ink" data-testid="registration-consent-historical-location">{{ $document['wording']['location'] }}</p>
+                @endif
+                @if ($document['wording']['signature_label'])
+                    <p class="mt-2 text-sm font-semibold text-ink">{{ $document['wording']['signature_label'] }}</p>
+                @endif
             @endif
         </x-ui.card>
 

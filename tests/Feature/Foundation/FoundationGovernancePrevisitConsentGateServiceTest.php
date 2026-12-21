@@ -172,19 +172,33 @@ it('T09 refuses to sign while the wording is pending or still carries a draft ma
     'minimum age below 18' => [['minimum_signer_age' => 16]],
 ]);
 
-it('T09 the shipped template is pending, carries only the draft marker, has no forbidden key and is not activatable', function () {
+it('T09 the shipped R2 template is the proposed approved-state candidate, with complete wording and no forbidden key', function () {
     $shipped = require config_path('rme_consent.php');
     $template = $shipped['registration_templates'][$shipped['registration_template']];
 
     expect($shipped['registration_template'])->toBe('PERSETUJUAN_UMUM')
-        ->and($template['wording_status'])->toBe('pending')
-        ->and($template['clauses'])->toBe([1 => $shipped['draft_marker']])
-        ->and($template['declaration'])->toBe($shipped['draft_marker'])
+        ->and($template['wording_status'])->toBe('approved')
+        ->and($template['version'])->toBe('DGI-PU-2026-12-17-R2')
+        ->and(array_keys($template['clauses']))->toBe(range(1, 6))
+        ->and($template['declaration'])->toStartWith('7. ')
+        ->and($template['signature_labels']['consenter'])->not->toBeEmpty()
+        ->and($template['location'])->toBe('Makassar')
+        ->and(json_encode($template, JSON_UNESCAPED_UNICODE))->not->toContain('[DRAF')
         ->and(array_intersect(array_keys($template), RmeRegistrationConsentService::FORBIDDEN_TEMPLATE_KEYS))->toBe([])
         ->and($shipped['registration_relationships'])->toHaveKey('wali');
 
     config()->set('rme_consent.registration_template', $shipped['registration_template']);
     config()->set('rme_consent.registration_templates', $shipped['registration_templates']);
+
+    expect(pcgService()->captureTemplate())->toMatchArray([
+        'code' => 'PERSETUJUAN_UMUM',
+        'wording_status' => 'approved',
+        'activatable' => true,
+    ]);
+
+    $pending = $shipped['registration_templates'];
+    $pending['PERSETUJUAN_UMUM']['wording_status'] = 'pending';
+    config()->set('rme_consent.registration_templates', $pending);
 
     expect(pcgService()->captureTemplate())->toMatchArray([
         'code' => 'PERSETUJUAN_UMUM',

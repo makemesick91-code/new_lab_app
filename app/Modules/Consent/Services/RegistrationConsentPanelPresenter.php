@@ -252,6 +252,9 @@ final class RegistrationConsentPanelPresenter
         }
 
         $relationship = (string) $consent->getAttribute('consenter_relationship');
+        $snapshot = $consent->getAttribute('content_snapshot');
+        $wording = $this->historicalWording($snapshot);
+        $evidence = $this->evidenceView($consent);
 
         return [
             'status' => $view,
@@ -273,7 +276,252 @@ final class RegistrationConsentPanelPresenter
             'register_visit_url' => $current && $view['registration_consent_id'] !== null
                 ? route('rme.visits.create', ['patient_id' => (int) $consent->getAttribute('patient_id')])
                 : null,
+            'wording' => $wording,
+            'evidence' => $evidence,
+            'document_sha256' => self::digest($consent->getAttribute('document_sha256')),
+            'signature_sha256' => self::digest($consent->getAttribute('signature_sha256')),
+            'signed_copy' => true,
+            'unsigned_copy' => false,
+            // Presenter-side candidate only: complete evidence, structurally
+            // readable historical wording, and a canonical snapshot. Diagnostic
+            // readability is not clinical eligibility. The print action still
+            // requires retrieved signature bytes before a valid signed clinical
+            // copy is assembled.
+            'clinical_print_eligible' => $evidence['verified'] === true
+                && $wording['available'] === true
+                && $this->canonicalClinicalCopyEligible($snapshot),
         ];
+    }
+
+    /**
+     * Unsigned copy of the CURRENT capture template (SOP step 5). Never a
+     * stored consent, never a pending draft presented as approved wording.
+     *
+     * @param  array<string, mixed>  $template
+     * @return array<string, mixed>
+     */
+    public function forUnsignedPrint(Patient $patient, array $template): array
+    {
+        $activatable = ($template['activatable'] ?? false) === true;
+
+        return [
+            'unsigned_copy' => true,
+            'signed_copy' => false,
+            'activatable' => $activatable,
+            'identity' => $this->patientIdentity($patient),
+            'wording' => $activatable
+                ? $this->historicalWording([
+                    'title' => $template['title'] ?? null,
+                    'version' => $template['version'] ?? null,
+                    'clauses' => $template['clauses'] ?? null,
+                    'declaration' => $template['declaration'] ?? null,
+                    'signature_labels' => $template['signature_labels'] ?? null,
+                    'location' => $template['location'] ?? null,
+                ])
+                : $this->unavailableWording(),
+        ];
+    }
+
+    /**
+     * Canonical clinical-copy eligibility for a stored General Consent snapshot.
+     * Diagnostic readability is decided separately by historicalWording().
+     * A signed clinical copy requires wording_status exactly `approved` and the
+     * fields the canonical writer always stores. Location may be null. No
+     * version allowlist is applied.
+     */
+    public function canonicalClinicalCopyEligible(mixed $snapshot): bool
+    {
+        if (! is_array($snapshot) || $snapshot === []) {
+            return false;
+        }
+
+        if (($snapshot['wording_status'] ?? null) !== RmeRegistrationConsentService::WORDING_APPROVED) {
+            return false;
+        }
+
+        foreach (['code', 'version', 'title', 'declaration'] as $key) {
+            $value = $snapshot[$key] ?? null;
+            if (! is_string($value) || trim($value) === '') {
+                return false;
+            }
+        }
+
+        if (! array_key_exists('clauses', $snapshot) || ! is_array($snapshot['clauses']) || $snapshot['clauses'] === []) {
+            return false;
+        }
+
+        foreach ($snapshot['clauses'] as $clause) {
+            if (! is_string($clause) || trim($clause) === '') {
+                return false;
+            }
+        }
+
+        $labels = $snapshot['signature_labels'] ?? null;
+        if (! is_array($labels)) {
+            return false;
+        }
+
+        $consenter = $labels['consenter'] ?? null;
+        if (! is_string($consenter) || trim($consenter) === '') {
+            return false;
+        }
+
+        if (! array_key_exists('location', $snapshot)) {
+            return false;
+        }
+
+        $location = $snapshot['location'];
+        if ($location !== null && ! is_string($location)) {
+            return false;
+        }
+
+        $age = $snapshot['minimum_signer_age'] ?? null;
+
+        return is_int($age) && $age >= 18;
+    }
+
+    /**
+     * Historical wording from the immutable snapshot only. Missing fields stay
+     * missing; current template configuration is never consulted. Empty or
+     * structurally incomplete snapshots are not wording.
+     *
+     * This reader is diagnostic: a readable snapshot is not automatically a
+     * valid clinical copy. Clinical-copy eligibility is decided by
+     * canonicalClinicalCopyEligible(). Absence of `wording_status` does not
+     * by itself make stored title, version and clauses unreadable.
+     *
+     * Minimum for diagnostic readability: non-empty string `title`, non-empty
+     * string `version`, and at least one non-empty string clause. Capture-era
+     * snapshots that store `wording_status` must also carry a non-empty string
+     * `declaration` plus a non-empty consenter signature label.
+     *
+     * @return array{available: bool, title: ?string, version: ?string, clauses: list<string>, declaration: ?string, location: ?string, signature_label: ?string, unavailable_reason: ?string}
+     */
+    public function historicalWording(mixed $snapshot): array
+    {
+        $unavailable = $this->unavailableWording('Isi dokumen tersimpan tidak dapat ditampilkan.');
+
+        if (! is_array($snapshot) || $snapshot === []) {
+            return $unavailable;
+        }
+
+        $title = $snapshot['title'] ?? null;
+        $version = $snapshot['version'] ?? null;
+        if (! is_string($title) || trim($title) === '' || ! is_string($version) || trim($version) === '') {
+            return $unavailable;
+        }
+
+        if (! array_key_exists('clauses', $snapshot) || ! is_array($snapshot['clauses'])) {
+            return $unavailable;
+        }
+
+        $clauses = [];
+        foreach ($snapshot['clauses'] as $clause) {
+            if (! is_string($clause) || trim($clause) === '') {
+                return $unavailable;
+            }
+            $clauses[] = $clause;
+        }
+
+        if ($clauses === []) {
+            return $unavailable;
+        }
+
+        $captureShaped = array_key_exists('wording_status', $snapshot);
+        $declaration = $snapshot['declaration'] ?? null;
+        if ($captureShaped || array_key_exists('declaration', $snapshot)) {
+            if (! is_string($declaration) || trim($declaration) === '') {
+                return $unavailable;
+            }
+        } else {
+            $declaration = null;
+        }
+
+        if (array_key_exists('location', $snapshot) && $snapshot['location'] !== null && ! is_string($snapshot['location'])) {
+            return $unavailable;
+        }
+        $location = is_string($snapshot['location'] ?? null) && trim((string) $snapshot['location']) !== ''
+            ? $snapshot['location']
+            : null;
+
+        $signatureLabel = null;
+        if (array_key_exists('signature_labels', $snapshot)) {
+            $labels = $snapshot['signature_labels'];
+            if (! is_array($labels)) {
+                return $unavailable;
+            }
+            $consenter = $labels['consenter'] ?? null;
+            if ($captureShaped && (! is_string($consenter) || trim($consenter) === '')) {
+                return $unavailable;
+            }
+            if ($consenter !== null && ! is_string($consenter)) {
+                return $unavailable;
+            }
+            $signatureLabel = is_string($consenter) && trim($consenter) !== '' ? $consenter : null;
+        } elseif ($captureShaped) {
+            return $unavailable;
+        }
+
+        return [
+            'available' => true,
+            'title' => $title,
+            'version' => $version,
+            'clauses' => $clauses,
+            'declaration' => $declaration,
+            'location' => $location,
+            'signature_label' => $signatureLabel,
+            'unavailable_reason' => null,
+        ];
+    }
+
+    /**
+     * @return array{code: string, verified: bool, label: string}
+     */
+    public function evidenceView(RmeRegistrationConsent $consent): array
+    {
+        try {
+            $code = $this->consents->verifyEvidence($consent);
+        } catch (Throwable) {
+            $code = 'unverified';
+        }
+
+        $verified = $code === RmeRegistrationConsentService::EVIDENCE_OK;
+
+        return [
+            'code' => $verified ? RmeRegistrationConsentService::EVIDENCE_OK : (is_string($code) ? $code : 'unverified'),
+            'verified' => $verified,
+            'label' => match ($code) {
+                RmeRegistrationConsentService::EVIDENCE_OK => 'Bukti dokumen terverifikasi',
+                RmeRegistrationConsentService::EVIDENCE_SIGNATURE_MISSING => 'Bukti tanda tangan tidak tersedia',
+                RmeRegistrationConsentService::EVIDENCE_SIGNATURE_MISMATCH => 'Bukti tanda tangan tidak cocok',
+                RmeRegistrationConsentService::EVIDENCE_DOCUMENT_MISMATCH => 'Bukti dokumen tidak cocok',
+                default => 'Bukti dokumen tidak dapat diverifikasi',
+            },
+        ];
+    }
+
+    /**
+     * @return array{available: bool, title: ?string, version: ?string, clauses: list<string>, declaration: ?string, location: ?string, signature_label: ?string, unavailable_reason: ?string}
+     */
+    private function unavailableWording(?string $reason = null): array
+    {
+        return [
+            'available' => false,
+            'title' => null,
+            'version' => null,
+            'clauses' => [],
+            'declaration' => null,
+            'location' => null,
+            'signature_label' => null,
+            'unavailable_reason' => $reason ?? 'Teks persetujuan belum disetujui untuk digunakan.',
+        ];
+    }
+
+    private static function digest(mixed $value): string
+    {
+        $value = strtolower(trim((string) $value));
+
+        return preg_match('/^[0-9a-f]{64}$/', $value) === 1 ? $value : '-';
     }
 
     /** A stored UTC instant as clinic-local time (CG-12), e.g. "06/12/2026 09:15 WITA". */
