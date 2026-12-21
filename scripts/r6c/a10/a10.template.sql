@@ -95,7 +95,7 @@ SELECT line FROM (
   JOIN pg_catalog.pg_class AS c ON c.relname OPERATOR(pg_catalog.=) k.tbl
   JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
   CROSS JOIN bind AS b
-  CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE')) AS p(priv)
+  CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE'), ('REFERENCES'), ('TRIGGER')) AS p(priv)
   CROSS JOIN LATERAL (
     SELECT CASE
       WHEN p.priv OPERATOR(pg_catalog.=) 'SELECT' THEN true
@@ -109,23 +109,27 @@ SELECT line FROM (
     AND pg_catalog.has_table_privilege(b.runtime, c.oid, p.priv) IS DISTINCT FROM e.ok
   UNION ALL
   SELECT 'drift|col|' OPERATOR(pg_catalog.||) c.relname OPERATOR(pg_catalog.||) '|' OPERATOR(pg_catalog.||) a.attname
-         OPERATOR(pg_catalog.||) '|UPDATE|expected|' OPERATOR(pg_catalog.||) e.ok::pg_catalog.text
-         OPERATOR(pg_catalog.||) '|actual|' OPERATOR(pg_catalog.||) pg_catalog.has_column_privilege(b.runtime, c.oid, a.attnum, 'UPDATE')::pg_catalog.text
+         OPERATOR(pg_catalog.||) '|' OPERATOR(pg_catalog.||) p.priv
+         OPERATOR(pg_catalog.||) '|expected|' OPERATOR(pg_catalog.||) e.ok::pg_catalog.text
+         OPERATOR(pg_catalog.||) '|actual|' OPERATOR(pg_catalog.||) pg_catalog.has_column_privilege(b.runtime, c.oid, a.attnum, p.priv)::pg_catalog.text
   FROM classes AS k
   JOIN pg_catalog.pg_class AS c ON c.relname OPERATOR(pg_catalog.=) k.tbl
   JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
   JOIN pg_catalog.pg_attribute AS a ON a.attrelid OPERATOR(pg_catalog.=) c.oid
   CROSS JOIN bind AS b
+  CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('REFERENCES')) AS p(priv)
   CROSS JOIN LATERAL (
     SELECT CASE
-      WHEN k.cls OPERATOR(pg_catalog.=) 'FULL_DML' THEN true
-      WHEN k.cls OPERATOR(pg_catalog.=) 'APPEND_ONLY_WITH_COLUMNS'
-           AND (',' OPERATOR(pg_catalog.||) k.cols OPERATOR(pg_catalog.||) ',') OPERATOR(pg_catalog.~~) ('%,' OPERATOR(pg_catalog.||) a.attname OPERATOR(pg_catalog.||) ',%') THEN true
+      WHEN p.priv OPERATOR(pg_catalog.=) 'SELECT' THEN true
+      WHEN p.priv OPERATOR(pg_catalog.=) 'INSERT' AND k.cls OPERATOR(pg_catalog.=) ANY (ARRAY['FULL_DML', 'APPEND_ONLY', 'APPEND_ONLY_WITH_COLUMNS']::pg_catalog.text[]) THEN true
+      WHEN p.priv OPERATOR(pg_catalog.=) 'UPDATE' AND k.cls OPERATOR(pg_catalog.=) 'FULL_DML' THEN true
+      WHEN p.priv OPERATOR(pg_catalog.=) 'UPDATE' AND k.cls OPERATOR(pg_catalog.=) 'APPEND_ONLY_WITH_COLUMNS'
+           AND a.attname OPERATOR(pg_catalog.=) ANY (pg_catalog.string_to_array(k.cols, ',')) THEN true
       ELSE false
     END AS ok
   ) AS e
   WHERE n.nspname OPERATOR(pg_catalog.=) 'public' AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped
-    AND pg_catalog.has_column_privilege(b.runtime, c.oid, a.attnum, 'UPDATE') IS DISTINCT FROM e.ok
+    AND pg_catalog.has_column_privilege(b.runtime, c.oid, a.attnum, p.priv) IS DISTINCT FROM e.ok
   UNION ALL
   SELECT 'drift|seq|' OPERATOR(pg_catalog.||) c.relname OPERATOR(pg_catalog.||) '|' OPERATOR(pg_catalog.||) p.priv
          OPERATOR(pg_catalog.||) '|expected|' OPERATOR(pg_catalog.||) e.ok::pg_catalog.text
