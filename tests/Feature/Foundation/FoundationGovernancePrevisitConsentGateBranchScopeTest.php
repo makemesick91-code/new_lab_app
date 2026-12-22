@@ -13,7 +13,6 @@ use App\Modules\Branch\Models\Branch;
 use App\Modules\ClinicVisit\Models\ClinicVisit;
 use App\Modules\Consent\Models\RmeRegistrationConsent;
 use App\Modules\Consent\Repositories\RmeRegistrationConsentRepository;
-use App\Modules\Consent\Services\PrevisitConsentGateOwnerService;
 use App\Modules\Consent\Services\RegistrationConsentGate;
 use App\Modules\Consent\Services\RmeRegistrationConsentService;
 use App\Modules\Consent\Support\RegistrationConsentStatus;
