@@ -64,7 +64,8 @@ supersedes nothing.
     rollback readiness, production-safe additive migrations). Rule 236 remains the deploy mechanism and its owner-key
     signature is still required (a control, not a duplicate approval). Never bypass checks; never migrate:fresh/db:wipe;
     no destructive migration without separate approval; non-deployment production operations keep their own decisions.
-15. **Addendum C — autonomous execution, completion-or-blocker reporting (owner, 2026-12-07).** Run every authorised step
+15. **Host RAM limit addendum (owner, 2026-12-22, ODAS-TEHE-RAM25-PUBLICATION).** Maximum aggregate physical host RAM is 25 GB, including Windows, WSL, Cursor, PostgreSQL, Docker, virtual machines, test processes and background workers. Measure host-wide physical memory. Below 20 GB: normal execution. 20–22 GB: limited parallel execution. 22–24 GB: reduce concurrency. 24–25 GB: pause memory-intensive workloads. At or above 25 GB: suspend noncritical local execution and safely reclaim memory. Target 18–22 GB. Up to three additional workers, subject to measured headroom. Do not use swap as a workaround. Do not stop critical databases or interrupt active transactions unsafely. Canonical text: `docs/governance/rule-254-host-ram-limit-addendum.md`. Never overrides safety, testing or authorization.
+16. **Addendum C — autonomous execution, completion-or-blocker reporting (owner, 2026-12-07).** Run every authorised step
     (analysis → implementation → tests → review → evidence → commit/push/PR → CI → eligible merge/deploy → verification →
     acceptance) continuously; report to the owner only when ALL tasks are complete or a GENUINE blocker exists (owner
     decision, signature, manual terminal/physical action, credentials, extra authorisation, critical security, or an

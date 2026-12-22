@@ -17,7 +17,7 @@ authoritative sources. Report Source Compliance Gate PASS / PARTIAL / BLOCKED. R
 from repository documents and verified evidence; do not assume prior chat history exists.
 
 Project sources (when present): Source-First Master Rules, Session Policy (agent-neutral),
-Rule 254 TEHE, Rule 251, Rules 221/236/250/252, CLAUDE.md, AGENTS.md, this rule.
+Rule 254 TEHE and its 25 GB host RAM addendum, Rule 251, Rules 221/236/250/252, CLAUDE.md, AGENTS.md, this rule.
 
 ## Owner-only digital internal approval (rule 255)
 
@@ -38,6 +38,7 @@ fail-closed consent; audit trails; backup/rollback; independent review where app
 Default: one orchestrator, up to three concurrent sub-workers; independent work parallel;
 shared-critical sequential. Reuse valid evidence. Delta interim reports; full rule 251
 report on completions. NOT MEASURABLE rather than invented. Percentages never override NO-GO.
+Host RAM: maximum aggregate physical usage 25 GB (`docs/governance/rule-254-host-ram-limit-addendum.md`).
 
 ## Production and git
 
