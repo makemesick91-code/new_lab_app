@@ -16,7 +16,7 @@ kb_updated: 2026-12-06
 **Berlaku untuk:** Front Office, Admin Klinik, Supervisor RME (izin `manage_registration_consents`) di cabang RME.
 Kasir dan Dokter hanya melihat status dan dokumen (izin `view_registration_consents`), **tanpa** gambar tanda tangan
 (OD-PVC-12). Pembatalan (void) hanya oleh Supervisor RME (`void_rme_consents`), tidak oleh akun yang mencatatnya.
-**Status klinis:** draf untuk ditinjau Clinic Management dan Clinical Lead sebelum aktivasi.
+**Status klinis:** draf operasional; tinjauan faktual Clinic Management/Clinical Lead boleh dicatat sebagai bukti. Persetujuan internal proyek adalah Owner digital (rule 255). Aktivasi tetap keputusan Owner terpisah.
 
 ---
 
