@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Concerns;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Tests\Support\Database\A20RoleArrangement;
 
 /**
@@ -27,7 +28,7 @@ trait A20RefreshDatabase
         // Identity must be active before RefreshDatabase opens the test
         // transaction: SET LOCAL ROLE is a no-op outside a transaction, and
         // purging the connection after beginDatabaseTransaction drops it.
-        if (A20RoleArrangement::required() && \Illuminate\Foundation\Testing\RefreshDatabaseState::$migrated) {
+        if (A20RoleArrangement::required() && RefreshDatabaseState::$migrated) {
             A20RoleArrangement::activateSuiteIdentity();
         }
     }
