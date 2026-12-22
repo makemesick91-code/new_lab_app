@@ -136,6 +136,7 @@ WITH
     ('stg_rme_legacy_imports', 'FULL_DML', ''),
     ('sys_attachments', 'FULL_DML', ''),
     ('sys_audit_logs', 'APPEND_ONLY', ''),
+    ('sys_enforcement_switch_branches', 'READ_ONLY_RUNTIME', ''),
     ('sys_enforcement_switches', 'READ_ONLY_RUNTIME', ''),
     ('sys_idempotency_keys', 'FULL_DML', ''),
     ('sys_obs_request_events', 'FULL_DML', ''),
@@ -791,7 +792,7 @@ SELECT line FROM (
     AND k.cls OPERATOR(pg_catalog.=) ANY (ARRAY['APPEND_ONLY', 'APPEND_ONLY_WITH_COLUMNS']::pg_catalog.text[])
   UNION ALL
   SELECT pg_catalog.format('rule245|guard-trigger|%s|%s|%s', g.tgname, COALESCE(c.relname, ''), COALESCE(t.tgenabled::pg_catalog.text, 'missing'))
-  FROM (VALUES ('sys_audit_logs_append_only'), ('sys_audit_logs_append_only_trunc'), ('sys_enforcement_switches_guard'), ('sys_enforcement_switches_guard_trunc'), ('trx_clinic_visits_previsit_consent_insert_guard'), ('trx_clinic_visits_registration_consent_delete_guard'), ('trx_clinic_visits_registration_consent_link_guard'), ('trx_inventory_movements_ledger_guard'), ('trx_inventory_movements_ledger_guard_trunc'), ('trx_lab_order_status_logs_append_only'), ('trx_lab_order_status_logs_append_only_trunc'), ('trx_prpcr_no_truncate'), ('trx_prpcr_no_update_delete'), ('trx_rme_amendments_guard'), ('trx_rme_amendments_guard_truncate'), ('trx_rme_billing_dispute_events_append_only'), ('trx_rme_billing_dispute_events_append_only_trunc'), ('trx_rme_invoice_correction_events_append_only'), ('trx_rme_invoice_correction_events_append_only_trunc'), ('trx_rme_overpayment_obligation_events_append_only'), ('trx_rme_overpayment_obligation_events_append_only_trunc'), ('trx_rme_record_versions_immutable'), ('trx_rme_record_versions_no_truncate'), ('trx_rme_refund_request_events_append_only'), ('trx_rme_refund_request_events_append_only_trunc'), ('trx_rme_refund_settlement_events_append_only'), ('trx_rme_refund_settlement_events_append_only_trunc'), ('trx_rme_registration_consents_guard'), ('trx_rme_registration_consents_guard_trunc')) AS g(tgname)
+  FROM (VALUES ('sys_audit_logs_append_only'), ('sys_audit_logs_append_only_trunc'), ('sys_enforcement_switch_branches_guard'), ('sys_enforcement_switch_branches_guard_trunc'), ('sys_enforcement_switches_guard'), ('sys_enforcement_switches_guard_trunc'), ('trx_clinic_visits_previsit_consent_insert_guard'), ('trx_clinic_visits_registration_consent_delete_guard'), ('trx_clinic_visits_registration_consent_link_guard'), ('trx_inventory_movements_ledger_guard'), ('trx_inventory_movements_ledger_guard_trunc'), ('trx_lab_order_status_logs_append_only'), ('trx_lab_order_status_logs_append_only_trunc'), ('trx_prpcr_no_truncate'), ('trx_prpcr_no_update_delete'), ('trx_rme_amendments_guard'), ('trx_rme_amendments_guard_truncate'), ('trx_rme_billing_dispute_events_append_only'), ('trx_rme_billing_dispute_events_append_only_trunc'), ('trx_rme_invoice_correction_events_append_only'), ('trx_rme_invoice_correction_events_append_only_trunc'), ('trx_rme_overpayment_obligation_events_append_only'), ('trx_rme_overpayment_obligation_events_append_only_trunc'), ('trx_rme_record_versions_immutable'), ('trx_rme_record_versions_no_truncate'), ('trx_rme_refund_request_events_append_only'), ('trx_rme_refund_request_events_append_only_trunc'), ('trx_rme_refund_settlement_events_append_only'), ('trx_rme_refund_settlement_events_append_only_trunc'), ('trx_rme_registration_consents_guard'), ('trx_rme_registration_consents_guard_trunc')) AS g(tgname)
   LEFT JOIN pg_catalog.pg_trigger AS t ON t.tgname OPERATOR(pg_catalog.=) g.tgname AND NOT t.tgisinternal
   LEFT JOIN pg_catalog.pg_class AS c ON c.oid OPERATOR(pg_catalog.=) t.tgrelid
   UNION ALL
@@ -857,7 +858,7 @@ SELECT line FROM (
   FROM bind AS b
   UNION ALL
   SELECT pg_catalog.format('a21|guard-search-path|%s|%s', g.proname, COALESCE(pg_catalog.array_to_string(p.proconfig, ','), 'missing'))
-  FROM (VALUES ('dms_append_only_guard'), ('dms_enforcement_switch_guard'), ('dms_inventory_ledger_guard'), ('dms_previsit_consent_insert_guard'), ('dms_previsit_consent_link_guard'), ('dms_registration_consent_guard'), ('trx_prpcr_refuse_change'), ('trx_rme_amendments_guard'), ('trx_rme_record_versions_immutable')) AS g(proname)
+  FROM (VALUES ('dms_append_only_guard'), ('dms_enforcement_switch_branch_guard'), ('dms_enforcement_switch_guard'), ('dms_inventory_ledger_guard'), ('dms_previsit_consent_insert_guard'), ('dms_previsit_consent_link_guard'), ('dms_registration_consent_guard'), ('trx_prpcr_refuse_change'), ('trx_rme_amendments_guard'), ('trx_rme_record_versions_immutable')) AS g(proname)
   LEFT JOIN pg_catalog.pg_proc AS p ON p.proname OPERATOR(pg_catalog.=) g.proname
   LEFT JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) p.pronamespace AND n.nspname OPERATOR(pg_catalog.=) 'public'
   UNION ALL
