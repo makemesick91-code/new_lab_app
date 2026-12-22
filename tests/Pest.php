@@ -22,7 +22,11 @@ pest()->extend(DuskTestCase::class)
 */
 
 pest()->extend(TestCase::class)
-    ->use(A20RefreshDatabase::class)
+    // A20 replaces RefreshDatabase only when the A20 cluster sets
+    // R6_A20_REQUIRED=1. Ordinary Feature tests keep Laravel's RefreshDatabase
+    // so files that also `uses(RefreshDatabase::class)` do not collide with
+    // A20RefreshDatabase's migrateDatabases override.
+    ->use(A20RoleArrangement::required() ? A20RefreshDatabase::class : RefreshDatabase::class)
     // FIX-TEST-TEMPFILE-SIBLING-LEAKS-1 — drain the temporary-artifact
     // registry after every test, passing or failing. See tempArtifactStore().
     ->afterEach(function () {
