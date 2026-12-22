@@ -8,6 +8,9 @@ alwaysApply: true
 
 **Authority:** System Owner directive `DMS-FULL-DEVELOPMENT-PRODUCTION-TESTING-20261104` (2026-11-04), amended by
 `DMS-CURRENT-DATABASE-TESTING-CLASSIFICATION-1` (2026-11-05, rule 19).
+**LOCAL UNPUBLISHED REVISION 2026-12-22 — NOT EFFECTIVE.** Sunu-pilot SIM221 device wording below is a local
+governance delta only. Canonical `bea04253` remains binding until dedicated publication, required CI, independent
+review, and a later exact-SHA Owner merge approval.
 **Canonical record:** `docs/governance/full-development-production-testing-policy.md`.
 **Supersedes:** the conflicting testing restrictions of `DMS-OPERATIONAL-LOCK-RME-DEVELOPMENT-20261104` (named by
 the owner; no copy was ever recorded), the deploy and production-testing freeze rows of the private
@@ -71,3 +74,8 @@ development-resumption record, and the "synthetic data belongs in tests" clause 
     - Testing data may still hold real personal information, so every privacy rule applies (CG-11).
     - Historical records stay as written.
     - Operational use needs a separate, owner-approved database transition plan (policy §0.8). No cutover now.
+20. **Sunu-pilot SIM221 only (NOT EFFECTIVE until dedicated publication, required CI, independent review, and a later exact-SHA Owner merge approval).** A consolidated IT-led technical SIM221 run for SPN4
+    may use suitable isolated IT test equipment instead of a dedicated physical tablet solely for that SIM221 run,
+    provided equivalent isolation and security are established. Operational clinic devices remain frozen. Dedicated
+    test devices remain required for other device testing, K2–K5 competency, and UAT. This clause does not authorize
+    production access, activation, formal UAT, or SIM221 execution.

@@ -204,6 +204,8 @@ classification feature (rule 221 §19 forbids one). The database stays **TESTING
 | **O-2** | Release, only if runtime changes | PR CI with the critical tests run; dispatch on the tip; installed-guard replay PASS; contract 3; `verify` → `DEPLOY RUNNER OK` | Release verified |
 | **C-2** | RME-PREVISIT-CONSENT-GATE-1: no clinical visit without a valid pre-visit General Consent (P0). Added 2026-12-05; source: Owner approval, pack 68jo. Record: [rme-previsit-consent-gate-1](rme-previsit-consent-gate-1.md) | Ten-step tracker (requirements … Owner acceptance); rule 252 | 10/10, including activation and Owner acceptance |
 
+**LOCAL UNPUBLISHED 2026-12-22 — NOT EFFECTIVE.** `ODAS-SUNU-PILOT-SIMPLIFICATION-15` keeps Path B, G5-1, G12, G13, C-2 and AT-9. Sunu AP2 becomes SPN4-only only after dedicated publication, required CI, independent review, and a later exact-SHA Owner merge approval. Branch-scoped consent activation, if later effective, still requires C-2/AT-9, R6-C2, R6-D, Rule 236, AP-10/AP-11/AP-12 and Owner activation. Other branches are not disabled. This note is not Pilot GO.
+
 **CC1 items that do not block:**
 - D5 for TLK1, LDK2 and ATG3;
 - CC1-ADJ-1, R7-1-FS and DEFERRED items;

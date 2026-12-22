@@ -38,6 +38,8 @@ write-frozen legacy host. Never an interactive REPL on production (CG-14).
 After the first activation no state registers a visit without a valid consent. **Rollback means stop, never "open".**
 The owner command offers no return to `INACTIVE`.
 
+**LOCAL UNPUBLISHED 2026-12-22 — NOT EFFECTIVE.** After dedicated publication, required CI, independent review, implementation, and a later exact-SHA Owner merge approval of the branch-scoped successor, SPN4 uses `--branch=SPN4`. An absent branch row is `INACTIVE`. Global `ACTIVE` still enforces every RME branch unless that branch row is `SUSPENDED`. Global `SUSPENDED` still stops every branch. Canonical §§0–6 remain binding until that merge. This note does not authorize production activation.
+
 ## 1. Activation preconditions (all, recorded in the sprint record before step A1)
 
 | # | Precondition | Evidence |
@@ -45,10 +47,12 @@ The owner command offers no return to `INACTIVE`.
 | AP-1 | OD-PVC-2 General Consent wording approved by the Owner (rule 255 digital). Factual clinical/legal reviews are evidence, not extra approvers | Owner DIGITAL OWNER APPROVAL recorded; shipped template `wording_status=approved`, no draft marker |
 | AP-2 | Emergency SOP approved (OD-PVC-5) — see "Emergency SOP — requirements" | Owner/clinical decision recorded |
 | AP-3 | UAT U1–U13 PASS with dedicated, clearly marked test identities (rule 221); NOT RUN is never PASS | UAT record per item |
+| AP-3 unpublished Sunu successor | **NOT EFFECTIVE.** After dedicated publication, required CI, independent review, implementation, and a later exact-SHA Owner merge approval, one integrated IT-led UAT covering every substantive U1–U13 criterion, with relevant user representatives. Canonical AP-3 remains binding until then. NOT RUN is never PASS | Integrated UAT record |
 | AP-4 | Release with PR-B…PR-D deployed and verified (rule 236 §6g signed approval; `verify <deploy-id>` → `DEPLOY RUNNER OK`) | Deploy id, SHA |
 | AP-5 | Backup taken by the deploy runner for that release | Runner log |
 | AP-6 | `PermissionSeeder` → `RoleSeeder` → `permission:cache-reset` run after the release (CG-15) | Output |
 | AP-7 | No visit in `registered` or `waiting` at any RME branch (activation after clinic hours). The owner command re-checks and refuses otherwise | Dry-run output |
+| AP-7 unpublished Sunu successor | **NOT EFFECTIVE.** After dedicated publication, required CI, independent review, implementation, and a later exact-SHA Owner merge approval, SPN4 activation requires an empty registered/waiting queue at SPN4 only. Other branches keep their current operational behavior. Canonical AP-7 remains binding until then | Dry-run output |
 | AP-8 | R6-D status stated as-is in the activation record (before R6-D the database guard is a bug guard, not protection against a compromised runtime) | Statement |
 | AP-9 | Preflight P-1…P-3 and C-1…C-4 PASS (§2) | Output |
 | AP-10 | A separate explicit owner activation decision, with the time window | Sprint record |
@@ -175,6 +179,8 @@ visits without consent, zero mismatches, zero evidence failures, and `OK: no dri
 **A5 — smoke (rule 221).** With a dedicated test identity only: register without consent → refused with the block
 message; sign → register → linked. Never a real patient. Record in WITA.
 
+**A1–A5 unpublished Sunu successor (NOT EFFECTIVE).** After dedicated publication, required CI, independent review, implementation, and a later exact-SHA Owner merge approval, SPN4 activation uses the same order with `--branch=SPN4`. Dry run expects `Branch switch previsit_consent_gate SPN4: INACTIVE -> ACTIVE` and `Open queue (registered/waiting) at this branch: 0`. Apply expects `APPLIED: previsit_consent_gate SPN4 INACTIVE -> ACTIVE (audited).` Other RME branches keep current operations. Canonical A1–A5 remain binding until that merge. This successor does not authorize production activation.
+
 ## 4. Suspension (rollback of a defective gate) — AM-1
 
 Use when the gate misbehaves (for example refuses valid consents) or any §5 stop condition is met. **Suspension stops
@@ -201,6 +207,8 @@ is refused (verify with a test identity only).
 **R4 — record.** Incident, reason, actor, WITA time. Signed consents, visit links and audit rows are **never removed**.
 While `SUSPENDED` the system registers no visits; any clinic fallback is a clinical/management procedure that needs
 its own owner decision (never inferred here).
+
+**R1–R4 unpublished Sunu successor (NOT EFFECTIVE).** After dedicated publication, required CI, independent review, implementation, and a later exact-SHA Owner merge approval, SPN4 rollback uses `--branch=SPN4 --state=SUSPENDED`. That stops SPN4 only. The allowlist does not block that rollback after SPN4 has left `INACTIVE`. Global `SUSPENDED` remains the estate stop. Canonical R1–R4 remain binding until that merge.
 
 **Code rollback** (`scripts/rollback-vps.sh <commit>` on the host, CG-15) is a separate owner decision. The triggers
 stay installed; set the switch to `SUSPENDED` **before** any code rollback, because older code does not supply a

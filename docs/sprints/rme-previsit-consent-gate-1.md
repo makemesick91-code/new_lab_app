@@ -353,6 +353,14 @@ This addendum does **not** raise the 7/10 tracker, close OD-PVC-2, merge PR #773
 deploy, or activate. Patient General Consent signatures and PTM countersignature
 are unchanged. AP2 remains NOT MET on substantive evidence (emergency contacts,
 Rule 221 simulations, competency coverage), not on missing Kepala Cabang wet signatures.
+A local unpublished 2026-12-22 `ODAS-SUNU-PILOT-SIMPLIFICATION-15` delta would
+make Sunu AP2 SPN4-only, replace staff-observed SIM221 with one IT-led technical
+run, allow branch-scoped consent activation after implementation, and consolidate
+UAT administration without shrinking substantive U1–U13 criteria. It is **not
+effective** until dedicated publication, required CI, independent review, and a
+later exact-SHA Owner merge approval. Canonical `bea04253` remains binding.
+TLK1, LDK2 and ATG3 AP2 are deferred, not declared ready. Competency, UAT
+authorization, SOP effectiveness and operational AP2 facts remain. Tracker stays 7/10.
 
 **Recorded 2026-12-20:** Owner DIGITAL OWNER APPROVAL `ODAS-255-CONSENT-R2-20261220` (APPROVED).
 Rule 255 adopted. F-B3-01 option 1, historical authority **UNKNOWN** (not VERIFIED).
