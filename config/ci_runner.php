@@ -2249,6 +2249,12 @@ return [
         // variants; declared so it stays enforced.
         'tests/Feature/Deploy/DeployHardenR6cHostScriptsTest.php',
 
+        // DMS-SPN4-READY-PILOT-1 R6-C PR-4 (G6-R6C), OD-R6-2 v20 §6.1 and §11.3
+        // item 3(a): generator G extracts the R6-B3 grant and revoke lines and
+        // writes F and T, including the regenerate-from-current-state inverse.
+        // Selected by the `DeployHarden` token; declared so it stays enforced.
+        'tests/Feature/Deploy/DeployHardenR6cGeneratorGTest.php',
+
         // DMS-BK2-BACKUP-RELIABILITY-WSL2-RECOVERY-1 (rule 230): the BK-2
         // workstation contract the deploy preflight relies on (HDD identity
         // states, result semantics that never claim the off-server copy from
