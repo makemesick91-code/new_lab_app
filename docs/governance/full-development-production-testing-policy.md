@@ -11,6 +11,7 @@ kb_updated: 2026-11-05
 | Mission ID | `DMS-FULL-DEVELOPMENT-PRODUCTION-TESTING-20261104` |
 | Status | **ACTIVE** — in force for the whole RME revision programme, until the owner changes it |
 | Authority | System Owner, written directive dated 2026-11-04 (priority P0, owner approved) |
+| Local unpublished SIM221 delta | 2026-12-22 Sunu-pilot SIM221 IT-equipment wording is **NOT EFFECTIVE** until dedicated publication, required CI, independent review, and a later exact-SHA Owner merge approval. Canonical `bea04253` remains binding. |
 | Recorded | 2026-11-05 00:00 WITA (UTC+8) |
 | Canonical rule mirror | `.cursor/rules/221-full-development-production-testing-policy.mdc` |
 | Always-loaded pointer | `CLAUDE.md` CG-13 and CG-14 |
@@ -152,6 +153,11 @@ The freeze holds until the owner explicitly lifts it.
 - **Compatibility is not assumed.** If an operational device differs materially (hardware, Android behaviour, scanner
   driver or security capability), write the untested compatibility down as a risk. Never claim compatibility with a
   configuration that no test represented.
+- **Sunu-pilot SIM221 only (LOCAL UNPUBLISHED; NOT EFFECTIVE until dedicated publication, required CI, independent review, and a later exact-SHA Owner merge approval).** A consolidated IT-led technical SIM221 run for SPN4
+  may use suitable isolated IT test equipment instead of a dedicated physical tablet solely for that SIM221 run,
+  provided equivalent isolation and security are established. Operational clinic devices remain frozen. Dedicated
+  test devices remain required for other device testing, K2–K5 competency, and UAT. This clause does not authorize
+  production access, activation, formal UAT, or SIM221 execution.
 
 ## 6. Deployment governance
 

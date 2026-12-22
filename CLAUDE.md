@@ -119,7 +119,11 @@ after you open a file it covers. When you plan work in a domain before opening a
   testing on this host are allowed under the owner policy `docs/governance/full-development-production-testing-policy.md`
   (rule 221); never point a test suite, seeder, factory or development migration at the production database. Testing
   on operational clinic devices is frozen (use dedicated test devices), and clinic reopening stays a separate owner
-  decision.
+  decision. A local unpublished 2026-12-22 `ODAS-SUNU-PILOT-SIMPLIFICATION-15` delta would make Sunu AP2
+  SPN4-only, replace staff-observed SIM221 with one IT-led technical run, allow isolated IT test equipment solely
+  for that SIM221 run, and allow branch-scoped General Consent activation after implementation. It is **not
+  effective** until dedicated publication, required CI, independent review, and a later exact-SHA Owner merge
+  approval. Canonical `bea04253` remains binding. Other branches are not disabled. This note is not Pilot GO.
 - **CG-15 Deploy.** Deploy only with `bash scripts/deploy-vps-runner.sh start --release-id <id> --approved-sha <sha>`,
   executed **on the VPS** in the app directory as root, reached through the operator entrypoint
   (`ssh daengtisiams-biznet-deploy start …`, rule 235), never on a workstation or a CI runner. The

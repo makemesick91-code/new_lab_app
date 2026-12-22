@@ -27,6 +27,13 @@ Rule 255 adopted. F-B3-01 = **UNKNOWN**, option **1**. UNKNOWN is not VERIFIED. 
 declaration. See `docs/governance/od-pvc-2-section-15-r2-declaration.md`.
 This does **not** by itself close OD-PVC-2 or declare AP2 effective.
 
+**LOCAL UNPUBLISHED REVISION 2026-12-22 — NOT EFFECTIVE.** Owner directives to
+simplify SIM221 and `ODAS-SUNU-PILOT-SIMPLIFICATION-15` are recorded here as a
+local governance delta only. Canonical `bea04253` remains binding until dedicated
+publication, required CI, independent review, and a later exact-SHA Owner merge
+approval. Do not treat this revision as AP2 evidence, SIM221 PASS, UAT PASS,
+activation, or formal acceptance. This directive is not Pilot GO.
+
 H7H on stacked PR #774: **BINDING_PASS** (policy content). Canonical publication
 is the independent CG-01 PR under `ODAS-255-CANONICAL-PUBLICATION-R2`. Do not
 merge PR #774 into the Consent branch. See `docs/governance/rule-255-cg01-equivalence-matrix.md`.
@@ -64,3 +71,32 @@ Retain and record digitally. Do **not** declare AP2 effective until each is met.
 10. One Owner DIGITAL OWNER APPROVAL for AP2 readiness after the facts above exist. Honest remaining-gap text. **Not** effective if gaps remain.
 
 H7G PDF field mapping (historical → digital): ROS→(1); EMG→(2); ASN→(3); STO→(4); FAC→(5); SIM221→(6); K sheets→(7); REV→(8); RET-S→(9); AP2-07→(10). COVER/footer reprints and standalone TIME sheets → CONSOLIDATE into the records above.
+
+## Unpublished Sunu AP2 / SIM221 / UAT successor (NOT EFFECTIVE)
+
+Canonical four-branch AP2 and staff-observed SIM221 above remain binding until this successor is published, required CI passes, it is independently reviewed, and a later exact-SHA Owner merge approval is executed. After that merge, Sunu AP2 is SPN4-only. TLK1, LDK2 and ATG3 AP2 are deferred until their respective rollout. Preserve existing evidence from all branches. Do not declare deferred branches ready. Do not disable other branches.
+
+1. Actual Sunu pilot participants and required-role coverage. Reuse verified employee master data, branch assignments and current schedules; do not invent assignments.
+2. Verified external emergency contact number and four-step procedure. Reuse a valid existing company emergency SOP if it provides adequate clinical coverage. Do not invent contacts or declare an unverified SOP effective.
+3. Reconciliation assignment actually filled from verified current assignments; backup/escalation named.
+4. Named storage location, lock mechanism, key holders; SOP copy location.
+5. Rule 221 FAC remains required. Dedicated devices remain required for K2–K5, UAT, other device testing, and SIM221 at TLK1, LDK2 and ATG3. For the SPN4 Sunu-pilot SIM221 IT technical run only, suitable isolated IT test equipment may replace a dedicated physical tablet solely for that run, provided equivalent isolation and security are established.
+6. SIM221: TLK1, LDK2 and ATG3 deferred, not PASS. SPN4: one consolidated IT-led technical simulation covering substantive S1–S9 safety, including no-backdate, locked log, no visit plus emergency log, and same-day escalation. One concise technical result. SIM221 remains NOT_RUN until governance is effective and execution is authorized.
+7. Role-based briefing and practical demonstration for actual Sunu participants covering substantive K1–K10. One consolidated record. Do not fabricate competency. IT must not certify human competency.
+8. Current verified SPN4 operational evidence may replace redundant historical date-clarification paperwork. Do not backdate. CA-6 remains if still material.
+9. Legal retention amendment remains a factual record only.
+10. One consolidated Sunu AP2 readiness confirmation and one Owner DIGITAL OWNER APPROVAL after the facts exist. Not effective if gaps remain.
+
+Formal UAT successor, also NOT EFFECTIVE until the same publication path (publication, required CI, independent review, and later exact-SHA Owner merge approval): one integrated IT-led execution covering every substantive U1–U13 criterion, with relevant user representatives. Status remains NOT RUN. Automated tests are not human acceptance. Canonical step 8 and runbook AP-3 remain binding until that merge.
+
+## Unpublished Sunu successor notes for remaining amendments (NOT EFFECTIVE)
+
+These notes do not waive Path B, Gate A, R6-C2, R6-D, Rule 236 signed exact-SHA release, AP-10/AP-11/AP-12, G12, G13, or formal acceptance.
+
+- R6-C1: reuse valid merged PR and independent-review evidence; do not reopen PR1–PR8 without material invalidation; local synthetic PASS is not production acceptance.
+- R6-D: one controlled IT-led sequence only where the effective contract permits; AP-12 procedure remains mandatory and is still missing on canonical.
+- R6-C2: one integrated restore drill covering every applicable Rule 250 criterion; VM qualification is not drill PASS; PASS remains mandatory before Pilot GO.
+- 68t1: one evidence-based production health assessment; do not assume recovery; production access remains a separate authorization.
+- Trusted device: Sunu participating doctors/devices only; do not globally weaken enforcement; do not fabricate registration.
+- Rule 236: automate preparation only; signed exact-SHA approval remains.
+- Final acceptance: one concise GO/NO-GO record only after prerequisites; this directive is not Pilot GO.
