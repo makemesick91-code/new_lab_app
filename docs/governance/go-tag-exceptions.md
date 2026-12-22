@@ -146,7 +146,7 @@ Nothing else is an exception. In particular:
   `c1ff7c4334dfb2d02cdcf622a205bbc208cfb28b8ebb5e687edf87446e1a4681`. Between those two the removal and the
   restoration apply as above. A change that removes the step again is outside them. The script
   `scripts/ci/r6-a20-role-test-cluster.sh` is pinned with it, SHA-256
-  `0d3fb16ea85c0569b8c79c9650108968639c7de7285deea7bf1f2db66e158867`. PB-7's step and script stay unchanged.
+  `9549e9ad8d0ace8f27e61cff902d27bc5b66b92abc4502d337a1c2e14e399542`. PB-7's step and script stay unchanged.
 
 ## Registry
 

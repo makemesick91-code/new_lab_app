@@ -131,6 +131,18 @@ echo "a20_side_connection name=superuser purpose=session_replication_role_and_CR
 echo "a20_append_only_owner_write_update_in_set=false"
 echo "a20_append_only_owner_write_update_caller=tests/Feature/RmeZeroValueClosure/RmeZeroValueClosureClinicalConsistencyOversightTest.php"
 
+suite_min_tests() { # $1 = suite path
+    case "$1" in
+        tests/Feature/Foundation/FoundationGovernanceAuditAppendOnlyTest.php) echo 21 ;;
+        tests/Feature/Branch/BranchContextTest.php) echo 3 ;;
+        tests/Feature/Branch/BranchContextFallbackTest.php) echo 6 ;;
+        tests/Feature/RME/FixClinicOpsWorkingBranchContextTest.php) echo 19 ;;
+        tests/Feature/RME/PatientDataCompletenessAuditTest.php) echo 14 ;;
+        tests/Feature/RME/LabIntegrationTest.php) echo 11 ;;
+        *) echo 0 ;;
+    esac
+}
+
 run_suite() { # $1 = suite path, $2 = layer (owner|runtime)
     local suite="$1" layer="$2"
     echo "== A20: suite=${suite} layer=${layer}"
@@ -182,11 +194,30 @@ run_suite() { # $1 = suite path, $2 = layer (owner|runtime)
     echo "a20_suite_junit suite=${suite} tests_failures_errors_skipped=${counts}"
     read -r j_tests j_fail j_err j_skip <<< "${counts:-0 1 1 1}"
     echo "a20_suite_counts suite=${suite} run=${j_tests} failed=${j_fail} errors=${j_err} skipped=${j_skip}"
-    if [ "${j_tests:-0}" -lt 1 ] || [ "${j_fail:-1}" != 0 ] || [ "${j_err:-1}" != 0 ] || [ "${j_skip:-1}" != 0 ]; then
-        echo "A20 NOT RUN: suite ${suite} JUnit counts ${counts:-none}"
-        echo "::error::A20: ${suite} JUnit must show tests with no failure, error or skip (got: ${counts:-none})."
+    local min_tests
+    min_tests="$(suite_min_tests "$suite")"
+    if [ "${min_tests:-0}" -lt 1 ]; then
+        echo "A20 NOT RUN: suite ${suite} has no pinned minimum test count"
+        echo "::error::A20: ${suite} has no pinned minimum test count."
         exit 1
     fi
+    if [ "${j_tests:-0}" -lt "$min_tests" ] || [ "${j_fail:-1}" != 0 ] || [ "${j_err:-1}" != 0 ] || [ "${j_skip:-1}" != 0 ]; then
+        echo "A20 NOT RUN: suite ${suite} JUnit counts ${counts:-none}"
+        echo "::error::A20: ${suite} JUnit must show at least ${min_tests} tests with no failure, error or skip (got: ${counts:-none})."
+        exit 1
+    fi
+    local expected_identity
+    if [ "$layer" = owner ]; then
+        expected_identity='a20_identity when=after-migrate layer=owner current_user=r6t_owner session_user=r6t_migrator'
+    else
+        expected_identity='a20_identity when=after-migrate layer=runtime current_user=r6t_runtime session_user=r6t_runtime'
+    fi
+    if ! grep -Fq "$expected_identity" "$BASE/pest.log"; then
+        echo "A20 NOT RUN: suite ${suite} did not prove Laravel identity ${expected_identity}"
+        echo "::error::A20: ${suite} must log ${expected_identity}."
+        exit 1
+    fi
+    echo "a20_suite_laravel_identity suite=${suite} ${expected_identity}"
 }
 
 echo "== A20: layer 1 rule 248 suite as the migration login acting as the owner"

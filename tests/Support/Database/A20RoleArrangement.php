@@ -36,7 +36,15 @@ final class A20RoleArrangement
     {
         $layer = (string) getenv('R6_A20_LAYER');
 
-        return $layer === 'runtime' ? 'runtime' : 'owner';
+        if (! self::required()) {
+            return $layer === 'runtime' ? 'runtime' : 'owner';
+        }
+
+        if ($layer !== 'owner' && $layer !== 'runtime') {
+            throw new RuntimeException('A20: R6_A20_LAYER must be owner or runtime when R6_A20_REQUIRED=1.');
+        }
+
+        return $layer;
     }
 
     public static function superuserSideConfigured(): bool
@@ -146,6 +154,32 @@ final class A20RoleArrangement
             DB::purge('pgsql');
             DB::setDefaultConnection('pgsql');
         }
+
+        self::assertExpectedIdentity();
+    }
+
+    public static function assertExpectedIdentity(): void
+    {
+        if (! self::required()) {
+            return;
+        }
+
+        $row = DB::selectOne('SELECT current_user::text AS current_user, session_user::text AS session_user');
+        $current = (string) ($row->current_user ?? '');
+        $session = (string) ($row->session_user ?? '');
+        $layer = self::layer();
+
+        if ($layer === 'runtime') {
+            if ($current !== 'r6t_runtime' || $session !== 'r6t_runtime') {
+                throw new RuntimeException("A20: REM-1 suite identity must be r6t_runtime r6t_runtime, got {$current} {$session}.");
+            }
+
+            return;
+        }
+
+        if ($current !== 'r6t_owner' || $session !== 'r6t_migrator') {
+            throw new RuntimeException("A20: layer-1 suite identity must be r6t_owner r6t_migrator, got {$current} {$session}.");
+        }
     }
 
     public static function logIdentities(string $when): void
@@ -154,6 +188,7 @@ final class A20RoleArrangement
             return;
         }
 
+        self::assertExpectedIdentity();
         $row = DB::selectOne('SELECT current_user::text AS current_user, session_user::text AS session_user');
         fwrite(STDOUT, sprintf(
             "a20_identity when=%s layer=%s current_user=%s session_user=%s\n",

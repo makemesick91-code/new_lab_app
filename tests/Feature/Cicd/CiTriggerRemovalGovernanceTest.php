@@ -136,7 +136,7 @@ const CTRG_AGG_BLOCK_SHA256 = 'ed10ccefc4d548d1d110d289c59e35617e2da38ebda9161b8
 const CTRG_A20_SHA256 = '8a4355432007f5b74c089c071b755f141dc1dcbbffb33abccd5b5437b0052c43';
 const CTRG_A20_PRE_REMOVAL_SHA256 = 'c1ff7c4334dfb2d02cdcf622a205bbc208cfb28b8ebb5e687edf87446e1a4681';
 const CTRG_A20_SCRIPT = 'scripts/ci/r6-a20-role-test-cluster.sh';
-const CTRG_A20_SCRIPT_SHA256 = '0d3fb16ea85c0569b8c79c9650108968639c7de7285deea7bf1f2db66e158867';
+const CTRG_A20_SCRIPT_SHA256 = '9549e9ad8d0ace8f27e61cff902d27bc5b66b92abc4502d337a1c2e14e399542';
 const CTRG_A20_BLOCKS = [
     'hosted' => ['tests/Fixtures/ci/a20-critical-gate-step-hosted.yml.txt', '232e86f1e289c3b7a45fde4262a08d86c729655a9ddcbee378a1ec1a186a98d2',
         "      - name: Run governance audit commands\n        # Always runs — governance is never gated by the classifier.\n        run: bash scripts/ci/foundation-evidence-gates.sh --critical-only\n"],
@@ -1262,6 +1262,9 @@ it('pins the A20 script and keeps PB-7 unweakened (OD-R6-2 v20 §4.2 item 7)', f
         ->toContain('A20 NOT RUN')
         ->toContain('current_user')
         ->toContain('session_user')
+        ->toContain('a20_identity when=after-migrate layer=owner current_user=r6t_owner session_user=r6t_migrator')
+        ->toContain('a20_identity when=after-migrate layer=runtime current_user=r6t_runtime session_user=r6t_runtime')
+        ->toContain('suite_min_tests')
         ->not->toContain('continue-on-error');
     expect(hash_file('sha256', base_path(CTRG_PB7_SCRIPT)))->toBe(CTRG_PB7_SCRIPT_SHA256, 'PB-7 script must stay pinned');
     expect(ctrgRegister())->toContain(CTRG_A20_SHA256)->toContain(CTRG_A20_PRE_REMOVAL_SHA256)->toContain(CTRG_A20_SCRIPT_SHA256);
