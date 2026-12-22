@@ -44,6 +44,10 @@ final class NonOwnerRole
     /** Creates the probe role inside the current test transaction and returns its name. */
     public static function create(bool $dml = true): string
     {
+        if (A20RoleArrangement::required()) {
+            return self::createOnSuperuserSide($dml);
+        }
+
         if (DB::transactionLevel() < 1) {
             throw new LogicException('NonOwnerRole must run inside the test transaction so the role is rolled back.');
         }
@@ -62,6 +66,55 @@ final class NonOwnerRole
         DB::statement("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA \"{$schema}\" TO \"{$role}\"");
 
         return $role;
+    }
+
+    /**
+     * V7-L3: create, grant, and grant the probe to the migration login WITH SET TRUE
+     * on the superuser side connection, committed before the test transaction uses it.
+     */
+    public static function createOnSuperuserSide(bool $dml = true): string
+    {
+        if (! A20RoleArrangement::superuserSideConfigured()) {
+            throw new LogicException('A20: the superuser side connection is required to create the probe role.');
+        }
+
+        A20RoleArrangement::assertNoLeftoverProbeRoles();
+
+        $role = 'r6a20_probe_'.bin2hex(random_bytes(5));
+        $schema = (string) DB::scalar('SELECT current_schema()');
+        $migrator = (string) getenv('R6_A20_MIGRATOR');
+        $side = DB::connection(A20RoleArrangement::SUPERUSER_SIDE);
+
+        $side->statement("CREATE ROLE \"{$role}\" NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS");
+        $side->statement("GRANT USAGE ON SCHEMA \"{$schema}\" TO \"{$role}\"");
+        $side->statement(($dml ? 'GRANT SELECT, INSERT, UPDATE, DELETE' : 'GRANT SELECT')." ON ALL TABLES IN SCHEMA \"{$schema}\" TO \"{$role}\"");
+        $side->statement("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA \"{$schema}\" TO \"{$role}\"");
+        $side->statement("GRANT \"{$role}\" TO \"{$migrator}\" WITH INHERIT FALSE, SET TRUE, ADMIN FALSE");
+
+        return $role;
+    }
+
+    /** V7-L3: revoke and drop the probe on the same superuser side connection. */
+    public static function dropOnSuperuserSide(string $role): void
+    {
+        if (! A20RoleArrangement::superuserSideConfigured()) {
+            return;
+        }
+
+        $schema = (string) DB::connection(A20RoleArrangement::OWNER_SIDE)->scalar('SELECT current_schema()');
+        $migrator = (string) getenv('R6_A20_MIGRATOR');
+        $side = DB::connection(A20RoleArrangement::SUPERUSER_SIDE);
+
+        $side->statement("REVOKE \"{$role}\" FROM \"{$migrator}\"");
+        $side->statement("REVOKE ALL ON ALL SEQUENCES IN SCHEMA \"{$schema}\" FROM \"{$role}\"");
+        $side->statement("REVOKE ALL ON ALL TABLES IN SCHEMA \"{$schema}\" FROM \"{$role}\"");
+        $side->statement("REVOKE ALL ON SCHEMA \"{$schema}\" FROM \"{$role}\"");
+        $side->statement("DROP ROLE IF EXISTS \"{$role}\"");
+
+        $left = $side->selectOne('SELECT 1 AS present FROM pg_catalog.pg_roles WHERE rolname = ?', [$role]);
+        if ($left !== null) {
+            throw new LogicException("A20: probe role {$role} is still present after drop.");
+        }
     }
 
     /** Runs $probe as $role. The switch is transaction-local and undone afterwards. */

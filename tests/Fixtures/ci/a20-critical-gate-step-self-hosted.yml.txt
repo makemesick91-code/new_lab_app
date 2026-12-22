@@ -1,0 +1,9 @@
+      # A20 (OD-R6-2 v20 §4.2 item 7) — the same A20 extension as the
+      # GitHub-hosted gate, through the authoritative PHP runtime.
+      - name: Run the PostgreSQL 16 A20 role-separation extension (A20)
+        if: ${{ needs.classify.outputs.run_critical_tests != 'false' }}
+        shell: bash
+        env:
+          A20_PHP_WRAPPER: scripts/ci/self-hosted-php.sh
+        run: bash scripts/ci/r6-a20-role-test-cluster.sh
+

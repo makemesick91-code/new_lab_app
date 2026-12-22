@@ -1,0 +1,10 @@
+      # A20 (OD-R6-2 v20 §4.2 item 7) — the same-kind extension of PB-7. A
+      # private PostgreSQL 16 cluster in F's post-state shape; schema migrated
+      # as the migration login acting as the owner; layer-1 rule 248 suite as
+      # the owner; REM-1 critical suites as the runtime; no skip; identities
+      # and counts logged. PB-7 above is unchanged.
+      - name: Run the PostgreSQL 16 A20 role-separation extension (A20)
+        if: ${{ needs.classify.outputs.run_critical_tests != 'false' }}
+        shell: bash
+        run: bash scripts/ci/r6-a20-role-test-cluster.sh
+

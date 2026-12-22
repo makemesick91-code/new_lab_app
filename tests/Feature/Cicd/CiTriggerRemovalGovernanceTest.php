@@ -129,6 +129,21 @@ const CTRG_AGG_SCRIPT = 'scripts/ci/aggregate-merge-gate.sh';
 const CTRG_AGG_SCRIPT_SHA256 = '2f5769cd8ce3e708db50064d8e651efa9b47d1d5e99f9d5f4d9f7968ba189dad';
 const CTRG_AGG_BLOCK_SHA256 = 'ed10ccefc4d548d1d110d289c59e35617e2da38ebda9161b84bc4349ef7068ee';
 
+// A20 (OD-R6-2 v20 §4.2 item 7): both critical-gate variants run the A20 extension of the PostgreSQL 16
+// role-separation job. Like PB-7 it is NOT a CG-16 CI trigger class: it adds exactly one pinned step to each
+// critical gate, after PB-7 and before "Run governance audit commands". It applies onto the AGG-CI file and
+// onto its B5 rollback target. PB-7's own step and script stay unchanged.
+const CTRG_A20_SHA256 = '8a4355432007f5b74c089c071b755f141dc1dcbbffb33abccd5b5437b0052c43';
+const CTRG_A20_PRE_REMOVAL_SHA256 = 'c1ff7c4334dfb2d02cdcf622a205bbc208cfb28b8ebb5e687edf87446e1a4681';
+const CTRG_A20_SCRIPT = 'scripts/ci/r6-a20-role-test-cluster.sh';
+const CTRG_A20_SCRIPT_SHA256 = '0d3fb16ea85c0569b8c79c9650108968639c7de7285deea7bf1f2db66e158867';
+const CTRG_A20_BLOCKS = [
+    'hosted' => ['tests/Fixtures/ci/a20-critical-gate-step-hosted.yml.txt', '232e86f1e289c3b7a45fde4262a08d86c729655a9ddcbee378a1ec1a186a98d2',
+        "      - name: Run governance audit commands\n        # Always runs — governance is never gated by the classifier.\n        run: bash scripts/ci/foundation-evidence-gates.sh --critical-only\n"],
+    'self-hosted' => ['tests/Fixtures/ci/a20-critical-gate-step-self-hosted.yml.txt', '84bf5df4bdee8538eb813a7bb503512ed0e5e2ad4cf7d4dba02bad7b2130abef',
+        "      - name: Run governance audit commands\n        # Always runs — governance is never gated by the classifier.\n        run: bash scripts/ci/self-hosted-php.sh bash scripts/ci/foundation-evidence-gates.sh --critical-only\n"],
+];
+
 const CTRG_PUSH_LINES = [
     '  push:',
     '    branches:',
@@ -395,6 +410,39 @@ function ctrgAggStrip(string $content): string
     return substr($content, 0, -strlen(ctrgAggBlock()));
 }
 
+/** A20: a pinned step block, verified against its pinned SHA-256. */
+function ctrgA20Block(string $variant): string
+{
+    [$path, $sha] = CTRG_A20_BLOCKS[$variant];
+    $block = (string) file_get_contents(base_path($path));
+    expect(hash('sha256', $block))->toBe($sha, "the A20 {$variant} block changed without a re-pin");
+
+    return $block;
+}
+
+/** A20: $content with exactly the pinned step inserted before "Run governance audit commands" in both critical gates. */
+function ctrgA20Apply(string $content): string
+{
+    foreach (CTRG_A20_BLOCKS as $variant => [, , $anchor]) {
+        expect(substr_count($content, $anchor))->toBe(1);
+        $content = str_replace($anchor, ctrgA20Block($variant).$anchor, $content);
+    }
+
+    return $content;
+}
+
+/** The inverse of ctrgA20Apply(), used only to derive the approved states from the checked-in file. */
+function ctrgA20Strip(string $content): string
+{
+    foreach (CTRG_A20_BLOCKS as $variant => [, , $anchor]) {
+        $applied = ctrgA20Block($variant).$anchor;
+        expect(substr_count($content, $applied))->toBe(1);
+        $content = str_replace($applied, $anchor, $content);
+    }
+
+    return $content;
+}
+
 /** The eighteen approved contents, derived from the checked-in file in any of its approved states. */
 function ctrgStates(): array
 {
@@ -404,11 +452,13 @@ function ctrgStates(): array
         CTRG_OCI1_SHA256, CTRG_OCI1_PRE_REMOVAL_SHA256, CTRG_PB7_SHA256, CTRG_PB7_PRE_REMOVAL_SHA256,
         CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256,
         CTRG_FS16_SHA256, CTRG_FS16_PRE_REMOVAL_SHA256, CTRG_QFJ_SHA256, CTRG_QFJ_PRE_REMOVAL_SHA256,
-        CTRG_AGG_SHA256, CTRG_AGG_PRE_REMOVAL_SHA256];
+        CTRG_AGG_SHA256, CTRG_AGG_PRE_REMOVAL_SHA256, CTRG_A20_SHA256, CTRG_A20_PRE_REMOVAL_SHA256];
     // (`toContain` is variadic, so the reason lives in `toBeTrue`.)
     expect(in_array($sha, $approved, true))
-        ->toBeTrue("the workflow ({$sha}) must be in one of the eighteen approved states; any other change needs its own owner-approved re-pin");
+        ->toBeTrue("the workflow ({$sha}) must be in one of the twenty approved states; any other change needs its own owner-approved re-pin");
 
+    $current = in_array($sha, [CTRG_A20_SHA256, CTRG_A20_PRE_REMOVAL_SHA256], true) ? ctrgA20Strip($current) : $current;
+    $sha = hash('sha256', $current);
     $current = in_array($sha, [CTRG_AGG_SHA256, CTRG_AGG_PRE_REMOVAL_SHA256], true) ? ctrgAggStrip($current) : $current;
     $sha = hash('sha256', $current);
     $post = match ($sha) {
@@ -451,6 +501,8 @@ function ctrgStates(): array
         'qfjpre' => $aggBasePre,
         'agg' => ctrgAggApply($aggBase),
         'aggpre' => ctrgAggApply($aggBasePre),
+        'a20' => ctrgA20Apply(ctrgAggApply($aggBase)),
+        'a20pre' => ctrgA20Apply(ctrgAggApply($aggBasePre)),
     ];
 }
 
@@ -561,6 +613,17 @@ function ctrgClassify(string $before, string $after): string
         || ($from === CTRG_QFJ_PRE_REMOVAL_SHA256 && $to === CTRG_AGG_PRE_REMOVAL_SHA256))
         && ctrgAggApply($before) === $after) {
         return 'agg-merge-gate-job';
+    }
+    if ($from === CTRG_A20_PRE_REMOVAL_SHA256 && $to === CTRG_A20_SHA256 && ctrgRemove($before) === $after) {
+        return 'removal';
+    }
+    if ($from === CTRG_A20_SHA256 && $to === CTRG_A20_PRE_REMOVAL_SHA256 && ctrgRestore($before) === $after) {
+        return 'restoration';
+    }
+    if ((($from === CTRG_AGG_SHA256 && $to === CTRG_A20_SHA256)
+        || ($from === CTRG_AGG_PRE_REMOVAL_SHA256 && $to === CTRG_A20_PRE_REMOVAL_SHA256))
+        && ctrgA20Apply($before) === $after) {
+        return 'a20-role-separation-extension';
     }
 
     return 'rejected';
@@ -741,7 +804,12 @@ it('keeps the checked-in workflow in one of the pinned states, which differ by e
         ->and(ctrgRemove($states['aggpre']))->toBe($states['agg'])
         ->and(ctrgRestore($states['agg']))->toBe($states['aggpre'])
         ->and(ctrgAggStrip($states['agg']))->toBe($states['qfj'])
-        ->and(substr_count($states['agg'], "\n  nsf_merge_gate:\n"))->toBe(1);
+        ->and(substr_count($states['agg'], "\n  nsf_merge_gate:\n"))->toBe(1)
+        ->and(hash('sha256', $states['a20']))->toBe(CTRG_A20_SHA256)
+        ->and(hash('sha256', $states['a20pre']))->toBe(CTRG_A20_PRE_REMOVAL_SHA256)
+        ->and(ctrgRemove($states['a20pre']))->toBe($states['a20'])
+        ->and(ctrgRestore($states['a20']))->toBe($states['a20pre'])
+        ->and(ctrgA20Strip($states['a20']))->toBe($states['agg']);
 
     // QFJ-CI changes exactly the two critical filter lines, and only by its one token.
     $fs16Base = explode("\n", $states['fs16']);
@@ -907,7 +975,14 @@ it('accepts only the exact removal and the exact restoration', function () {
         ->and(ctrgClassify($states['agg'], $states['aggpre']))->toBe('restoration')
         ->and(ctrgClassify($states['agg'], $states['qfj']))->toBe('rejected')
         ->and(ctrgClassify($states['qfj'], $states['fs16']))->toBe('rejected')
-        ->and(ctrgClassify($states['m25'], ctrgQfjApply($states['m25'])))->toBe('rejected');
+        ->and(ctrgClassify($states['m25'], ctrgQfjApply($states['m25'])))->toBe('rejected')
+        // A20: the extension onto the AGG-CI file and onto its rollback target, and the B5 classes after it.
+        ->and(ctrgClassify($states['agg'], $states['a20']))->toBe('a20-role-separation-extension')
+        ->and(ctrgClassify($states['aggpre'], $states['a20pre']))->toBe('a20-role-separation-extension')
+        ->and(ctrgClassify($states['a20pre'], $states['a20']))->toBe('removal')
+        ->and(ctrgClassify($states['a20'], $states['a20pre']))->toBe('restoration')
+        ->and(ctrgClassify($states['a20'], $states['agg']))->toBe('rejected')
+        ->and(ctrgClassify($states['qfj'], ctrgA20Apply($states['qfj'])))->toBe('rejected');
 });
 
 it('rejects every workflow change other than the exact removal or restoration', function (Closure $mutate, string $from) {
@@ -1015,7 +1090,7 @@ it('selects the CG-19 suites in both critical variants once REM-1 is applied, an
     preg_match_all("/--filter='([^']+)'/", $raw, $filters);
     $critical = array_values(array_filter($filters[1], fn (string $f): bool => substr_count($f, '|') > 50));
     $selected = in_array($sha, [CTRG_CG19_SHA256, CTRG_CG19_PRE_REMOVAL_SHA256, CTRG_OCI1_SHA256, CTRG_OCI1_PRE_REMOVAL_SHA256, CTRG_PB7_SHA256, CTRG_PB7_PRE_REMOVAL_SHA256,
-        CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256, CTRG_FS16_SHA256, CTRG_FS16_PRE_REMOVAL_SHA256, CTRG_QFJ_SHA256, CTRG_QFJ_PRE_REMOVAL_SHA256, CTRG_AGG_SHA256, CTRG_AGG_PRE_REMOVAL_SHA256], true);
+        CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256, CTRG_FS16_SHA256, CTRG_FS16_PRE_REMOVAL_SHA256, CTRG_QFJ_SHA256, CTRG_QFJ_PRE_REMOVAL_SHA256, CTRG_AGG_SHA256, CTRG_AGG_PRE_REMOVAL_SHA256, CTRG_A20_SHA256, CTRG_A20_PRE_REMOVAL_SHA256], true);
 
     foreach ($critical as $filter) {
         foreach (CTRG_CG19_TOKENS as $token) {
@@ -1049,7 +1124,7 @@ it('selects the CG-19 suites in both critical variants once REM-1 is applied, an
 
 it('selects the M2.3 cross-branch lookup suite in both critical variants once M23-CI is applied, and declares it', function () {
     $raw = ctrgWorkflowRaw();
-    $selected = in_array(hash('sha256', $raw), [CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256, CTRG_FS16_SHA256, CTRG_FS16_PRE_REMOVAL_SHA256, CTRG_QFJ_SHA256, CTRG_QFJ_PRE_REMOVAL_SHA256, CTRG_AGG_SHA256, CTRG_AGG_PRE_REMOVAL_SHA256], true);
+    $selected = in_array(hash('sha256', $raw), [CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256, CTRG_FS16_SHA256, CTRG_FS16_PRE_REMOVAL_SHA256, CTRG_QFJ_SHA256, CTRG_QFJ_PRE_REMOVAL_SHA256, CTRG_AGG_SHA256, CTRG_AGG_PRE_REMOVAL_SHA256, CTRG_A20_SHA256, CTRG_A20_PRE_REMOVAL_SHA256], true);
     preg_match_all("/--filter='([^']+)'/", $raw, $filters);
     $critical = array_values(array_filter($filters[1], fn (string $f): bool => substr_count($f, '|') > 50));
 
@@ -1074,7 +1149,7 @@ it('selects the M2.3 cross-branch lookup suite in both critical variants once M2
 
 it('selects the M2.5 patient-register suite in both critical variants once M25-CI is applied, and declares it', function () {
     $raw = ctrgWorkflowRaw();
-    $selected = in_array(hash('sha256', $raw), [CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256, CTRG_FS16_SHA256, CTRG_FS16_PRE_REMOVAL_SHA256, CTRG_QFJ_SHA256, CTRG_QFJ_PRE_REMOVAL_SHA256, CTRG_AGG_SHA256, CTRG_AGG_PRE_REMOVAL_SHA256], true);
+    $selected = in_array(hash('sha256', $raw), [CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256, CTRG_FS16_SHA256, CTRG_FS16_PRE_REMOVAL_SHA256, CTRG_QFJ_SHA256, CTRG_QFJ_PRE_REMOVAL_SHA256, CTRG_AGG_SHA256, CTRG_AGG_PRE_REMOVAL_SHA256, CTRG_A20_SHA256, CTRG_A20_PRE_REMOVAL_SHA256], true);
     preg_match_all("/--filter='([^']+)'/", $raw, $filters);
     $critical = array_values(array_filter($filters[1], fn (string $f): bool => substr_count($f, '|') > 50));
 
@@ -1103,7 +1178,7 @@ it('pins both FS16-CI states in the SPN4 sprint record and the register (Full Su
 
 it('selects the R2-2 QueueFailedJob suites in both critical variants once QFJ-CI is applied, and declares them', function () {
     $raw = ctrgWorkflowRaw();
-    $selected = in_array(hash('sha256', $raw), [CTRG_QFJ_SHA256, CTRG_QFJ_PRE_REMOVAL_SHA256, CTRG_AGG_SHA256, CTRG_AGG_PRE_REMOVAL_SHA256], true);
+    $selected = in_array(hash('sha256', $raw), [CTRG_QFJ_SHA256, CTRG_QFJ_PRE_REMOVAL_SHA256, CTRG_AGG_SHA256, CTRG_AGG_PRE_REMOVAL_SHA256, CTRG_A20_SHA256, CTRG_A20_PRE_REMOVAL_SHA256], true);
     preg_match_all("/--filter='([^']+)'/", $raw, $filters);
     $critical = array_values(array_filter($filters[1], fn (string $f): bool => substr_count($f, '|') > 50));
 
@@ -1136,7 +1211,8 @@ it('pins both AGG-CI states and the job block in the register (aggregate merge g
 it('pins the PB-7 script, which keeps every fail-closed part (independent review of PB-7, finding 1)', function () {
     $sha = hash('sha256', ctrgWorkflowRaw());
     if (! in_array($sha, [CTRG_PB7_SHA256, CTRG_PB7_PRE_REMOVAL_SHA256, CTRG_M23_SHA256, CTRG_M23_PRE_REMOVAL_SHA256, CTRG_M25_SHA256, CTRG_M25_PRE_REMOVAL_SHA256,
-        CTRG_FS16_SHA256, CTRG_FS16_PRE_REMOVAL_SHA256, CTRG_QFJ_SHA256, CTRG_QFJ_PRE_REMOVAL_SHA256, CTRG_AGG_SHA256, CTRG_AGG_PRE_REMOVAL_SHA256], true)) {
+        CTRG_FS16_SHA256, CTRG_FS16_PRE_REMOVAL_SHA256, CTRG_QFJ_SHA256, CTRG_QFJ_PRE_REMOVAL_SHA256, CTRG_AGG_SHA256, CTRG_AGG_PRE_REMOVAL_SHA256,
+        CTRG_A20_SHA256, CTRG_A20_PRE_REMOVAL_SHA256], true)) {
         expect(file_exists(base_path(CTRG_PB7_SCRIPT)))->toBeFalse('the PB-7 script exists while the workflow has no PB-7 step');
 
         return;
@@ -1165,6 +1241,30 @@ it('pins the PB-7 script, which keeps every fail-closed part (independent review
     }
     preg_match('/PB7_MIN_TESTS=(\d+)/', $script, $min);
     expect((int) $min[1])->toBeGreaterThanOrEqual(230);
+});
+
+it('pins the A20 script and keeps PB-7 unweakened (OD-R6-2 v20 §4.2 item 7)', function () {
+    $sha = hash('sha256', ctrgWorkflowRaw());
+    if (! in_array($sha, [CTRG_A20_SHA256, CTRG_A20_PRE_REMOVAL_SHA256], true)) {
+        expect(file_exists(base_path(CTRG_A20_SCRIPT)))->toBeFalse('the A20 script exists while the workflow has no A20 step');
+
+        return;
+    }
+    $script = (string) file_get_contents(base_path(CTRG_A20_SCRIPT));
+    expect(hash('sha256', $script))->toBe(CTRG_A20_SCRIPT_SHA256, 'the A20 script changed without a re-pin');
+    expect($script)->toContain('set -euo pipefail')
+        ->toContain('R6_A20_REQUIRED=1')
+        ->toContain("listen_addresses=''")
+        ->toContain('pg_default_acl')
+        ->toContain('foundation:db-privilege-apply')
+        ->toContain('FoundationGovernanceAuditAppendOnlyTest.php')
+        ->toContain('BranchContextTest.php')
+        ->toContain('A20 NOT RUN')
+        ->toContain('current_user')
+        ->toContain('session_user')
+        ->not->toContain('continue-on-error');
+    expect(hash_file('sha256', base_path(CTRG_PB7_SCRIPT)))->toBe(CTRG_PB7_SCRIPT_SHA256, 'PB-7 script must stay pinned');
+    expect(ctrgRegister())->toContain(CTRG_A20_SHA256)->toContain(CTRG_A20_PRE_REMOVAL_SHA256)->toContain(CTRG_A20_SCRIPT_SHA256);
 });
 
 /*

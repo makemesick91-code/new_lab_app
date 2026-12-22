@@ -1,7 +1,9 @@
 <?php
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\A20RefreshDatabase;
 use Tests\DuskTestCase;
+use Tests\Support\Database\A20RoleArrangement;
 use Tests\TestCase;
 
 pest()->extend(DuskTestCase::class)
@@ -20,10 +22,13 @@ pest()->extend(DuskTestCase::class)
 */
 
 pest()->extend(TestCase::class)
-    ->use(RefreshDatabase::class)
+    ->use(A20RefreshDatabase::class)
     // FIX-TEST-TEMPFILE-SIBLING-LEAKS-1 — drain the temporary-artifact
     // registry after every test, passing or failing. See tempArtifactStore().
-    ->afterEach(fn () => releaseTempArtifacts())
+    ->afterEach(function () {
+        A20RoleArrangement::cleanupCommittedFixtures();
+        releaseTempArtifacts();
+    })
     ->in('Feature');
 
 // Unit tests may allocate through the same owner, so they get the same drain.

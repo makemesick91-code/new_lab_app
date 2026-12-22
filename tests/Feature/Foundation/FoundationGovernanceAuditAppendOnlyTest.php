@@ -26,6 +26,7 @@ use App\Modules\LabOrder\Models\LabOrder;
 use App\Modules\LabOrder\Models\LabOrderStatusLog;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\Database\A20RoleArrangement;
 use Tests\Support\Database\NonOwnerRole;
 
 const FGAAO_APPEND_ONLY = [
@@ -98,6 +99,16 @@ function fgaaoOrphanEvent(string $table): int
         'trx_rme_refund_request_events' => ['rme_refund_request_id' => 900000001, 'to_status' => 'REQUESTED', 'actor_id' => 900000001],
         'trx_rme_refund_settlement_events' => ['rme_refund_settlement_id' => 900000001, 'to_status' => 'STARTED', 'actor_id' => 900000001],
     };
+
+    if (A20RoleArrangement::superuserSideConfigured()) {
+        $side = DB::connection(A20RoleArrangement::SUPERUSER_SIDE);
+        $side->statement('SET session_replication_role = replica');
+        $id = (int) $side->table($table)->insertGetId($row + ['occurred_at' => $now, 'created_at' => $now]);
+        $side->statement('SET session_replication_role = origin');
+        A20RoleArrangement::rememberCommittedOrphan($table, $id);
+
+        return $id;
+    }
 
     DB::statement('SET LOCAL session_replication_role = replica');
     $id = (int) DB::table($table)->insertGetId($row + ['occurred_at' => $now, 'created_at' => $now]);
@@ -232,7 +243,7 @@ it('refuses UPDATE and DELETE of every financial and approval event row', functi
         ->toContain("{$table} is append-only (rule 248): DELETE refused")
         ->and(DB::table($table)->where('id', $id)->exists())->toBeTrue();
 })->with(array_slice(FGAAO_APPEND_ONLY, 2))
-    ->skip(fn () => ! fgaaoPg() || ! fgaaoSuperuser(), 'PostgreSQL triggers; the orphan event fixture needs a superuser test identity');
+    ->skip(fn () => ! fgaaoPg() || (! fgaaoSuperuser() && ! A20RoleArrangement::superuserSideConfigured()), 'PostgreSQL triggers; the orphan event fixture needs a superuser test identity or the A20 superuser side connection');
 
 it('refuses TRUNCATE of every append-only table, CASCADE included', function (string $table) {
     expect(fgaaoRefusal(fn () => DB::statement("TRUNCATE {$table} CASCADE"))[1] ?? '')
@@ -303,23 +314,31 @@ it('refuses model changes to a movement outside the batch link, and deletes, on 
 // --- Non-owner runtime ---------------------------------------------------------------
 
 it('keeps every guard for a non-owner runtime role holding DML grants, which cannot disable them', function () {
-    if ($reason = NonOwnerRole::unavailableReason()) {
-        $this->markTestSkipped($reason);
+    if (! A20RoleArrangement::required()) {
+        if ($reason = NonOwnerRole::unavailableReason()) {
+            $this->markTestSkipped($reason);
+        }
     }
 
     $audit = fgaaoAudit();
     [$movement] = fgaaoUnbatchedMovement();
     $role = NonOwnerRole::create();
 
-    [$update, $delete, $ledger, $disable] = NonOwnerRole::run($role, fn (): array => [
-        fgaaoRefusal(fn () => DB::table('sys_audit_logs')->where('id', $audit->id)->update(['action' => 'UPDATE']))[1] ?? 'ACCEPTED',
-        fgaaoRefusal(fn () => DB::table('sys_audit_logs')->where('id', $audit->id)->delete())[1] ?? 'ACCEPTED',
-        fgaaoRefusal(fn () => DB::table('trx_inventory_movements')->where('id', $movement->id)->update(['quantity_in' => 999]))[1] ?? 'ACCEPTED',
-        NonOwnerRole::sqlstate(fn () => DB::statement('ALTER TABLE sys_audit_logs DISABLE TRIGGER sys_audit_logs_append_only')),
-    ]);
+    try {
+        [$update, $delete, $ledger, $disable] = NonOwnerRole::run($role, fn (): array => [
+            fgaaoRefusal(fn () => DB::table('sys_audit_logs')->where('id', $audit->id)->update(['action' => 'UPDATE']))[1] ?? 'ACCEPTED',
+            fgaaoRefusal(fn () => DB::table('sys_audit_logs')->where('id', $audit->id)->delete())[1] ?? 'ACCEPTED',
+            fgaaoRefusal(fn () => DB::table('trx_inventory_movements')->where('id', $movement->id)->update(['quantity_in' => 999]))[1] ?? 'ACCEPTED',
+            NonOwnerRole::sqlstate(fn () => DB::statement('ALTER TABLE sys_audit_logs DISABLE TRIGGER sys_audit_logs_append_only')),
+        ]);
 
-    expect($update)->toContain('append-only (rule 248): UPDATE refused')
-        ->and($delete)->toContain('append-only (rule 248): DELETE refused')
-        ->and($ledger)->toContain('only inventory_batch_id and updated_at may change')
-        ->and($disable)->toBe('42501');
+        expect($update)->toContain('append-only (rule 248): UPDATE refused')
+            ->and($delete)->toContain('append-only (rule 248): DELETE refused')
+            ->and($ledger)->toContain('only inventory_batch_id and updated_at may change')
+            ->and($disable)->toBe('42501');
+    } finally {
+        if (A20RoleArrangement::required()) {
+            NonOwnerRole::dropOnSuperuserSide($role);
+        }
+    }
 });
