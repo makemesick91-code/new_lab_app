@@ -57,7 +57,11 @@ it('records every staged file in the sha256 manifest', function () {
         ->and($manifest)->toContain('  CR.sh')
         ->and($manifest)->toContain('  RB.sh')
         ->and($manifest)->toContain('  digest/d-cat.pack.sql')
+        ->and($manifest)->toContain('  digest/s.pack.sql')
+        ->and($manifest)->toContain('  digest/i.pack.sql')
         ->and($manifest)->toContain('  verification/a10.pack.sql')
+        ->and($manifest)->toContain('  r6c-host-lib.sh')
+        ->and($manifest)->toContain('  r6c-host-steps.sh')
         ->and($manifest)->toContain('  M-post-ref')
         ->and($manifest)->toContain('  copies/pg_hba.conf')
         ->and($manifest)->toContain('  held/T-held.sql');
@@ -79,6 +83,34 @@ it('fails closed when a required staged file is missing', function () {
 
     expect(R6cB6Bundle::check($bundle))->toContain('required file missing: F.sql');
 });
+
+it('fails closed when the S or I digest pack is missing', function (string $rel) {
+    [$from, $bundle] = r6cB6TempPair();
+    R6cB6Bundle::stage($from, $bundle);
+    unlink($bundle.'/window/'.$rel);
+    R6cB6Bundle::writeManifest($bundle);
+
+    expect(R6cB6Bundle::check($bundle))->toContain('required file missing: '.$rel);
+})->with([
+    'digest/s.pack.sql',
+    'digest/i.pack.sql',
+    'digest/s.body.sql',
+    'digest/i.body.sql',
+    'digest/d-cat.body.sql',
+    'digest/SHA256SUMS',
+]);
+
+it('fails closed when a staged host library file is missing', function (string $rel) {
+    [$from, $bundle] = r6cB6TempPair();
+    R6cB6Bundle::stage($from, $bundle);
+    unlink($bundle.'/window/'.$rel);
+    R6cB6Bundle::writeManifest($bundle);
+
+    expect(R6cB6Bundle::check($bundle))->toContain('required file missing: '.$rel);
+})->with([
+    'r6c-host-lib.sh',
+    'r6c-host-steps.sh',
+]);
 
 it('fails closed when a staged hash differs from the manifest', function () {
     [$from, $bundle] = r6cB6TempPair();
