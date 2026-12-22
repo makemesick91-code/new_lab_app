@@ -53,6 +53,14 @@ class FoundationPrevisitConsentGateCheckCommand extends Command
         } else {
             $this->line('Flag rme.previsit_consent_gate: '.($report['flag'] ? 'ON' : 'OFF'));
             $this->line('Switch previsit_consent_gate: '.$report['switch']);
+            $branchSwitches = $report['branch_switches'] ?? [];
+            if ($branchSwitches === []) {
+                $this->line('Branch switches: none (all absent = INACTIVE)');
+            } else {
+                foreach ($branchSwitches as $branchId => $state) {
+                    $this->line('Branch switch '.$branchId.': '.$state);
+                }
+            }
             $this->line('Consistency: '.$report['consistency']);
             $this->line('Enforced: '.($report['enforced'] ? 'yes' : 'no').'; suspended: '.($report['suspended'] ? 'yes' : 'no'));
             $this->line('General Consent wording activatable: '.($report['template_activatable'] ? 'yes' : 'no'));

@@ -8,6 +8,9 @@
 |   every new visit, consent or not; ACTIVE requires a consent of the same
 |   patient and branch, not voided, signed on the visit's Asia/Makassar day; a
 |   switch row is never deleted, re-keyed or returned to INACTIVE.
+| - sys_enforcement_switch_branches: no row after migration (INACTIVE); a branch
+|   ACTIVE requires consent at that branch only; a branch row is never deleted,
+|   re-keyed, moved or returned to INACTIVE.
 | - trx_clinic_visits.registration_consent_id: one consent, one visit (partial
 |   UNIQUE); the link is insert-only.
 | - trx_rme_registration_consents: DELETE and TRUNCATE refused; evidence columns
@@ -159,7 +162,7 @@ it('installs the gate, link, consent and switch guards, pinned and not SECURITY 
         JOIN pg_class c ON c.oid = t.tgrelid
         JOIN pg_proc p ON p.oid = t.tgfoid
         WHERE NOT t.tgisinternal AND c.relnamespace = current_schema()::regnamespace
-          AND p.proname IN ('dms_previsit_consent_insert_guard', 'dms_previsit_consent_link_guard', 'dms_registration_consent_guard', 'dms_enforcement_switch_guard')
+          AND p.proname IN ('dms_previsit_consent_insert_guard', 'dms_previsit_consent_link_guard', 'dms_registration_consent_guard', 'dms_enforcement_switch_guard', 'dms_enforcement_switch_branch_guard')
         SQL))->keyBy('tgname');
 
     // tgtype bits: 1 ROW, 2 BEFORE, 4 INSERT, 8 DELETE, 16 UPDATE, 32 TRUNCATE.
@@ -171,6 +174,8 @@ it('installs the gate, link, consent and switch guards, pinned and not SECURITY 
         'trx_rme_registration_consents_guard_trunc' => ['trx_rme_registration_consents', 'dms_registration_consent_guard', 2 | 32],
         'sys_enforcement_switches_guard' => ['sys_enforcement_switches', 'dms_enforcement_switch_guard', 1 | 2 | 8 | 16],
         'sys_enforcement_switches_guard_trunc' => ['sys_enforcement_switches', 'dms_enforcement_switch_guard', 2 | 32],
+        'sys_enforcement_switch_branches_guard' => ['sys_enforcement_switch_branches', 'dms_enforcement_switch_branch_guard', 1 | 2 | 8 | 16],
+        'sys_enforcement_switch_branches_guard_trunc' => ['sys_enforcement_switch_branches', 'dms_enforcement_switch_branch_guard', 2 | 32],
     ];
     expect($triggers)->toHaveCount(count($expect));
     foreach ($expect as $name => [$table, $function, $type]) {
@@ -181,8 +186,11 @@ it('installs the gate, link, consent and switch guards, pinned and not SECURITY 
             ->and((int) $triggers->get($name)->tgtype)->toBe($type);
     }
 
-    $functions = collect(DB::select("SELECT proname, prosecdef, proconfig, prosrc FROM pg_proc WHERE pronamespace = current_schema()::regnamespace AND proname IN ('dms_previsit_consent_insert_guard', 'dms_previsit_consent_link_guard', 'dms_registration_consent_guard', 'dms_enforcement_switch_guard')"))->keyBy('proname');
-    expect($functions)->toHaveCount(4);
+    $functions = collect(DB::select("SELECT proname, prosecdef, proconfig, prosrc FROM pg_proc WHERE pronamespace = current_schema()::regnamespace AND proname IN ('dms_previsit_consent_insert_guard', 'dms_previsit_consent_link_guard', 'dms_registration_consent_guard', 'dms_enforcement_switch_guard', 'dms_enforcement_switch_branch_guard')"))->keyBy('proname');
+    expect($functions)->toHaveCount(5);
+    expect($functions->get('dms_previsit_consent_insert_guard')->prosrc)
+        ->toContain('sys_enforcement_switch_branches')
+        ->toContain('NEW.branch_id');
     foreach ($functions as $function) {
         expect($function->prosecdef)->toBeFalse()
             ->and((string) $function->proconfig)->toContain('search_path=pg_catalog, pg_temp');
@@ -204,6 +212,21 @@ it('installs the gate, link, consent and switch guards, pinned and not SECURITY 
         expect($configured)->toContain("CREATE TRIGGER {$name} ");
     }
 })->skip(fn () => ! fgpcgPg(), 'PostgreSQL triggers');
+
+it('creates the branch switch table empty, so every branch starts INACTIVE, and constrains its state', function () {
+    expect(DB::table('sys_enforcement_switch_branches')->count())->toBe(0);
+
+    $branch = Branch::factory()->create();
+    $refusal = fgpcgRefusal(fn () => DB::table('sys_enforcement_switch_branches')->insert([
+        'switch_key' => FGPCG_SWITCH, 'branch_id' => $branch->id, 'state' => 'OFF', 'changed_at' => now(), 'reason' => 'synthetic', 'created_at' => now(), 'updated_at' => now(),
+    ]));
+    expect($refusal[0] ?? null)->toBe('23514');
+
+    $refusal = fgpcgRefusal(fn () => DB::table('sys_enforcement_switch_branches')->insert([
+        'switch_key' => FGPCG_SWITCH, 'branch_id' => $branch->id, 'state' => 'ACTIVE', 'changed_at' => now(), 'reason' => '  ', 'created_at' => now(), 'updated_at' => now(),
+    ]));
+    expect($refusal[0] ?? null)->toBe('23514');
+})->skip(fn () => ! fgpcgPg(), 'PostgreSQL CHECK constraints');
 
 it('creates the switch table empty, so the gate starts INACTIVE, and constrains its state', function () {
     expect(DB::table('sys_enforcement_switches')->count())->toBe(0);
@@ -227,6 +250,8 @@ it('classifies both new tables for the runtime and keeps visits FULL_DML (rule 2
         ->and($entries['trx_rme_registration_consents']['columns'])->toBe(['voided_at', 'voided_by', 'void_reason', 'patient_id', 'updated_at'])
         ->and($entries['sys_enforcement_switches']['class'])->toBe(RuntimePrivilegeClass::READ_ONLY_RUNTIME)
         ->and($entries['sys_enforcement_switches']['columns'])->toBe([])
+        ->and($entries['sys_enforcement_switch_branches']['class'])->toBe(RuntimePrivilegeClass::READ_ONLY_RUNTIME)
+        ->and($entries['sys_enforcement_switch_branches']['columns'])->toBe([])
         ->and($entries['trx_clinic_visits']['class'])->toBe(RuntimePrivilegeClass::FULL_DML);
 
     if (fgpcgPg()) {
@@ -629,6 +654,50 @@ it('never deletes, truncates, re-keys or returns a switch to INACTIVE (AM-1)', f
     expect($row()->value('state'))->toBe('SUSPENDED');
 })->skip(fn () => ! fgpcgPg(), 'PostgreSQL triggers');
 
+it('never deletes, truncates, re-keys, moves or returns a branch switch to INACTIVE (AM-1)', function () {
+    $branch = Branch::factory()->create();
+    $other = Branch::factory()->create();
+    $insert = fn (string $state) => DB::table('sys_enforcement_switch_branches')->updateOrInsert(
+        ['switch_key' => FGPCG_SWITCH, 'branch_id' => $branch->id],
+        ['state' => $state, 'changed_at' => now(), 'reason' => 'synthetic test transition', 'created_at' => now(), 'updated_at' => now()],
+    );
+
+    $insert('INACTIVE');
+    $insert('ACTIVE');
+    $insert('SUSPENDED');
+    $insert('ACTIVE');
+
+    $row = fn () => DB::table('sys_enforcement_switch_branches')->where('switch_key', FGPCG_SWITCH)->where('branch_id', $branch->id);
+    $back = fgpcgRefusal(fn () => $row()->update(['state' => 'INACTIVE']));
+    expect($back[0] ?? null)->toBe('DMG06');
+
+    $rekey = fgpcgRefusal(fn () => $row()->update(['switch_key' => 'another_gate']));
+    $move = fgpcgRefusal(fn () => $row()->update(['branch_id' => $other->id]));
+    $delete = fgpcgRefusal(fn () => $row()->delete());
+    $truncate = fgpcgRefusal(fn () => DB::statement('TRUNCATE sys_enforcement_switch_branches'));
+
+    foreach ([$rekey, $move, $delete, $truncate] as $refusal) {
+        expect($refusal[0] ?? null)->toBe('DMG06');
+    }
+    expect($row()->value('state'))->toBe('ACTIVE');
+})->skip(fn () => ! fgpcgPg(), 'PostgreSQL triggers');
+
+it('enforces a branch ACTIVE insert only at that branch', function () {
+    [$branch, $patient] = fgpcgFixture();
+    [$other, $otherPatient] = fgpcgFixture();
+
+    DB::table('sys_enforcement_switch_branches')->insert([
+        'switch_key' => FGPCG_SWITCH, 'branch_id' => $branch->id, 'state' => 'ACTIVE',
+        'changed_at' => now(), 'reason' => 'synthetic branch activation', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $blocked = fgpcgRefusal(fn () => fgpcgVisit($branch, $patient, null));
+    expect($blocked[0] ?? null)->toBe('DMG02');
+
+    $allowed = fgpcgVisit($other, $otherPatient, null);
+    expect($allowed->id)->toBeGreaterThan(0);
+})->skip(fn () => ! fgpcgPg(), 'PostgreSQL triggers');
+
 // --- Migration --------------------------------------------------------------------------
 
 it('reverses the guard migration cleanly and installs it again', function () {
@@ -641,6 +710,19 @@ it('reverses the guard migration cleanly and installs it again', function () {
     (require $path)->up();
     (require $path)->up();
     expect($count())->toBe(7);
+})->skip(fn () => ! fgpcgPg(), 'PostgreSQL triggers');
+
+it('reverses the branch-guard migration cleanly and installs it again', function () {
+    $path = database_path('migrations/2026_12_22_100002_install_branch_scoped_previsit_consent_gate_guards.php');
+    $count = fn (): int => (int) DB::scalar("SELECT count(*) FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_class c ON c.oid = t.tgrelid WHERE NOT t.tgisinternal AND c.relnamespace = current_schema()::regnamespace AND p.proname = 'dms_enforcement_switch_branch_guard'");
+
+    expect($count())->toBe(2);
+    (require $path)->down();
+    expect($count())->toBe(0);
+    (require $path)->up();
+    (require $path)->up();
+    expect($count())->toBe(2)
+        ->and(DB::table('trx_rme_registration_consents')->count())->toBeGreaterThanOrEqual(0);
 })->skip(fn () => ! fgpcgPg(), 'PostgreSQL triggers');
 
 it('is declared a critical-gate suite (CG-19)', function () {

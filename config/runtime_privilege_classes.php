@@ -52,6 +52,8 @@ return [
     'guard_triggers' => [
         'CREATE TRIGGER sys_audit_logs_append_only BEFORE DELETE OR UPDATE ON public.sys_audit_logs FOR EACH ROW EXECUTE FUNCTION dms_append_only_guard()',
         'CREATE TRIGGER sys_audit_logs_append_only_trunc BEFORE TRUNCATE ON public.sys_audit_logs FOR EACH STATEMENT EXECUTE FUNCTION dms_append_only_guard()',
+        'CREATE TRIGGER sys_enforcement_switch_branches_guard BEFORE DELETE OR UPDATE ON public.sys_enforcement_switch_branches FOR EACH ROW EXECUTE FUNCTION dms_enforcement_switch_branch_guard()',
+        'CREATE TRIGGER sys_enforcement_switch_branches_guard_trunc BEFORE TRUNCATE ON public.sys_enforcement_switch_branches FOR EACH STATEMENT EXECUTE FUNCTION dms_enforcement_switch_branch_guard()',
         'CREATE TRIGGER sys_enforcement_switches_guard BEFORE DELETE OR UPDATE ON public.sys_enforcement_switches FOR EACH ROW EXECUTE FUNCTION dms_enforcement_switch_guard()',
         'CREATE TRIGGER sys_enforcement_switches_guard_trunc BEFORE TRUNCATE ON public.sys_enforcement_switches FOR EACH STATEMENT EXECUTE FUNCTION dms_enforcement_switch_guard()',
         'CREATE TRIGGER trx_clinic_visits_previsit_consent_insert_guard BEFORE INSERT ON public.trx_clinic_visits FOR EACH ROW EXECUTE FUNCTION dms_previsit_consent_insert_guard()',
@@ -91,9 +93,10 @@ return [
     'guard_functions' => [
         'dms_append_only_guard' => 'dfd6d2b61df53cf08fe2294edb1ec55f75233c9db356fb38a34548a74e5bda5f',
         // RME-PREVISIT-CONSENT-GATE-1 PR-B (2026_12_06_100004).
+        'dms_enforcement_switch_branch_guard' => '94ce5d5356104ec3996594c1d2d5489a9017c151f091551a3044e5122fd2dd4f',
         'dms_enforcement_switch_guard' => '81b683d6c0dbbdf967c64c408eccdf573b5ef4993966752945197eccf40d0b34',
         'dms_inventory_ledger_guard' => 'c6854280385ed1ef96ddfeb683760285321e716fbc2d70853f850a2fc459fe88',
-        'dms_previsit_consent_insert_guard' => '277e5b7416df2d9db28409b6e9091c82514b0487df79bbf4dbd349b7c7673953',
+        'dms_previsit_consent_insert_guard' => '3e908c9a030b5d6561472e6ff67e0d2dcb73a4d5c3594bf8c3e751268a84790c',
         'dms_previsit_consent_link_guard' => '4b44aca49e51a191e5161f0af92b12abf484ac5aa5d21461637721ca4a5c0943',
         'dms_registration_consent_guard' => '5db953053b3ad5aef4b8f8f31064bd2540babff7758ccbb51bcbff948756f920',
         'trx_prpcr_refuse_change' => 'edb5fb9704d21310aaa3d90a701f7f0918988250939c2e4a13b4af618483c8b5',

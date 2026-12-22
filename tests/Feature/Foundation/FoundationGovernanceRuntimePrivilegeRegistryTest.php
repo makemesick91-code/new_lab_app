@@ -102,7 +102,7 @@ it('records the evidence-based classes of the append-only, column-limited and re
             // RME-PREVISIT-CONSENT-GATE-1 PR-B: trx_rme_registration_consents and
             // sys_enforcement_switches, declared by their migrations.
             RuntimePrivilegeClass::APPEND_ONLY_WITH_COLUMNS => 4,
-            RuntimePrivilegeClass::READ_ONLY_RUNTIME => 2,
+            RuntimePrivilegeClass::READ_ONLY_RUNTIME => 3,
         ]);
 });
 

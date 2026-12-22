@@ -40,6 +40,7 @@ class RmePrevisitConsentGateEnforceCommand extends Command
         {--reason= : Why the switch changes (10 to 1000 characters)}
         {--activation-ref= : Optional reference of the Owner decision}
         {--actor= : Id of the active user account recorded as the actor (required with --apply)}
+        {--branch= : Optional RME branch code for branch-scoped activation (pilot default allowlist: SPN4)}
         {--apply : Write the switch (default: dry run, nothing written)}';
 
     protected $description = 'Owner switch of the pre-visit General Consent gate (ACTIVE or SUSPENDED). Dry run by default; --apply over pgsql_migrate.';
@@ -51,12 +52,21 @@ class RmePrevisitConsentGateEnforceCommand extends Command
         $reference = $this->option('activation-ref');
         $reference = is_string($reference) && trim($reference) !== '' ? mb_substr(trim($reference), 0, 191) : null;
 
-        $plan = $owner->plan($target, $reason);
+        $branchCode = strtoupper(trim((string) $this->option('branch')));
+        $plan = $branchCode === ''
+            ? $owner->plan($target, $reason)
+            : $owner->planBranch($branchCode, $target, $reason);
 
-        $this->line('Switch previsit_consent_gate: '.$plan['current'].' -> '.($target === '' ? '(none)' : $target));
+        if ($branchCode === '') {
+            $this->line('Switch previsit_consent_gate: '.$plan['current'].' -> '.($target === '' ? '(none)' : $target));
+        } else {
+            $this->line('Branch switch previsit_consent_gate '.$plan['branch_code'].': '.$plan['current'].' -> '.($target === '' ? '(none)' : $target));
+        }
         $this->line('Flag rme.previsit_consent_gate: '.($plan['flag'] ? 'ON' : 'OFF'));
         $this->line('General Consent wording activatable: '.($plan['template_activatable'] ? 'yes' : 'no'));
-        $this->line('Open queue (registered/waiting) at RME branches: '.$plan['open_queue']);
+        $this->line($branchCode === ''
+            ? 'Open queue (registered/waiting) at RME branches: '.$plan['open_queue']
+            : 'Open queue (registered/waiting) at this branch: '.$plan['open_queue']);
 
         if ($plan['refusals'] !== []) {
             foreach ($plan['refusals'] as $refusal) {
@@ -95,7 +105,9 @@ class RmePrevisitConsentGateEnforceCommand extends Command
         }
 
         try {
-            $result = $owner->apply($target, $reason, $actorId, $reference, $connection);
+            $result = $branchCode === ''
+                ? $owner->apply($target, $reason, $actorId, $reference, $connection)
+                : $owner->applyBranch($branchCode, $target, $reason, $actorId, $reference, $connection);
         } catch (RuntimeException $refused) {
             $this->error('REFUSED: '.$refused->getMessage());
 
@@ -111,7 +123,8 @@ class RmePrevisitConsentGateEnforceCommand extends Command
             return self::FAILURE;
         }
 
-        $this->info('APPLIED: previsit_consent_gate '.($result['previous'] ?? 'INACTIVE').' -> '.$target.' (audited). Run foundation:previsit-consent-gate-check next.');
+        $scope = $branchCode === '' ? 'previsit_consent_gate' : 'previsit_consent_gate '.$branchCode;
+        $this->info('APPLIED: '.$scope.' '.($result['previous'] ?? 'INACTIVE').' -> '.$target.' (audited). Run foundation:previsit-consent-gate-check next.');
 
         return self::SUCCESS;
     }

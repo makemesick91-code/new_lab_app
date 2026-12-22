@@ -103,6 +103,21 @@ function pcgSwitch(string $state): void
         : DB::table('sys_enforcement_switches')->insert($values + ['key' => 'previsit_consent_gate', 'created_at' => now()]);
 }
 
+/** Writes a branch switch row directly (test setup only). */
+function pcgBranchSwitch(Branch $branch, string $state): void
+{
+    $values = ['state' => $state, 'changed_at' => now(), 'reason' => 'synthetic branch test transition', 'updated_at' => now()];
+    $query = DB::table('sys_enforcement_switch_branches')->where('switch_key', 'previsit_consent_gate')->where('branch_id', $branch->id);
+
+    $query->exists()
+        ? $query->update($values)
+        : DB::table('sys_enforcement_switch_branches')->insert($values + [
+            'switch_key' => 'previsit_consent_gate',
+            'branch_id' => $branch->id,
+            'created_at' => now(),
+        ]);
+}
+
 function pcgFrontOffice(Branch $branch): User
 {
     return rmeAdminClinicUser($branch);

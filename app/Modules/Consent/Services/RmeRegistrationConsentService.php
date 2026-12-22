@@ -362,6 +362,18 @@ class RmeRegistrationConsentService implements RegistrationConsentServiceInterfa
         return $this->gate->isSuspended();
     }
 
+    /** Read-only: does a registration at this branch need a General Consent now? */
+    public function isGateEnforcedAt(int $branchId): bool
+    {
+        return $this->gate->isEnforcedAt($branchId) || $this->gate->isSuspendedAt($branchId);
+    }
+
+    /** Read-only: is registration stopped at this branch (global or branch SUSPENDED)? */
+    public function isGateSuspendedAt(int $branchId): bool
+    {
+        return $this->gate->isSuspendedAt($branchId);
+    }
+
     public function statusFor(Patient $patient, int $branchId, User $actor): RegistrationConsentStatus
     {
         $account = $this->usableAccount($actor);
@@ -391,8 +403,8 @@ class RmeRegistrationConsentService implements RegistrationConsentServiceInterfa
             };
         }
 
-        $suspended = $this->gate->isSuspended();
-        $enforced = $this->gate->isEnforced();
+        $suspended = $this->gate->isSuspendedAt($branchId);
+        $enforced = $this->gate->isEnforcedAt($branchId);
 
         $blocked = match (true) {
             $suspended => RegistrationConsentStatus::SUSPENDED_MESSAGE,
