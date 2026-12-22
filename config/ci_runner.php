@@ -2260,6 +2260,13 @@ return [
         // stays enforced.
         'tests/Feature/Deploy/DeployHardenR6cA10PackTest.php',
 
+        // DMS-SPN4-READY-PILOT-1 R6-C PR-8 (G6-R6C), OD-R6-2 v20 B6 and §6.6
+        // path 2: the staging bundle writes a sha256 manifest, keeps the held
+        // copy outside the window layout, and re-runs lint L on the staged
+        // F, T, F-held and T-held copies. Selected by the `DeployHarden`
+        // token; declared so it stays enforced.
+        'tests/Feature/Deploy/DeployHardenR6cB6BundleTest.php',
+
         // DMS-BK2-BACKUP-RELIABILITY-WSL2-RECOVERY-1 (rule 230): the BK-2
         // workstation contract the deploy preflight relies on (HDD identity
         // states, result semantics that never claim the off-server copy from
