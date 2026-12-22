@@ -138,6 +138,16 @@ Nothing else is an exception. In particular:
   (`app_id` 15368) with strict (up-to-date) on, because a name-only match could be satisfied by another workflow
   declaring the same name; a test asserts exactly one job in `.github/workflows/` carries that name.
 
+  The A20 extension of the PostgreSQL 16 role-separation CI job (OD-R6-2 v20 §4.2 item 7) is **not** one of these
+  classes either. It adds one pinned step to each critical gate
+  (`tests/Fixtures/ci/a20-critical-gate-step-hosted.yml.txt`, `tests/Fixtures/ci/a20-critical-gate-step-self-hosted.yml.txt`)
+  after PB-7 and is released with its sprint. It applies to the AGG-CI file, giving
+  `8a4355432007f5b74c089c071b755f141dc1dcbbffb33abccd5b5437b0052c43`, and to its rollback target, giving
+  `c1ff7c4334dfb2d02cdcf622a205bbc208cfb28b8ebb5e687edf87446e1a4681`. Between those two the removal and the
+  restoration apply as above. A change that removes the step again is outside them. The script
+  `scripts/ci/r6-a20-role-test-cluster.sh` is pinned with it, SHA-256
+  `9549e9ad8d0ace8f27e61cff902d27bc5b66b92abc4502d337a1c2e14e399542`. PB-7's step and script stay unchanged.
+
 ## Registry
 
 ### `dms-biznet-first-production-deploy-infra-1-go`
