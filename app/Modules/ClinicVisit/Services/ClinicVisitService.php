@@ -442,14 +442,19 @@ class ClinicVisitService
         $consentId = $data['registration_consent_id'] ?? null;
         unset($data['registration_consent_id']);
 
-        // AM-1 — the Owner stop state refuses EVERY registration, consent or not.
-        if ($this->consentGate->isSuspended()) {
+        // Branch is resolved BEFORE the gate so SPN4 can be enforced while other
+        // branches keep pre-activation behaviour. resolveBranchId stays outside
+        // the transaction (V2 audit trail).
+        $branchId = $this->resolveBranchId($data, $registrar);
+
+        // AM-1 — the Owner stop state refuses EVERY registration at this branch.
+        if ($this->consentGate->isSuspendedAt($branchId)) {
             throw ValidationException::withMessages([
                 RegistrationConsentDatabaseRefusal::FIELD => RegistrationConsentStatus::SUSPENDED_MESSAGE,
             ]);
         }
 
-        $gateEnforced = $this->consentGate->isEnforced();
+        $gateEnforced = $this->consentGate->isEnforcedAt($branchId);
 
         // Step 1 — no new patient inside a gated registration: the patient row is
         // created first (Master Data), signs, and is then registered. Refused
@@ -466,22 +471,11 @@ class ClinicVisitService
             ]);
         }
 
-        // RME "Klinik" = "Cabang RME". The visit branch follows the selected
-        // RME-enabled branch (Sprint 23 Phase 23.9.1). For new patients the
-        // patient and the visit share the same branch. There is NO fallback: a
-        // request that names no branch is refused by resolveBranchId() (an
-        // earlier version of this comment described a BranchContext fallback
-        // that the code had not had for many sprints).
-        //
-        // DOCTOR-ACCESS-SINGLE-SESSION-BRANCH-LOCK-1 (open item V2) — RESOLVED
-        // AND ASSERTED BEFORE THE TRANSACTION OPENS, deliberately. This is a
-        // validation-only read path, and on refusal
-        // assertWithinDoctorEffectiveBranch() writes an audit row and then
-        // throws. Inside the transaction the ValidationException would roll that
-        // trail back along with everything else, and the refusal would leave no
-        // record at all — which is the defect V2 names. There is no caller-side
-        // transaction around create(); the controller calls it directly.
-        $branchId = $this->resolveBranchId($data, $registrar);
+        if ($gateEnforced && ($data['visit_type'] ?? ClinicVisit::VISIT_TYPE_NEW) === ClinicVisit::VISIT_TYPE_EMERGENCY) {
+            throw ValidationException::withMessages([
+                RegistrationConsentDatabaseRefusal::FIELD => RegistrationConsentStatus::BLOCKED_MESSAGE,
+            ]);
+        }
 
         // HARDENING-RME-ACTIVE-USER-PATIENT-SELECTION-1 (rule 200) — the
         // selection rules the form applies are re-asserted here, against the
@@ -536,6 +530,22 @@ class ClinicVisitService
     private function createWithinTransaction(#[\SensitiveParameter] array $data, int $branchId, User $registrar, bool $gateEnforced, mixed $consentId): ClinicVisit
     {
         return DB::transaction(function () use ($data, $branchId, $registrar, $gateEnforced, $consentId) {
+            // Re-read the branch gate under the transaction so a concurrent
+            // activation or SUSPENDED transition cannot be raced by a stale read.
+            if ($this->consentGate->isSuspendedAt($branchId)) {
+                throw ValidationException::withMessages([
+                    RegistrationConsentDatabaseRefusal::FIELD => RegistrationConsentStatus::SUSPENDED_MESSAGE,
+                ]);
+            }
+
+            $gateEnforced = $this->consentGate->isEnforcedAt($branchId);
+
+            if ($gateEnforced && ($consentId === null || $consentId === '')) {
+                throw ValidationException::withMessages([
+                    RegistrationConsentDatabaseRefusal::FIELD => RegistrationConsentStatus::BLOCKED_MESSAGE,
+                ]);
+            }
+
             $data['branch_id'] = $branchId;
 
             $isExistingPatient = ($data['patient_mode'] ?? 'existing') !== 'new';
@@ -1202,7 +1212,7 @@ class ClinicVisitService
                 // before the gate (NULL link) is refused. Never a date check. The
                 // consent is read after the visit and encounter locks (the same
                 // order as registration and void), and no role is consulted.
-                if ($this->consentGate->bindsExamination()) {
+                if ($this->consentGate->bindsExaminationAt((int) $locked->branch_id)) {
                     $this->registrationConsents->assertValidForExamination($locked);
                 }
             }

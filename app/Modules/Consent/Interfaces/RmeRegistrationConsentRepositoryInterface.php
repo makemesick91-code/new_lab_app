@@ -4,6 +4,7 @@ namespace App\Modules\Consent\Interfaces;
 
 use App\Modules\ClinicVisit\Models\ClinicVisit;
 use App\Modules\Consent\Models\EnforcementSwitch;
+use App\Modules\Consent\Models\EnforcementSwitchBranch;
 use App\Modules\Consent\Models\RmeRegistrationConsent;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -52,6 +53,12 @@ interface RmeRegistrationConsentRepositoryInterface
     /** The switch row, or null (absent = INACTIVE). */
     public function enforcementSwitch(string $key): ?EnforcementSwitch;
 
+    /** The branch switch row, or null (absent = INACTIVE). */
+    public function branchEnforcementSwitch(string $key, int $branchId): ?EnforcementSwitchBranch;
+
+    /** @return Collection<int, EnforcementSwitchBranch> */
+    public function branchEnforcementSwitches(string $key): Collection;
+
     /**
      * 68jn A — every row that references the visit through a foreign key to
      * trx_clinic_visits, counted per known reference (counts only), and every
@@ -66,6 +73,13 @@ interface RmeRegistrationConsentRepositoryInterface
     public function openQueueCountAtRmeBranches(): int;
 
     /**
+     * Visits in `registered`/`waiting` at the named branches only.
+     *
+     * @param  list<int>  $branchIds
+     */
+    public function openQueueCountAtBranches(array $branchIds): int;
+
+    /**
      * OD-PVC-13 — write the switch row and its append-only audit row in ONE
      * transaction on $connection (the owner connection in production). With
      * $requireEmptyQueue the visit table is locked against writes first and the
@@ -78,13 +92,26 @@ interface RmeRegistrationConsentRepositoryInterface
      */
     public function applySwitch(string $connection, string $key, string $state, string $reason, ?int $actorId, ?string $activationRef, array $rmeBranchIds, bool $requireEmptyQueue): array;
 
+    /**
+     * Write one branch switch row and its append-only audit row in ONE transaction.
+     * Queue emptiness is counted only at $branchId. Never INACTIVE.
+     *
+     * @return array{previous: ?string, switch_id: int}
+     */
+    public function applyBranchSwitch(string $connection, string $key, int $branchId, string $state, string $reason, ?int $actorId, ?string $activationRef, bool $requireEmptyQueue): array;
+
     /** When the switch first became ACTIVE, from the append-only audit; null when never. */
     public function firstActivationAt(string $key): ?CarbonInterface;
 
+    /** Earliest global or branch ACTIVE audit instant; null when never. */
+    public function firstAnyActivationAt(string $key): ?CarbonInterface;
+
     /**
      * Post-activation anomalies (68jn C, 68jm §2.4 layer 4), counts and visit ids only.
+     * When $branchIds is a list, only those branches are examined.
      *
+     * @param  list<int>|null  $branchIds
      * @return array{null_link: list<int>, mismatch: list<int>, consents: Collection<int, RmeRegistrationConsent>}
      */
-    public function visitsSince(CarbonInterface $sinceUtc): array;
+    public function visitsSince(CarbonInterface $sinceUtc, ?array $branchIds = null): array;
 }

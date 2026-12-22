@@ -124,7 +124,7 @@ final class RegistrationConsentPanelPresenter
             // No working branch: the status cannot be decided for any branch, so
             // nothing claims "valid"; whether the gate binds is still shown. The
             // server decides on submit.
-            return $panel + $this->undecidedView() + ['show_url' => null];
+            return $panel + $this->undecidedView(null) + ['show_url' => null];
         }
 
         try {
@@ -133,7 +133,7 @@ final class RegistrationConsentPanelPresenter
             // The service refused the status for this branch (e.g. not a
             // workable branch for this account): a display never fails the
             // page and never claims "valid". The server decides on submit.
-            return $panel + $this->undecidedView() + ['show_url' => null];
+            return $panel + $this->undecidedView($branchId) + ['show_url' => null];
         }
 
         $view = $this->statusView($status);
@@ -151,13 +151,19 @@ final class RegistrationConsentPanelPresenter
      *
      * @return array<string, mixed>
      */
-    private function undecidedView(): array
+    private function undecidedView(?int $branchId): array
     {
-        $suspended = $this->consents->isGateSuspended();
+        if ($branchId !== null && $this->consents instanceof RmeRegistrationConsentService) {
+            $suspended = $this->consents->isGateSuspendedAt($branchId);
+            $enforced = $this->consents->isGateEnforcedAt($branchId);
+        } else {
+            $suspended = $this->consents->isGateSuspended();
+            $enforced = $this->consents->isGateEnforced();
+        }
 
         return $this->statusView((object) [
             'state' => self::STATE_NONE,
-            'gateEnforced' => $suspended || $this->consents->isGateEnforced(),
+            'gateEnforced' => $suspended || $enforced,
             'blockedMessage' => $suspended ? RegistrationConsentStatus::SUSPENDED_MESSAGE : null,
         ]);
     }

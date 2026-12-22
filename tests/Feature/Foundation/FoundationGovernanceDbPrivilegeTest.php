@@ -278,7 +278,7 @@ it('lists exactly the guard triggers of the migrated schema (review round 1, fin
     sort($live);
     sort($expected);
 
-    expect($expected)->toHaveCount(29)->and($live)->toBe($expected);
+    expect($expected)->toHaveCount(31)->and($live)->toBe($expected);
 })->skip(fn () => DB::connection()->getDriverName() !== 'pgsql', 'needs PostgreSQL as the test database');
 
 it('pins exactly the guard function bodies of the migrated schema (review round 2, N4)', function () {
@@ -292,7 +292,7 @@ it('pins exactly the guard function bodies of the migrated schema (review round 
     $pinned = (array) config('runtime_privilege_classes.guard_functions');
     ksort($pinned);
 
-    expect($pinned)->toHaveCount(9)->and($live)->toBe($pinned);
+    expect($pinned)->toHaveCount(10)->and($live)->toBe($pinned);
 })->skip(fn () => DB::connection()->getDriverName() !== 'pgsql', 'needs PostgreSQL as the test database');
 
 it('is declared a critical-gate suite (CG-19)', function () {
