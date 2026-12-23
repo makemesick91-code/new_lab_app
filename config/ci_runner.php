@@ -1580,6 +1580,10 @@ return [
         // Selected by the `FoundationGovernance` token in BOTH critical variants;
         // declared so a rename cannot drop it.
         'tests/Feature/Foundation/FoundationGovernanceDbPrivilegeTest.php',
+        // OD-R6-2 v20 §4.2 item 17: the committed A27 method (a) pack, comparison
+        // tool and domain-reduction predicate keep their pinned sha256 values.
+        // Selected by the `FoundationGovernance` token in BOTH critical variants.
+        'tests/Feature/Foundation/FoundationGovernanceA27Item17PackTest.php',
 
         // BUGFIX-RME-PRECONSENT-FIRST-PAGE-UI-GATE-1 — the clinical UI capability
         // must mirror the server capability for the same act.

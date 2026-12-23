@@ -148,6 +148,16 @@ Nothing else is an exception. In particular:
   `scripts/ci/r6-a20-role-test-cluster.sh` is pinned with it, SHA-256
   `9549e9ad8d0ace8f27e61cff902d27bc5b66b92abc4502d337a1c2e14e399542`. PB-7's step and script stay unchanged.
 
+  The A27 item 17 pack-equivalence CI step (OD-R6-2 v20 §4.2 item 17) is **not** one of these classes
+  either. It adds one pinned step to each critical gate
+  (`tests/Fixtures/ci/a27-item17-critical-gate-step-hosted.yml.txt`, `tests/Fixtures/ci/a27-item17-critical-gate-step-self-hosted.yml.txt`)
+  after PB-7 and before A20, and is released with its sprint. It applies to the A20 file, giving
+  `df19df266e2027638387885d4552ed6f67412ffb862a8edecf08b6143968ca18`, and to its rollback target, giving
+  `40d95eda477ebafc3f4d838c32a108a23a2f632c92d128eb45b45d67cb401d88`. Between those two the removal and the
+  restoration apply as above. A change that removes the step again is outside them. The script
+  `scripts/ci/r6-a27-item17-equivalence.sh` is pinned with it, SHA-256
+  `2971e88b1f295dbb8120600bbe4f36360c0ba2ef18147890acf9def608f7f53e`. PB-7's and A20's steps and scripts stay unchanged.
+
 ## Registry
 
 ### `dms-biznet-first-production-deploy-infra-1-go`
