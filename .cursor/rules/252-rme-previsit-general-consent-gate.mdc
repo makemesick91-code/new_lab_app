@@ -45,7 +45,8 @@ inspected and is not independently verified; the record states a declaration rec
   Patient/guardian signatures stay. Synthetic test fixtures never become clinical templates.
   This wording closure does not merge PR #773, declare AP2, or activate.
 - **PENDING — emergency SOP (OD-PVC-5).** A clinical and governance procedure outside the system; it must exist before
-  activation for real patients. There is no system bypass.
+  activation for real patients. There is no system bypass. Technical feature activation does not authorize processing
+  real patients. The SOP is not effective merely because a file hash matches.
 
 ## 1. Two documents, two lifecycles
 
@@ -151,7 +152,7 @@ a `DRIFT_*` value, and exits 0 only with no finding.
 ## 5. Activation preconditions (owner act, never inferred)
 
 All must hold, recorded in the sprint doc: OD-PVC-2 wording approved and shipped with `wording_status=approved` and no
-draft marker; emergency SOP approved; UAT passed with dedicated test identities (rule 221, CG-13); the release deployed
+draft marker; UAT passed with dedicated test identities (rule 221, CG-13); the release deployed
 and verified (§6g signed release, rule 236); the runner's backup taken; no `registered`/`waiting` visit at any RME
 branch (the owner command refuses otherwise); R6-D status stated as-is; R6-D completed and verified with the R6 migrator
 
@@ -161,6 +162,9 @@ over that connection and refuses otherwise, for `SUSPENDED` too (runbook AP-11, 
 the switch is `ACTIVE`, and changing the migrator switch or the role split then needs its own owner decision first.
 Order: switch → `ACTIVE`, then flag ON, then the check exits 0. Procedure:
 `docs/runbooks/rme-previsit-consent-gate-activation-runbook.md`.
+Technical feature activation does not authorize processing real patients. Emergency SOP approval remains mandatory
+before activation for real patients (§0); it is not a technical-activation precondition. AP-3 remains a technical
+gate test and does not require a clinic roster pack, CA-6 form, or K1–K10 sheets.
 **LOCAL UNPUBLISHED successor — NOT EFFECTIVE.** After dedicated publication, required CI, independent review, implementation, and a later exact-SHA Owner merge approval, SPN4 activation requires an empty queue at SPN4 only, as specified in §4A.
 
 Historical visits (NULL link) are **never backfilled**, never altered, and never displayed as consent-compliant.
