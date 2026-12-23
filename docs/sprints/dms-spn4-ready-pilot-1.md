@@ -202,7 +202,7 @@ classification feature (rule 221 §19 forbids one). The database stays **TESTING
 | **A-1** | Doctor access and UAT devices | UAT only on dedicated non-operational devices, with a 1:1 test doctor account. **If a trusted Android device is needed, D4 (CC1 §10.7) must PASS.** Enforcement is not weakened (global OFF, `global_permitted` false). Frozen clinic devices are not used | Mode set, and D4 PASS where needed |
 | **O-1** | Operational readiness | The eight read-only VPS checks at baseline; backup verified; code rollback; monitoring without new ERROR lines | Baseline |
 | **O-2** | Release, only if runtime changes | PR CI with the critical tests run; dispatch on the tip; installed-guard replay PASS; contract 3; `verify` → `DEPLOY RUNNER OK` | Release verified |
-| **C-2** | RME-PREVISIT-CONSENT-GATE-1: no clinical visit without a valid pre-visit General Consent (P0). Added 2026-12-05; source: Owner approval, pack 68jo. Record: [rme-previsit-consent-gate-1](rme-previsit-consent-gate-1.md) | Ten-step tracker (requirements … Owner acceptance); rule 252 | 10/10, including activation and Owner acceptance |
+| **C-2** | RME-PREVISIT-CONSENT-GATE-1: no clinical visit without a valid pre-visit General Consent (P0). Added 2026-12-05; source: Owner approval, pack 68jo. Record: [rme-previsit-consent-gate-1](rme-previsit-consent-gate-1.md) | Ten-step tracker (requirements … Owner acceptance); rule 252 | 10/10, including activation and Owner acceptance. Tracker step 7 remains a deploy step. Steps 8–10 remain later. Historical 7/10 is not rewritten |
 
 **LOCAL UNPUBLISHED 2026-12-22 — NOT EFFECTIVE.** `ODAS-SUNU-PILOT-SIMPLIFICATION-15` keeps Path B, G5-1, G12, G13, C-2 and AT-9. Sunu AP2 becomes SPN4-only only after dedicated publication, required CI, independent review, and a later exact-SHA Owner merge approval. Branch-scoped consent activation, if later effective, still requires C-2/AT-9, R6-C2, R6-D, Rule 236, AP-10/AP-11/AP-12 and Owner activation. Other branches are not disabled. This note is not Pilot GO.
 
@@ -254,10 +254,10 @@ All criteria start as NOT RUN.
 | G7 | Merge per PR |
 | G8 | Dispatch on the target tip |
 | G9 | Approval of the §0.8 database transition plan |
-| G10 | Controlled UAT (dedicated devices, test identities, rule 221), the doctor access mode, and D4 where needed |
-| G11 | Release decision (contract 3, deploy on the VPS) |
+| G10 | Controlled UAT (dedicated devices, test identities, rule 221), the doctor access mode, and D4 where needed. Technical UAT; not a deploy prerequisite |
+| G11 | Release decision (contract 3, deploy on the VPS). Gate remains OFF / `INACTIVE` unless a later activation decision exists |
 | G12 | Database cutover for SPN4 and use of real patients |
-| G13 | Pilot activation and clinic opening |
+| G13 | Pilot activation and clinic opening. Real-patient processing still requires the effective emergency SOP, SIM221, K1–K10, R6-C2, Gate A, Path B, and a separate Owner Pilot GO decision |
 
 ## 6. Seven-day plan
 

@@ -125,9 +125,9 @@ The planned tokens `RmeRegistrationConsent` / `PrevisitConsent` are not used.
 | 4 | Automated tests | OPEN | §7 matrix |
 | 5 | Security review | OPEN | PR-A reviewed (three independent read-only rounds); PR-B…D pending |
 | 6 | CI PASS | OPEN | none on a candidate SHA yet |
-| 7 | Approved deployment | NOT AUTHORISED | — |
+| 7 | Approved deployment | NOT AUTHORISED | Deploy may complete with the gate remaining OFF / `INACTIVE`. Steps 8–10 remain later. Roster, SOP storage, CA-6, K1–K10, AP2, SIM221, and formal UAT are not deploy prerequisites |
 | 8 | Authorised UAT | NOT AUTHORISED | §6 |
-| 9 | Feature activation | BLOCKED | OD-PVC-2 wording, emergency SOP, steps 3–8 |
+| 9 | Feature activation | BLOCKED | OD-PVC-2 wording, steps 3–8. Emergency SOP remains required before real-patient processing, not as a technical-activation blocker |
 | 10 | Owner acceptance | OPEN | — |
 
 **Progress: 2/10.** Steps 1–2 rest on a declared approval whose physical signature was not inspected.
@@ -307,7 +307,7 @@ cryptographic signature; AR-1 carries no handwritten dates; authority is as decl
 | AR-3 | R1 seven-clause source reference | `3006d2e3cd798c92d6f4b83e65c1ef447a200f6d72161396d8b6a2897c9db54e` | Reference input |
 | AR-4 | R2 comparator source text (input to `compare-persetujuan-umum.php`); registered as the received-wording transcription `od-pvc-2-wording-received-20261219.txt` (byte-identical; text supported by AR-1 Form 02 and AR-2 §A) | `32f7b7c739ace390bb20f39b68fa8b30b76558170eb0cb5ffd7898e98dba633b` | `VERBATIM_MATCH` (exit 0, 10/10 elements) against candidate config `237a0d21…` (`DGI-PU-2026-12-17-R2`, `pending`). Comparator input hash only: it is **not** the canonical clause hash of 68kv §1.4 step 5 and not a commit binding |
 | AR-5 | OD-PVC-2 conditional approval package (STEP 02H.2 rev.1, 4 pages) | `9542e158bd1889a6b83b457a0a13a5cdd898823984ef58d096df899c94e5fb7e` | Signed 2026-12-19 14:41 WITA by Clinic Management, Clinical Lead, legal reviewer, IT and Owner. **CONDITIONAL, not effective.** Does not replace the 68kv §1.5 declaration. OD-PVC-2 stays OPEN |
-| AR-6 | Emergency SOP (OD-PVC-5 / AP-2, STEP 02H.3 rev.1, 4 pages) | `d625f0624334cc21feca9c3898904d01d264259db68a303e84776f226482d8ca` | Signed 2026-12-19 14:35 WITA by Clinical Lead, Clinic Management and Owner (legal check: recommended, not present). **CONDITIONAL, not effective.** AP-2 NOT MET until the page-3 effectiveness evidence is recorded |
+| AR-6 | Emergency SOP (OD-PVC-5 / AP-2, STEP 02H.3 rev.1, 4 pages) | `d625f0624334cc21feca9c3898904d01d264259db68a303e84776f226482d8ca` | Signed 2026-12-19 14:35 WITA by Clinical Lead, Clinic Management and Owner (legal check: recommended, not present). **CONDITIONAL, not effective.** Hash MATCH is file identity only. AP-2 NOT MET until the page-3 effectiveness evidence is recorded. Required before real-patient processing |
 | AR-7 | Canonical Snapshot Only (IR-V3-06) | — | Owner decision, declared 2026-12-19 (STEP 02H.1A) and reaffirmed in AR-5. Recorded below |
 | AR-8 | Candidate V3.3 independent engineering acceptance (STEP 02H.1C) | candidate `6d3b9ce3…98cc8`; review `ed563f13…0654` | ADEQUATE; IR-V3-01…06 CLOSED in engineering scope; 1230 tests / 5069 assertions accepted. Review-only candidate: not committed, merged or deployed |
 | AR-9 | Non-blocking advisories R7-OBS-1…5 | review `ed563f13…0654` | OPEN (advisory): consenter-label check stricter than capture validation; diagnostic text cites a missing signature for a non-canonical snapshot; no age-below-18 integer case; test argv and exit codes not recorded; first failed PostgreSQL attempt's console output not kept |
