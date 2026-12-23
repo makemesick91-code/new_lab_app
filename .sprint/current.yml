@@ -17,6 +17,8 @@
 # migration, and no production role or privilege changes (R6-D is separately authorised). ledger_impact: true because
 # R6-B5 guards the inventory ledger (CG-10). The release follows docs/runbooks/production-host-identity.md §6g.
 # The GO tag is created only after a release, its production verification and the owner's explicit decision (CG-16).
+# Successor GO tag, Owner-named 2026-12-24 00:27:46 WITA (ODAS-SUNU-SUCCESSOR-GO-TAG-NAME-20261224):
+# dms-spn4-ready-pilot-1-r2-go. Historical tag dms-spn4-ready-pilot-1-go remains immutable on ddb990dd.
 # Gate 1 RME-LAB-FEE-APPROVAL-1 NO-GO; pilot NO-GO; BK-2 skipped (rule 232); Full Suite deferred (CG-18).
 #
 # PARKED, verbatim: DMS-RME-COMPREHENSIVE-CLOSURE-1 stays OPEN with its go_tag unchanged; its manifest lives at
@@ -37,5 +39,5 @@ ledger_impact: true
 deploy_required: true
 browser_required: true
 test_profiles: [focused, security_regression]
-go_tag: dms-spn4-ready-pilot-1-go
+go_tag: dms-spn4-ready-pilot-1-r2-go
 inherits_closure: LEGACY-RME-PROGRAM-CLOSURE-1
