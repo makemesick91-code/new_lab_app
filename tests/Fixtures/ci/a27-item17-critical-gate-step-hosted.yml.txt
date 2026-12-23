@@ -1,0 +1,9 @@
+      # A27 item 17 (OD-R6-2 v20 §4.2 item 17) — method (a) pack, comparison
+      # tool and domain-reduction predicate. Fresh PostgreSQL 16.15 and 16.16
+      # clusters, then the seven C-c controls; the tool's MISSING/EXTRA lines
+      # must equal check 19's own comparison. PB-7 and A20 are unchanged.
+      - name: Run the A27 item 17 pack equivalence controls (A27)
+        if: ${{ needs.classify.outputs.run_critical_tests != 'false' }}
+        shell: bash
+        run: bash scripts/ci/r6-a27-item17-equivalence.sh
+

@@ -1,0 +1,9 @@
+      # A27 item 17 (OD-R6-2 v20 §4.2 item 17) — the same equivalence controls
+      # as the GitHub-hosted gate, through the authoritative PHP runtime.
+      - name: Run the A27 item 17 pack equivalence controls (A27)
+        if: ${{ needs.classify.outputs.run_critical_tests != 'false' }}
+        shell: bash
+        env:
+          A27_PHP_WRAPPER: scripts/ci/self-hosted-php.sh
+        run: bash scripts/ci/r6-a27-item17-equivalence.sh
+
