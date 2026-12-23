@@ -1,0 +1,6 @@
+{
+    "preset": "laravel",
+    "notPath": [
+        "scripts/r6c/a27/68w4-a27-reference-compare-v2.php"
+    ]
+}
