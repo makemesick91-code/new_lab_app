@@ -13,6 +13,12 @@ kb_updated: 2026-12-06
 > this runbook is authorised by being written down.** Every step in §3–§6 needs its own explicit owner decision (CG-22).
 
 **Sprint:** [RME-PREVISIT-CONSENT-GATE-1](../sprints/rme-previsit-consent-gate-1.md).
+
+**Production First boundary.** A production deploy of the reviewed consent-gate SHA may complete under Rule 236,
+required CI, independent review, signed release, deploy-runner backup, migrate, PermissionSeeder → RoleSeeder →
+permission:cache-reset, and a recorded rollback path, with the gate remaining OFF / `INACTIVE` unless a later
+activation decision exists. Clinic roster, SOP storage, emergency-number administration, CA-6, K1–K10 administration,
+AP2, SIM221, and formal UAT are not deploy prerequisites. This note does not authorize deploy, activation, or Pilot GO.
 **Rule:** `.cursor/rules/252-rme-previsit-general-consent-gate.mdc`.
 **Capture SOP:** [rme-general-consent-capture-sop](rme-general-consent-capture-sop.md).
 **Host identity and access:** [production-host-identity](production-host-identity.md) (CG-14). Never on the
@@ -45,8 +51,8 @@ The owner command offers no return to `INACTIVE`.
 | # | Precondition | Evidence |
 |---|---|---|
 | AP-1 | OD-PVC-2 General Consent wording approved by the Owner (rule 255 digital). Factual clinical/legal reviews are evidence, not extra approvers | Owner DIGITAL OWNER APPROVAL recorded; shipped template `wording_status=approved`, no draft marker |
-| AP-2 | Emergency SOP approved (OD-PVC-5) — see "Emergency SOP — requirements" | Owner/clinical decision recorded |
-| AP-3 | UAT U1–U13 PASS with dedicated, clearly marked test identities (rule 221); NOT RUN is never PASS | UAT record per item |
+| AP-2 | Emergency SOP approved (OD-PVC-5) — see "Emergency SOP — requirements". Required before activation for real patients. Not a technical-activation or deploy precondition. SOP is not effective merely because a file hash matches | Owner/clinical decision recorded; page-3 effectiveness evidence |
+| AP-3 | UAT U1–U13 PASS with dedicated, clearly marked test identities (rule 221); NOT RUN is never PASS. Technical gate test only; does not require a clinic roster pack, CA-6 form, or K1–K10 sheets | UAT record per item |
 | AP-3 unpublished Sunu successor | **NOT EFFECTIVE.** After dedicated publication, required CI, independent review, implementation, and a later exact-SHA Owner merge approval, one integrated IT-led UAT covering every substantive U1–U13 criterion, with relevant user representatives. Canonical AP-3 remains binding until then. NOT RUN is never PASS | Integrated UAT record |
 | AP-4 | Release with PR-B…PR-D deployed and verified (rule 236 §6g signed approval; `verify <deploy-id>` → `DEPLOY RUNNER OK`) | Deploy id, SHA |
 | AP-5 | Backup taken by the deploy runner for that release | Runner log |
@@ -254,4 +260,5 @@ exist and state, at minimum:
 6. **Interaction with `SUSPENDED`:** what the clinic does when the system refuses all registrations.
 7. **Roles, training, review cadence, and the approval record** (roles only in the repository).
 
-Until it is approved: AP-2 is not met and activation for real patients is NO-GO.
+Until it is approved: AP-2 is not met and activation for real patients is NO-GO. Technical feature activation does not
+authorize processing real patients.
