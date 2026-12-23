@@ -17,7 +17,12 @@ H7G six PDFs (52 pages) are **historical preparation**. Do not rebuild another l
 
 B3 / OD-PVC-2 wording **may progress without AP2**.
 AP2 **may progress without** B3 wet supplements.
-Activation still requires **both** plus UAT, Rule 236 release, R6-D, and Owner activation (Rule 252).
+Technical feature activation requires wording, UAT, Rule 236 release, R6-D, AP-11/AP-12, and Rule 252
+fail-closed controls before AP-10. AP-10 is the separate Owner activation decision and is not a prerequisite
+for itself. Activation execution follows AP-10. Technical activation does not authorize processing real patients.
+AP2 Owner approval, if still required, is a Pilot GO / real-patient readiness act, not a deploy act.
+Real-patient processing and Pilot GO still require the emergency SOP effective, SIM221, K1–K10, R6-C2, Gate A,
+Path B, G12/G13, and a separate Owner Pilot GO decision.
 
 ## Recorded Owner decision (ODAS-255-CONSENT-R2-20261220)
 
@@ -48,11 +53,11 @@ merge PR #774 into the Consent branch. See `docs/governance/rule-255-cg01-equiva
 | 4 | Independent verification that the §1.5 record binds D / hashes / no wording change (H7H-style; not a signature hunt) | **SECTION_15_BINDING_PASS** (`7ef1af15…`) | none — reuse |
 | 5 | Documentation-only Commit E (`wording_status` record as required by 68kv §1.4 step 4) | **PUBLISHED** on PR #773 `4ef4fe643033c65cc0c4f29aa4b89b3c04c00c31` (docs-only; D ancestor preserved). Independent `COMMIT_E_DELTA_*` **pending** | `OD-PVC-2-COMMIT-E-CONSOLIDATED-R3`; implementing session must not self-certify |
 | 6 | PR #773 merge readiness + post-merge verification | **HOLD** | R3 conditional: this closure merged; Commit E independent PASS; required CI on exact E SHA; branch protection |
-| 7 | AP2 digital readiness (below) | NOT MET | evidence collection, not wet signatures |
+| 7 | AP2 digital readiness (below) | NOT MET | evidence collection, not wet signatures. AP2 is not a deploy prerequisite |
 | 8 | Formal UAT U1–U13 (rule 221 test identities) | NOT RUN | separate Owner UAT authorization |
 | 9 | Rule 236 release of the merged SHA | NOT AUTHORIZED | Owner cryptographic/local signed release |
 | 10 | R6-D | BLOCKED / NOT AUTHORIZED | separate Owner act |
-| 11 | Owner activation authorization (AP-10) | NOT AUTHORIZED | after AP-1…AP-12 substantive |
+| 11 | Owner activation authorization (AP-10) | NOT AUTHORIZED | after pre-authorization technical prerequisites AP-1, AP-3, AP-4, AP-5, AP-6, AP-7, AP-8, AP-9, AP-11 and AP-12 substantive; AP-10 is not a prerequisite for itself; activation execution follows AP-10; AP-2 remains a real-patient / Pilot GO control |
 | 12 | Formal acceptance (tracker step 10) | OPEN | after activation evidence |
 
 ## AP2 digital evidence checklist (substantive; all four RME branches)
@@ -68,7 +73,7 @@ Retain and record digitally. Do **not** declare AP2 effective until each is met.
 7. Competency matrix per rostered staff (K1–K10 with 68kv applicability: K2–K5 on authorized test device; K6 Supervisor only). Assessor is not the subject. Reuse valid evidence; no per-employee printed sheets.
 8. SPN4 reevaluation fact (OD-2) if applicable; CA-6 Supervisor reachability as an operational attestation.
 9. Legal retention amendment (OD-3 already ACCEPTED) — factual record only; no new Legal Reviewer co-signature.
-10. One Owner DIGITAL OWNER APPROVAL for AP2 readiness after the facts above exist. Honest remaining-gap text. **Not** effective if gaps remain.
+10. One Owner DIGITAL OWNER APPROVAL for AP2 readiness after the facts above exist. Honest remaining-gap text. **Not** effective if gaps remain. AP2 is a Pilot GO / real-patient readiness act, not a deploy act.
 
 H7G PDF field mapping (historical → digital): ROS→(1); EMG→(2); ASN→(3); STO→(4); FAC→(5); SIM221→(6); K sheets→(7); REV→(8); RET-S→(9); AP2-07→(10). COVER/footer reprints and standalone TIME sheets → CONSOLIDATE into the records above.
 

@@ -13,6 +13,12 @@ kb_updated: 2026-12-06
 > this runbook is authorised by being written down.** Every step in §3–§6 needs its own explicit owner decision (CG-22).
 
 **Sprint:** [RME-PREVISIT-CONSENT-GATE-1](../sprints/rme-previsit-consent-gate-1.md).
+
+**Production First boundary.** A production deploy of the reviewed consent-gate SHA may complete under Rule 236,
+required CI, independent review, signed release, deploy-runner backup, migrate, PermissionSeeder → RoleSeeder →
+permission:cache-reset, and a recorded rollback path, with the gate remaining OFF / `INACTIVE` unless a later
+activation decision exists. Clinic roster, SOP storage, emergency-number administration, CA-6, K1–K10 administration,
+AP2, SIM221, and formal UAT are not deploy prerequisites. This note does not authorize deploy, activation, or Pilot GO.
 **Rule:** `.cursor/rules/252-rme-previsit-general-consent-gate.mdc`.
 **Capture SOP:** [rme-general-consent-capture-sop](rme-general-consent-capture-sop.md).
 **Host identity and access:** [production-host-identity](production-host-identity.md) (CG-14). Never on the
@@ -40,13 +46,13 @@ The owner command offers no return to `INACTIVE`.
 
 **LOCAL UNPUBLISHED 2026-12-22 — NOT EFFECTIVE.** After dedicated publication, required CI, independent review, implementation, and a later exact-SHA Owner merge approval of the branch-scoped successor, SPN4 uses `--branch=SPN4`. An absent branch row is `INACTIVE`. Global `ACTIVE` still enforces every RME branch unless that branch row is `SUSPENDED`. Global `SUSPENDED` still stops every branch. Canonical §§0–6 remain binding until that merge. This note does not authorize production activation.
 
-## 1. Activation preconditions (all, recorded in the sprint record before step A1)
+## 1. Activation preconditions (recorded in the sprint record before step A1)
 
 | # | Precondition | Evidence |
 |---|---|---|
 | AP-1 | OD-PVC-2 General Consent wording approved by the Owner (rule 255 digital). Factual clinical/legal reviews are evidence, not extra approvers | Owner DIGITAL OWNER APPROVAL recorded; shipped template `wording_status=approved`, no draft marker |
-| AP-2 | Emergency SOP approved (OD-PVC-5) — see "Emergency SOP — requirements" | Owner/clinical decision recorded |
-| AP-3 | UAT U1–U13 PASS with dedicated, clearly marked test identities (rule 221); NOT RUN is never PASS | UAT record per item |
+| AP-2 | Emergency SOP approved (OD-PVC-5) — see "Emergency SOP — requirements". Required before activation for real patients. Not a technical-activation or deploy precondition. SOP is not effective merely because a file hash matches | Owner/clinical decision recorded; page-3 effectiveness evidence |
+| AP-3 | UAT U1–U13 PASS with dedicated, clearly marked test identities (rule 221); NOT RUN is never PASS. Technical gate test only; does not require a clinic roster pack, CA-6 form, or K1–K10 sheets | UAT record per item |
 | AP-3 unpublished Sunu successor | **NOT EFFECTIVE.** After dedicated publication, required CI, independent review, implementation, and a later exact-SHA Owner merge approval, one integrated IT-led UAT covering every substantive U1–U13 criterion, with relevant user representatives. Canonical AP-3 remains binding until then. NOT RUN is never PASS | Integrated UAT record |
 | AP-4 | Release with PR-B…PR-D deployed and verified (rule 236 §6g signed approval; `verify <deploy-id>` → `DEPLOY RUNNER OK`) | Deploy id, SHA |
 | AP-5 | Backup taken by the deploy runner for that release | Runner log |
@@ -59,7 +65,7 @@ The owner command offers no return to `INACTIVE`.
 | AP-11 | R6-D completed and verified, and the R6 migrator switch is `1` (rule 245). The `--apply` of A2 and of R2 writes only over the owner connection `pgsql_migrate`, which production configures only under switch `1`; the deploy refuses switch `1` while the database is not split ("R6-D comes first"). At the last recorded check production had no switch file, i.e. switch `0`. This row states a prerequisite, not R6-D progress | R6-D record; C-1…C-4 PASS (§2); the latest deploy run under switch `1` printed `R6 migrator switch: 1 (migrations as the dedicated migration OS account through pgsql_migrate)` and `R6-B4 preflight: switch 1, the database state agrees`, and `verify <deploy-id>` → `DEPLOY RUNNER OK` |
 | AP-12 | An owner-approved procedure that runs the `--apply` of A2 and R2 as the dedicated migration OS account, through `pgsql_migrate` with peer authentication: never as the runtime user, never with a password or a URL. The connection names come only from the root-owned migrator switch file, never from the environment file. The procedure sets its environment deliberately: the deploy's migrator environment (`APP_ENV=production`, no feature flag key) is not a model, because P-1 requires `pilot` and the command's plan and check lines would read the flag at its default (OFF). Approved procedure: `scripts/ap12-previsit-consent-gate-apply.sh` sha256 `5e3a195696b6d28b4efdb581fcf122bd56d51232e6740bed8bca22adb6c2fef3`. Fail-closed suite: `scripts/ci/ap12-failclosed-test.sh` sha256 `cb5e960e6d27a8edc0f3a48c0b356d86720b67f688e13ee05b5cc6cd4210ed67`. Sunu path: `--isolated --branch=SPN4`. Production apply remains separately authorized. This binding does not by itself make AP-12 MET | `scripts/ap12-previsit-consent-gate-apply.sh`; `scripts/ci/ap12-failclosed-test.sh` |
 
-Any precondition not met → **STOP**. Do not activate "temporarily" or "for testing" on production.
+Sequence, not circular: (1) pre-authorization technical prerequisites AP-1, AP-3, AP-4, AP-5, AP-6, AP-7, AP-8, AP-9, AP-11 and AP-12 must hold before AP-10; (2) AP-10 is the separate Owner technical-activation decision and is not a prerequisite for itself; (3) activation execution A1–A5 may start only after AP-10 and those technical prerequisites hold; (4) post-activation verification is the check exiting 0, with AP-11 and AP-12 remaining true while `ACTIVE`. Any of AP-1, AP-3, AP-4, AP-5, AP-6, AP-7, AP-8, AP-9, AP-11 or AP-12 not met → **STOP**. After those hold, missing AP-10 → **STOP** before A1. Do not activate "temporarily" or "for testing" on production. AP-2 remains required before real-patient operation; unmet AP-2 does not by itself STOP technical activation. Technical activation does not authorize processing real patients.
 
 AP-11 and AP-12 must remain true for as long as the switch is `ACTIVE`: `SUSPENDED` is the only stop for every
 registration, and flag OFF alone does not lift an `ACTIVE` switch. Any change to the migrator switch or the role split
@@ -227,8 +233,8 @@ direct SQL (CG-13).
 
 ## 6. Re-activation after suspension
 
-Treated as a new activation: all §1 preconditions again (with the defect fixed, released and verified), then A1–A5 with
-`--state=ACTIVE`. Separate owner decision.
+Treated as a new activation: the technical §1 preconditions again (AP-1, AP-3, AP-4, AP-5, AP-6, AP-7, AP-8, AP-9, AP-11, AP-12, and a separate AP-10 decision), with the defect fixed, released and verified, then A1–A5 with
+`--state=ACTIVE`. AP-2 remains required before real-patient processing. Separate owner decision.
 
 ## 7. Evidence per step
 
@@ -254,4 +260,5 @@ exist and state, at minimum:
 6. **Interaction with `SUSPENDED`:** what the clinic does when the system refuses all registrations.
 7. **Roles, training, review cadence, and the approval record** (roles only in the repository).
 
-Until it is approved: AP-2 is not met and activation for real patients is NO-GO.
+Until it is approved: AP-2 is not met and activation for real patients is NO-GO. Technical feature activation does not
+authorize processing real patients.
