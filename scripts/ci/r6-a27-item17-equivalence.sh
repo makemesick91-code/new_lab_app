@@ -87,20 +87,37 @@ echo "a27_server_1616=${SERVER16}"
 grep -Eq '\(PostgreSQL\) 16\.16' <<< "$SERVER16" || fail "the system PostgreSQL 16 server is not 16.16 (${SERVER16})"
 
 # 16.15 is not the runner's current minor. When A27_PG1615_PREFIX is unset the
-# pinned PGDG 24.04 debs are extracted into a private prefix. Nothing is
-# installed into the system postgresql-16 slot, so PB-7 and A20 stay on 16.16.
+# pinned PGDG debs for this Ubuntu release are extracted into a private prefix.
+# Nothing is installed into the system postgresql-16 slot, so PB-7 and A20 stay
+# on 16.16. Hosted CI is ubuntu-latest (26.04); the self-hosted runner is 24.04.
 PG1615_PREFIX="${A27_PG1615_PREFIX:-}"
 if [ -z "$PG1615_PREFIX" ]; then
     [ "$(uname -m)" = x86_64 ] || fail "16.15 extract is pinned for amd64 only"
     . /etc/os-release
-    [ "${VERSION_ID:-}" = "24.04" ] || fail "16.15 extract is pinned for Ubuntu 24.04 only"
+    case "${VERSION_ID:-}" in
+        24.04)
+            PG1615_SERVER_DEB=postgresql-16_16.15-1.pgdg24.04+2_amd64.deb
+            PG1615_CLIENT_DEB=postgresql-client-16_16.15-1.pgdg24.04+2_amd64.deb
+            PG1615_SERVER_SHA=abe560fc574383f520753dfaef79ab24081cda488293d5c991a9f77ac98ef18f
+            PG1615_CLIENT_SHA=d7258aaa5c4ea092d98730b7d27e54dbcc5493d3b56b4f526c9ddec4b71135e6
+            ;;
+        26.04)
+            PG1615_SERVER_DEB=postgresql-16_16.15-1.pgdg26.04+2_amd64.deb
+            PG1615_CLIENT_DEB=postgresql-client-16_16.15-1.pgdg26.04+2_amd64.deb
+            PG1615_SERVER_SHA=029e7af139dafe488a1950531824d61b17d07990879380f459e79b0f15420512
+            PG1615_CLIENT_SHA=52fd38615ce65bd9b0442a21e611986e0cc7b87e1143e2464668be17fcb77314
+            ;;
+        *)
+            fail "16.15 extract is pinned for Ubuntu 24.04 and 26.04 only"
+            ;;
+    esac
     PG1615_PREFIX="$(mktemp -d /tmp/a27pg1615.XXXXXX)"
     DEBDIR="$(mktemp -d /tmp/a27deb.XXXXXX)"
     POOL=https://apt.postgresql.org/pub/repos/apt/pool/main/p/postgresql-16
-    curl -fsSL -o "$DEBDIR/postgresql-16_16.15.deb" "$POOL/postgresql-16_16.15-1.pgdg24.04+2_amd64.deb"
-    curl -fsSL -o "$DEBDIR/postgresql-client-16_16.15.deb" "$POOL/postgresql-client-16_16.15-1.pgdg24.04+2_amd64.deb"
-    echo "abe560fc574383f520753dfaef79ab24081cda488293d5c991a9f77ac98ef18f  $DEBDIR/postgresql-16_16.15.deb" | sha256sum -c -
-    echo "d7258aaa5c4ea092d98730b7d27e54dbcc5493d3b56b4f526c9ddec4b71135e6  $DEBDIR/postgresql-client-16_16.15.deb" | sha256sum -c -
+    curl -fsSL -o "$DEBDIR/postgresql-16_16.15.deb" "$POOL/${PG1615_SERVER_DEB}"
+    curl -fsSL -o "$DEBDIR/postgresql-client-16_16.15.deb" "$POOL/${PG1615_CLIENT_DEB}"
+    echo "${PG1615_SERVER_SHA}  $DEBDIR/postgresql-16_16.15.deb" | sha256sum -c -
+    echo "${PG1615_CLIENT_SHA}  $DEBDIR/postgresql-client-16_16.15.deb" | sha256sum -c -
     dpkg-deb -x "$DEBDIR/postgresql-16_16.15.deb" "$PG1615_PREFIX"
     dpkg-deb -x "$DEBDIR/postgresql-client-16_16.15.deb" "$PG1615_PREFIX"
     rm -rf "$DEBDIR"

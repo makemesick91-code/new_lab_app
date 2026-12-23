@@ -156,7 +156,7 @@ Nothing else is an exception. In particular:
   `40d95eda477ebafc3f4d838c32a108a23a2f632c92d128eb45b45d67cb401d88`. Between those two the removal and the
   restoration apply as above. A change that removes the step again is outside them. The script
   `scripts/ci/r6-a27-item17-equivalence.sh` is pinned with it, SHA-256
-  `2971e88b1f295dbb8120600bbe4f36360c0ba2ef18147890acf9def608f7f53e`. PB-7's and A20's steps and scripts stay unchanged.
+  `163ecf767c9fdac766e003e41b098067a065a88dcaa9fb98bf36da32f6253657`. PB-7's and A20's steps and scripts stay unchanged.
 
 ## Registry
 

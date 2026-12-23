@@ -152,7 +152,7 @@ const CTRG_A20_BLOCKS = [
 const CTRG_A27_SHA256 = 'df19df266e2027638387885d4552ed6f67412ffb862a8edecf08b6143968ca18';
 const CTRG_A27_PRE_REMOVAL_SHA256 = '40d95eda477ebafc3f4d838c32a108a23a2f632c92d128eb45b45d67cb401d88';
 const CTRG_A27_SCRIPT = 'scripts/ci/r6-a27-item17-equivalence.sh';
-const CTRG_A27_SCRIPT_SHA256 = '2971e88b1f295dbb8120600bbe4f36360c0ba2ef18147890acf9def608f7f53e';
+const CTRG_A27_SCRIPT_SHA256 = '163ecf767c9fdac766e003e41b098067a065a88dcaa9fb98bf36da32f6253657';
 const CTRG_A27_BLOCKS = [
     'hosted' => ['tests/Fixtures/ci/a27-item17-critical-gate-step-hosted.yml.txt', 'c8fdf409dc790a36661233603ee5ab527f89805d1e522442e4890781a6b5247f',
         "      # A20 (OD-R6-2 v20 §4.2 item 7) — the same-kind extension of PB-7. A\n"],
@@ -1361,6 +1361,14 @@ it('pins the A27 item 17 script and keeps PB-7 and A20 unweakened (OD-R6-2 v20 �
         ->toContain("listen_addresses=''")
         ->toContain('16.15')
         ->toContain('16.16')
+        ->toContain('24.04')
+        ->toContain('26.04')
+        ->toContain('pgdg24.04+2')
+        ->toContain('pgdg26.04+2')
+        ->toContain('abe560fc574383f520753dfaef79ab24081cda488293d5c991a9f77ac98ef18f')
+        ->toContain('d7258aaa5c4ea092d98730b7d27e54dbcc5493d3b56b4f526c9ddec4b71135e6')
+        ->toContain('029e7af139dafe488a1950531824d61b17d07990879380f459e79b0f15420512')
+        ->toContain('52fd38615ce65bd9b0442a21e611986e0cc7b87e1143e2464668be17fcb77314')
         ->toContain('changed_acl')
         ->toContain('grant_public')
         ->toContain('grant_option')
