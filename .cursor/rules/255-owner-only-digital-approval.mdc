@@ -42,3 +42,23 @@ Always-loaded pointer: CLAUDE.md CG-25. Agent umbrella: `.cursor/rules/daengtisi
 9. **No silent executable bypass.** Changing PHP/CI enforcement needs named files, risk, and
    technical validation. This rule does not authorize production SSH/DB, deploy, activation,
    merge, commit, push, R6-D, or General Consent wording edits.
+
+## Sunu Lean P0 overlay — NOT EFFECTIVE
+
+Canonical overlay: `docs/governance/sunu-lean-p0-execution-overlay.md`.
+This is a Sunu-only overlay on Rule 255 / Production First / successor effectiveness.
+No new sprint. No new rule number.
+
+**NOT EFFECTIVE** until this overlay is published, independently reviewed, merged, **and**
+declared effective by a later Owner exact-hash decision. Publication or merge alone does
+not make it effective.
+
+Until that effectiveness decision, canonical AP-7 remains empty `registered`/`waiting` at
+every RME branch. After effectiveness, SPN4 technical activation requires empty
+`registered`/`waiting` at SPN4 only. Canonical every-RME-branch AP-7 remains for any
+non-SPN4 activation. This overlay does not activate consent.
+
+P0-1 through P0-16 are stated in the overlay document. This overlay prevails for Sunu
+execution procedure only after effectiveness. It does not weaken Rules 221, 236, 245, 250,
+252, v20, Path B, CG-16, CG-22, AP-2, AP-3, AP-11, R6-C2 before Pilot GO, or Production
+First separation of deploy / activation / Pilot GO.

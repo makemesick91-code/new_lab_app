@@ -72,7 +72,7 @@ switch change, production UAT, activation.
 | OD-PVC-4 | Guardian `wali`; under 18 may not sign `self`; missing DOB fails closed | APPROVED |
 | OD-PVC-5 | Emergency: no system bypass; emergency SOP is a separate clinical decision | APPROVED; SOP **CONDITIONALLY APPROVED 2026-12-19, not effective**; **AP-2 NOT MET** (§12, AR-6) |
 | OD-PVC-6 | Consent of a cancelled visit stays consumed | APPROVED |
-| OD-PVC-7 | Activation only with no `registered`/`waiting` visit; history never backfilled (amended by safeguard A) | APPROVED |
+| OD-PVC-7 | Activation only with no `registered`/`waiting` visit; history never backfilled (amended by safeguard A) | APPROVED. Canonical AP-7 remains empty `registered`/`waiting` at every RME branch until the Sunu Lean P0 overlay (`docs/governance/sunu-lean-p0-execution-overlay.md`) is published, independently reviewed, merged, **and** declared effective. After effectiveness, SPN4 technical activation requires empty `registered`/`waiting` at SPN4 only. The overlay is **NOT EFFECTIVE** on publication or merge alone |
 | OD-PVC-8 | SATUSEHAT synthetic rehearsal refused in production (PR-A) | APPROVED |
 | OD-PVC-9 | Database guard in scope from the start | APPROVED |
 | OD-PVC-10 | Masked identity only on every General Consent surface | APPROVED |

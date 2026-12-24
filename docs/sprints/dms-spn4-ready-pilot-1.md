@@ -206,6 +206,8 @@ classification feature (rule 221 §19 forbids one). The database stays **TESTING
 
 **LOCAL UNPUBLISHED 2026-12-22 — NOT EFFECTIVE.** `ODAS-SUNU-PILOT-SIMPLIFICATION-15` keeps Path B, G5-1, G12, G13, C-2 and AT-9. Sunu AP2 becomes SPN4-only only after dedicated publication, required CI, independent review, and a later exact-SHA Owner merge approval. Branch-scoped consent activation, if later effective, still requires C-2/AT-9, R6-C2, R6-D, Rule 236, AP-10/AP-11/AP-12 and Owner activation. Other branches are not disabled. This note is not Pilot GO.
 
+**Sunu Lean P0 overlay — NOT EFFECTIVE.** Overlay: `docs/governance/sunu-lean-p0-execution-overlay.md`. Until this overlay is published, independently reviewed, merged, **and** declared effective by a later Owner exact-hash decision, canonical AP-7 remains empty `registered`/`waiting` at every RME branch. After effectiveness, SPN4 technical activation requires empty `registered`/`waiting` at SPN4 only. Publication or merge alone does not make this overlay effective. `.sprint/current.yml` is unchanged. This overlay receives no GO tag of its own. This note is not Pilot GO and does not activate consent.
+
 **CC1 items that do not block:**
 - D5 for TLK1, LDK2 and ATG3;
 - CC1-ADJ-1, R7-1-FS and DEFERRED items;

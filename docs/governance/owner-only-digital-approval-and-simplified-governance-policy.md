@@ -138,3 +138,31 @@ production access controls.
 
 No production SSH, database access, configuration change, deployment, activation,
 feature-flag or switch change, or R6-D execution under this rule alone.
+
+## J. Sunu Lean P0 overlay — NOT EFFECTIVE
+
+Canonical overlay text: `docs/governance/sunu-lean-p0-execution-overlay.md`.
+This is a Sunu-only overlay on existing Rule 255 / Production First / successor
+effectiveness. No new sprint. No new rule number.
+
+**Status: NOT EFFECTIVE.** Pending a later Owner exact-hash effectiveness decision.
+Publication, required PR CI, independent review, and merge do not make this overlay
+effective.
+
+Until this overlay is published, independently reviewed, merged, **and** declared
+effective, canonical AP-7 remains empty `registered`/`waiting` at every RME branch.
+After effectiveness, SPN4 technical activation requires empty `registered`/`waiting`
+at SPN4 only. Other branches keep current operational behavior. Canonical
+every-RME-branch AP-7 remains for any non-SPN4 activation. Publication or merge
+alone does not make P0-16 effective. This overlay does not activate consent.
+
+After effectiveness, P0-1 through P0-16 of the overlay document prevail for Sunu
+execution procedure only. They do not weaken Rules 221, 236, 245, 250, 252, v20,
+Path B, CG-16, CG-22, AP-2, AP-3, AP-11, R6-C2 before Pilot GO, Rule 252 fail-closed
+consent, or Production First separation of deploy / activation / Pilot GO.
+
+One Owner message may carry distinct Approval IDs for sequential Sunu acts only
+after effectiveness, and only when each ID keeps exact target, permitted actions,
+expiry, prerequisites, and stop conditions. Unobserved CI, UAT, deploy, or
+acceptance is never pre-approved. Rule 236 Owner-key signing remains mandatory
+and Owner-only.
