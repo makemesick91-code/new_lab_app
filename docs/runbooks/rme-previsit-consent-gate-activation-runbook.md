@@ -12,6 +12,8 @@ kb_updated: 2026-12-06
 > production. **DRAFT** remains only on the emergency SOP (below) and on the OD-PVC-2 wording (AP-1). **Nothing in
 > this runbook is authorised by being written down.** Every step in §3–§6 needs its own explicit owner decision (CG-22).
 
+**Sunu Lean P0 overlay — NOT EFFECTIVE.** Overlay: `docs/governance/sunu-lean-p0-execution-overlay.md`. Until this overlay is published, independently reviewed, merged, **and** declared effective by a later Owner exact-hash decision, every §3–§6 step still needs its own explicit Owner decision (CG-22), and canonical AP-7 remains empty `registered`/`waiting` at every RME branch. After effectiveness, one Owner message may carry distinct Approval IDs for sequential Sunu acts already inside authorized scope (P0-4); CG-22 remains; unobserved prerequisites are never pre-approved. Publication or merge alone does not make this overlay effective. This note does not authorize activation.
+
 **Sprint:** [RME-PREVISIT-CONSENT-GATE-1](../sprints/rme-previsit-consent-gate-1.md).
 
 **Production First boundary.** A production deploy of the reviewed consent-gate SHA may complete under Rule 236,
@@ -59,6 +61,7 @@ The owner command offers no return to `INACTIVE`.
 | AP-6 | `PermissionSeeder` → `RoleSeeder` → `permission:cache-reset` run after the release (CG-15) | Output |
 | AP-7 | No visit in `registered` or `waiting` at any RME branch (activation after clinic hours). The owner command re-checks and refuses otherwise | Dry-run output |
 | AP-7 unpublished Sunu successor | **NOT EFFECTIVE.** After dedicated publication, required CI, independent review, implementation, and a later exact-SHA Owner merge approval, SPN4 activation requires an empty registered/waiting queue at SPN4 only. Other branches keep their current operational behavior. Canonical AP-7 remains binding until then | Dry-run output |
+| AP-7 Sunu Lean P0 overlay | **NOT EFFECTIVE.** Until the overlay `docs/governance/sunu-lean-p0-execution-overlay.md` is published, independently reviewed, merged, **and** declared effective by a later Owner exact-hash decision, canonical AP-7 remains empty `registered`/`waiting` at every RME branch. After effectiveness, SPN4 technical activation requires empty `registered`/`waiting` at SPN4 only. Other branches keep current operational behavior. Canonical every-RME-branch AP-7 remains for any non-SPN4 activation. Publication or merge alone does not make this row effective. This row does not activate consent | Dry-run output |
 | AP-8 | R6-D status stated as-is in the activation record (before R6-D the database guard is a bug guard, not protection against a compromised runtime) | Statement |
 | AP-9 | Preflight P-1…P-3 and C-1…C-4 PASS (§2) | Output |
 | AP-10 | A separate explicit owner activation decision, with the time window | Sprint record |

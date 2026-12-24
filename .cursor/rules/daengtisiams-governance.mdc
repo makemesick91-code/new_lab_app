@@ -8,6 +8,8 @@ alwaysApply: true
 
 Canonical policy: `docs/governance/owner-only-digital-approval-and-simplified-governance-policy.md` (rule 255).
 Numbered mirror: `.cursor/rules/255-owner-only-digital-approval.mdc`.
+Sunu Lean P0 overlay (NOT EFFECTIVE until a later Owner exact-hash effectiveness decision):
+`docs/governance/sunu-lean-p0-execution-overlay.md`.
 Do not create a second governance system for a different AI tool.
 
 ## Source-first

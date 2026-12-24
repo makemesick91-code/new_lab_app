@@ -167,6 +167,8 @@ before activation for real patients (§0); it is not a technical-activation prec
 gate test and does not require a clinic roster pack, CA-6 form, or K1–K10 sheets.
 **LOCAL UNPUBLISHED successor — NOT EFFECTIVE.** After dedicated publication, required CI, independent review, implementation, and a later exact-SHA Owner merge approval, SPN4 activation requires an empty queue at SPN4 only, as specified in §4A.
 
+**Sunu Lean P0 overlay — NOT EFFECTIVE.** Overlay: `docs/governance/sunu-lean-p0-execution-overlay.md`. Until this overlay is published, independently reviewed, merged, **and** declared effective by a later Owner exact-hash decision, canonical AP-7 / §5 remains empty `registered`/`waiting` at every RME branch. After effectiveness, SPN4 technical activation requires empty `registered`/`waiting` at SPN4 only. Canonical every-RME-branch AP-7 remains for any non-SPN4 activation. Publication or merge alone does not make this overlay effective. Fail-closed consent, SUSPENDED after first activation, and the ban on returning to INACTIVE remain. This note does not authorize production activation.
+
 Historical visits (NULL link) are **never backfilled**, never altered, and never displayed as consent-compliant.
 
 ## 4A. Unpublished Sunu branch-scoped successor (NOT EFFECTIVE)
