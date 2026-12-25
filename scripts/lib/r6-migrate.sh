@@ -80,7 +80,7 @@ dms_r6_lock_constants() {
     _dms_r6_shared_accounts _dms_r6_split_sql _dms_r6_identity_sql _dms_r6_session_sql \
     _dms_r6_runtime_role_sql _dms_r6_session_identity_expected _dms_r6_session_identity_agrees \
     _dms_r6_cached_db_url_php _dms_r6_cached_db_url_state _dms_r6_db_url_guard _dms_r6_effective_url_check \
-    _dms_r6_db_url_line_ere
+    _dms_r6_db_url_line_ere _dms_r6_psql_version_check
 }
 
 # _dms_r6_trusted_ancestry <allowed owner uids (space list)> <directory>
@@ -455,11 +455,33 @@ from pg_catalog.pg_control_system() s
 SQL
 }
 
+# _dms_r6_psql_version_check <first line of `psql --version`>
+# The preflight and the rollback guard need psql from PostgreSQL 16, at 16.15
+# or later (rule 235 owner floor; A26 item 5). Another major, an older minor
+# or an unreadable answer fails closed. Same grammar as the drill's
+# dms_restore_psql_version_check.
+_dms_r6_psql_version_check() {
+  local line="${1:-}" major minor
+  if [[ "$line" =~ ^psql\ \(PostgreSQL\)\ ([0-9]{1,4})\.([0-9]{1,4})([^0-9.]|$) ]]; then
+    major="${BASH_REMATCH[1]}"; minor="${BASH_REMATCH[2]}"
+  else
+    _dms_r6_err "cannot verify the pinned PostgreSQL client version"
+    return 1
+  fi
+  if [ "$major" != 16 ] || (( 10#$minor < 15 )); then
+    _dms_r6_err "the pinned PostgreSQL client is ${major}.${minor}; PostgreSQL 16 at 16.15 or later is required — NOT GO"
+    return 1
+  fi
+  return 0
+}
+
 # _dms_r6_psql: prints the pinned psql (a regular, executable, non-symlink file
 # owned by root, not group- or other-writable, in a trusted directory chain), or
-# fails. Rule 235: the client is never found through PATH.
+# fails. Rule 235: the client is never found through PATH. Before the path is
+# returned, the binary is asked its version and must answer PostgreSQL 16 at
+# 16.15 or later; the path is recorded on stderr (A26 item 5).
 _dms_r6_psql() {
-  local dir bin meta trusted
+  local dir bin meta trusted ver
   dir="$(_dms_r6_pg_bindir)"
   bin="${dir}/psql"
   trusted="0 $(_dms_r6_trusted_uid)"
@@ -472,6 +494,9 @@ _dms_r6_psql() {
     _dms_r6_err "the pinned PostgreSQL client can be replaced by another account"
     return 1
   fi
+  ver="$("$bin" --version 2>/dev/null | head -n 1)" || ver=""
+  _dms_r6_psql_version_check "$ver" || return 1
+  _dms_r6_err "pinned psql path ${bin}"
   printf '%s\n' "$bin"
 }
 
