@@ -2293,7 +2293,7 @@ it('compares the runtime role in SQL on the real preflight probe: only the runti
             'the runtime login, acting as another role' => 'SET SESSION AUTHORIZATION '.$quote($runtime)."; SET ROLE {$other};",
             'the runtime login, acting as itself' => 'SET SESSION AUTHORIZATION '.$quote($runtime).';',
         };
-        file_put_contents($dir.'/bin/psql', "#!/bin/bash\n{ printf '%s\\n' ".escapeshellarg($prelude)."; cat; } | /usr/lib/postgresql/16/bin/psql \"\$@\"\n");
+        file_put_contents($dir.'/bin/psql', "#!/bin/bash\nif [ \"\$1\" = --version ]; then exec /usr/lib/postgresql/16/bin/psql --version; fi\n{ printf '%s\\n' ".escapeshellarg($prelude)."; cat; } | /usr/lib/postgresql/16/bin/psql \"\$@\"\n");
         chmod($dir.'/bin/psql', 0755);
         file_put_contents($dir.'/.env', 'DB_HOST='.fgdpEnv('SOCKET_DIR')."\nDB_PORT=".fgdpEnv('PORT')."\nDB_DATABASE=".fgdpEnv('DATABASE')."\nDB_USERNAME=".fgdpEnv('SUPERUSER')."\nDB_PASSWORD=\n");
         chmod($dir.'/.env', 0640);

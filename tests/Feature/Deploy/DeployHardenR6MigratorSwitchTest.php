@@ -663,13 +663,15 @@ it('refuses before migrating when the switch disagrees with the database (OD-R6-
  * with $identity and anything else with $answer (exit $exit); and an environment
  * file in $envDir (default $dir) with the runtime's synthetic database identity.
  */
-function r6mPsql(string $dir, string $answer, int $exit = 0, ?string $envDir = null, string $identity = '7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', string $sessions = '0', string $role = 'true', string $envExtra = ''): string
+function r6mPsql(string $dir, string $answer, int $exit = 0, ?string $envDir = null, string $identity = '7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', string $sessions = '0', string $role = 'true', string $envExtra = '', string $version = 'psql (PostgreSQL) 16.15'): string
 {
     // Returned: the pinned client directory (DMS_R6_PG_BINDIR); the client is never found through PATH (rule 235).
     @mkdir($dir.'/bin', 0700);
     // The SQL arrives on stdin (never on the command line): the fake answers by what it reads.
+    // --version is answered first: A26 item 5 checks the client before any query, and cat would otherwise wait.
     file_put_contents($dir.'/bin/psql', implode("\n", [
         '#!/bin/sh',
+        'if [ "$1" = "--version" ]; then printf \'%s\\n\' '.escapeshellarg($version).'; exit 0; fi',
         'env > '.escapeshellarg($dir.'/psql-env.log'),
         'printf \'%s\\n\' "$@" > '.escapeshellarg($dir.'/psql-argv.log'),
         'sql="$(cat)"',
@@ -721,6 +723,41 @@ it('probes the split state read-only before the first mutation without applicati
     'switch on, not split yet' => ['1', '0', 0, 'not split yet'],
     'mixed ownership' => ['0', 'unknown', 0, 'cannot be determined'],
     'psql fails' => ['0', '0', 2, 'cannot be determined'],
+]);
+
+it('checks the pinned psql is PostgreSQL 16 at 16.15 or later before use, and records its path (A26 item 5)', function (string $version, bool $pass) {
+    $dir = r6mTmp();
+    $log = $dir.'/calls.log';
+    $path = r6mPsql($dir, '0', 0, null, '7712|r6m_app_db|1700000000|r6m_app_login|r6m_app_login', '0', 'true', '', $version);
+    [$code, $out] = r6mRun(r6mStubs($log)."\n".r6mSwitchOn('0')."\ndms_r6_preflight rt rtgroup '' ''", ['DMS_R6_PG_BINDIR' => $path], $dir);
+
+    if ($pass) {
+        expect($code)->toBe(0, $out)->and($out)->toContain('pinned psql path '.$path.'/psql')
+            ->and($out)->toContain('the database state agrees');
+    } else {
+        expect($code)->toBe(1, $out)
+            ->and($out)->toContain($version === 'not a version' ? 'cannot verify the pinned PostgreSQL client version' : '16.15 or later')
+            ->and(is_file($dir.'/psql-sql.log'))->toBeFalse();
+    }
+})->with([
+    '16.15' => ['psql (PostgreSQL) 16.15', true],
+    '16.16 Ubuntu' => ['psql (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)', true],
+    '16.14' => ['psql (PostgreSQL) 16.14', false],
+    '15.20' => ['psql (PostgreSQL) 15.20', false],
+    'unreadable' => ['not a version', false],
+]);
+
+it('reads the pinned psql version strictly (A26 item 5)', function (string $line, int $exit) {
+    [$code] = r6mRun('_dms_r6_psql_version_check '.escapeshellarg($line));
+    expect($code)->toBe($exit);
+})->with([
+    ['psql (PostgreSQL) 16.15', 0],
+    ['psql (PostgreSQL) 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)', 0],
+    ['psql (PostgreSQL) 16.16', 0],
+    ['psql (PostgreSQL) 16.14', 1],
+    ['psql (PostgreSQL) 15.20', 1],
+    ['psql (PostgreSQL) 17.6', 1],
+    ['', 1],
 ]);
 
 it('runs the PostgreSQL client only from the pinned directory, never through PATH (rule 235)', function (string $case) {
