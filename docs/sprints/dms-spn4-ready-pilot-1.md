@@ -327,6 +327,9 @@ OD-1 (approval of charter v4 and of this final text) was decided by the owner on
   *Superseded for later releases (2026-12-26, §9.3):* after `dms-spn4-ready-pilot-1-r2-go` was created
   on `81f22103`, a later runtime release of this OPEN sprint uses the prepared `go_tag`
   `dms-spn4-ready-pilot-1-r3-go`. Existing tags are never moved, recreated or deleted.
+  *Superseded for later releases (2026-12-26, §9.4):* after `dms-spn4-ready-pilot-1-r3-go` was created
+  on `3735dcd7`, a later runtime release of this OPEN sprint uses the Owner-named `go_tag`
+  `dms-spn4-ready-pilot-1-r4-go`. Existing tags are never moved, recreated or deleted.
 
 ### 9.1 Manifest switch for the first SPN4 runtime release (proposed 2026-11-23)
 
@@ -341,6 +344,8 @@ merged SPN4 runtime changes must therefore be a commit whose `current.yml` decla
 commit declares `dms-spn4-ready-pilot-1-r2-go`.
 *Superseded for later releases (2026-12-26, §9.3):* after `dms-spn4-ready-pilot-1-r2-go` exists, a later
 release commit declares `dms-spn4-ready-pilot-1-r3-go`.
+*Superseded for later releases (2026-12-26, §9.4):* after `dms-spn4-ready-pilot-1-r3-go` exists, a later
+release commit declares `dms-spn4-ready-pilot-1-r4-go`.
 
 **What the switch does:**
 - `.sprint/current.yml` becomes the SPN4 manifest, with `runtime_change: true` and `deploy_required: true`. Every
@@ -389,6 +394,22 @@ remains a separate act. This section does not itself name the tag.
   Historical annotated tag `dms-spn4-ready-pilot-1-go` remains on `ddb990dd`. CG-16 forbids moving,
   recreating or deleting either tag.
 - A later release commit of this sprint must declare `go_tag: dms-spn4-ready-pilot-1-r3-go` in
+  `.sprint/current.yml`. The release guard, signing helper and `scripts/sprint-release.sh` read that
+  declared name. `scripts/sprint-release.sh` refuses to create a tag that already exists.
+- This remains a single-sprint deploy. No multi-sprint CG-16 exception is used.
+- Naming the string, changing the manifest, publication, merge, D8, signature, deploy and tag
+  creation remain separate Owner acts. This section creates no tag.
+
+### 9.4 Successor GO tag after `dms-spn4-ready-pilot-1-r3-go` exists (2026-12-26)
+
+Owner approval `ODAS-SUNU-A12-CORRECTIVE-RELEASE-LINEAGE-20261226` at 2026-12-26 18:56 WITA names
+`dms-spn4-ready-pilot-1-r4-go` as the successor GO-tag string.
+
+- Annotated tag `dms-spn4-ready-pilot-1-r3-go` remains on `3735dcd7d42b651e4abe068b4ebdd183cfd5af3e`.
+  Annotated tag `dms-spn4-ready-pilot-1-r2-go` remains on `81f22103d105e8886040302804456ba3998247bf`.
+  Historical annotated tag `dms-spn4-ready-pilot-1-go` remains on `ddb990dd`. CG-16 forbids moving,
+  recreating or deleting any of those tags.
+- A later release commit of this sprint must declare `go_tag: dms-spn4-ready-pilot-1-r4-go` in
   `.sprint/current.yml`. The release guard, signing helper and `scripts/sprint-release.sh` read that
   declared name. `scripts/sprint-release.sh` refuses to create a tag that already exists.
 - This remains a single-sprint deploy. No multi-sprint CG-16 exception is used.
@@ -1178,7 +1199,7 @@ plan is historical.
 | REM-2 and R2-6 (§13.2) | **MERGED, NOT DEPLOYED** (#690, `295b3d5e`) |
 | REM-1 (§13.3) | **MERGED, NOT DEPLOYED** (#696, `d628e0cb`; governance amendment #692, `13cc32e5`). CI run `45131035559`: the five suites now selected passed in the critical gate. The Full Suite is DEFERRED by the active policy, not passed. REM-1 is **not** recorded as released until release-1 is deployed and verified and its closure evidence is recorded (§13.12) |
 | Release-1 `dms-spn4-runtime-r1-20261123` (§13.12) | Approved as an interim runtime release, **no GO tag**; pending formal release authorisation. Not dispatched, not signed, not deployed. **Superseded on 2026-11-24 by §13.13: released and closed** |
-| SPN4 sprint | **OPEN**. No sprint GO is declared; `go_tag: dms-spn4-ready-pilot-1-go` stays declared for the final closure. *Superseded 2026-12-24 (§9.2):* historical tag `dms-spn4-ready-pilot-1-go` now exists on `ddb990dd`; later releases declare `dms-spn4-ready-pilot-1-r2-go`. *Superseded 2026-12-26 (§9.3):* tag `dms-spn4-ready-pilot-1-r2-go` now exists on `81f22103`; later releases declare `dms-spn4-ready-pilot-1-r3-go` |
+| SPN4 sprint | **OPEN**. No sprint GO is declared; `go_tag: dms-spn4-ready-pilot-1-go` stays declared for the final closure. *Superseded 2026-12-24 (§9.2):* historical tag `dms-spn4-ready-pilot-1-go` now exists on `ddb990dd`; later releases declare `dms-spn4-ready-pilot-1-r2-go`. *Superseded 2026-12-26 (§9.3):* tag `dms-spn4-ready-pilot-1-r2-go` now exists on `81f22103`; later releases declare `dms-spn4-ready-pilot-1-r3-go`. *Superseded 2026-12-26 (§9.4):* tag `dms-spn4-ready-pilot-1-r3-go` now exists on `3735dcd7`; later releases declare `dms-spn4-ready-pilot-1-r4-go` |
 | R6-01 | REMEDIATION OPEN |
 | G5 | PATH B SELECTED, OD-5 PENDING |
 | R6-D | NOT AUTHORIZED |

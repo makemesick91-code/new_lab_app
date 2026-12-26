@@ -263,6 +263,17 @@ if ! dms_privsep_cache_acl_preflight "$RUNTIME_USER"; then
   exit 2
 fi
 
+# R6-B4 (IAR-A12): refuse a target that predates R6-B4 while the switch is on
+# or the database is not unsplit, before the rollback's first mutation
+# (dms_privsep_prepare). The probe is read-only and uses no application code.
+# shellcheck source=lib/r6-migrate.sh
+source "${DEPLOY_TOOLS_DIR}/scripts/lib/r6-migrate.sh"
+dms_r6_lock_constants
+if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$APP_DIR" dms_r6_rollback_guard "$ROLLBACK_TARGET_SHA" "$RUNTIME_USER"; then
+  echo "FATAL: the R6 rollback guard refused target ${ROLLBACK_TARGET_SHA} — nothing was backed up or checked out — NOT GO" >&2
+  exit 2
+fi
+
 echo "== Privilege separation preflight (rule 233) =="
 dms_privsep_prepare 0 0 "$RUNTIME_USER" "$RUNTIME_GROUP"
 
@@ -288,19 +299,6 @@ git status -sb
 # between the hand-over and here.
 if ! git merge-base --is-ancestor "$ROLLBACK_TARGET_SHA" "$CURRENT_HEAD"; then
   echo "FATAL: rollback target ${ROLLBACK_TARGET_SHA} is not an ancestor of the running checkout ${CURRENT_HEAD} — nothing was backed up or checked out — NOT GO" >&2
-  exit 2
-fi
-
-# R6-B4 (IAR-A12): while the database role split is active (the host switch
-# DMS_R6_MIGRATOR=1, or the database not unsplit by the read-only probe of the
-# current release), a target that predates R6-B4 is refused before anything is
-# backed up or checked out: its deploy would migrate as the runtime user, which can
-# no longer create anything. Unsplit with the switch off, this changes nothing.
-# shellcheck source=lib/r6-migrate.sh
-source "${DEPLOY_TOOLS_DIR}/scripts/lib/r6-migrate.sh"
-dms_r6_lock_constants
-if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$APP_DIR" dms_r6_rollback_guard "$ROLLBACK_TARGET_SHA" "$RUNTIME_USER"; then
-  echo "FATAL: the R6 rollback guard refused target ${ROLLBACK_TARGET_SHA} — nothing was backed up or checked out — NOT GO" >&2
   exit 2
 fi
 

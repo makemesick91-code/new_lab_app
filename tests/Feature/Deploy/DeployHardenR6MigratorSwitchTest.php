@@ -924,7 +924,7 @@ it('wires the preflight before the first mutation, the switch into the migrate s
         ->and(strpos($rollback, 'source ./.env'))->toBeLessThan(strrpos($rollback, '_dms_r6_switch_value_read "$(_dms_r6_trusted_uid)"'))
         ->and(strrpos($rollback, '_dms_r6_switch_value_read "$(_dms_r6_trusted_uid)"'))->toBeLessThan(strrpos($rollback, 'scripts/verify-runtime-isolation.sh'))
         ->and($rollback)->toContain('dms_r6_rollback_guard "$ROLLBACK_TARGET_SHA" "$RUNTIME_USER"')
-        ->and(strpos($rollback, 'dms_privsep_assert_trusted_file'))->toBeLessThan(strpos($rollback, 'dms_r6_rollback_guard "$ROLLBACK_TARGET_SHA"'))
+        ->and(strpos($rollback, 'dms_r6_rollback_guard "$ROLLBACK_TARGET_SHA"'))->toBeLessThan(strpos($rollback, 'dms_privsep_prepare 0 0 "$RUNTIME_USER" "$RUNTIME_GROUP"'))
         ->and(strpos($rollback, 'dms_r6_rollback_guard'))->toBeLessThan(strpos($rollback, 'TARGET_BACKUP_CONFIG='))
         ->and($rollback)->toContain('--additional-forbidden-users')
         // The library is part of the deployment closure, and keeps no fixed value in a variable.
@@ -933,6 +933,22 @@ it('wires the preflight before the first mutation, the switch into the migrate s
         ->and($lib)->toContain('chown -h --')
         // The host preflight requires the tools the R6-B4 steps call.
         ->and((string) file_get_contents(base_path('scripts/lib/production-host-preflight.sh')))->toContain('pg_dump psql runuser');
+});
+
+it('runs the R6 rollback guard before dms_privsep_prepare, the rollback first mutation (A12 item 1)', function () {
+    $rollback = (string) file_get_contents(base_path('scripts/rollback-vps.sh'));
+    $guard = strpos($rollback, 'dms_r6_rollback_guard "$ROLLBACK_TARGET_SHA" "$RUNTIME_USER"');
+    $prepare = strpos($rollback, 'dms_privsep_prepare 0 0 "$RUNTIME_USER" "$RUNTIME_GROUP"');
+    $backup = strpos($rollback, 'echo "== Backup DB before rollback =="');
+    $checkout = strpos($rollback, 'git checkout "$ROLLBACK_TARGET_SHA"');
+
+    expect($guard)->not->toBeFalse()
+        ->and($prepare)->not->toBeFalse()
+        ->and($backup)->not->toBeFalse()
+        ->and($checkout)->not->toBeFalse()
+        ->and($guard)->toBeLessThan($prepare)
+        ->and($guard)->toBeLessThan($backup)
+        ->and($guard)->toBeLessThan($checkout);
 });
 
 it('runs every isolation-gate hop through the real runuser with an empty environment (round 2, N2)', function () {
