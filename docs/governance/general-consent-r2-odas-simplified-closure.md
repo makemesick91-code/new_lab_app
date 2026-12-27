@@ -24,7 +24,7 @@ AP2 Owner approval, if still required, is a Pilot GO / real-patient readiness ac
 Real-patient processing and Pilot GO still require the emergency SOP effective, SIM221, K1–K10, R6-C2, Gate A,
 Path B, G12/G13, and a separate Owner Pilot GO decision.
 
-**Sunu Lean P0 overlay — NOT EFFECTIVE.** Overlay: `docs/governance/sunu-lean-p0-execution-overlay.md`. Until this overlay is published, independently reviewed, merged, **and** declared effective by a later Owner exact-hash decision, canonical AP-7 remains empty `registered`/`waiting` at every RME branch. After effectiveness, SPN4 technical activation requires empty `registered`/`waiting` at SPN4 only. Publication or merge alone does not make this overlay effective. Rule 236, Rule 252 fail-closed, AP-3, AP-11, AP-2, R6-C2 before Pilot GO, CG-16, and CG-22 remain. This note is not activation and not Pilot GO.
+**Rule 256.** After Rule 256 is EFFECTIVE, General Consent R2 follows `docs/governance/simple-development-continuous-deployment-policy.md`. Rule 252 fail-closed consent, wording identity, UAT/SIM221/AP2 evidence, activation, and Pilot GO remain. Unperformed items stay NOT RUN. This note is not activation and not Pilot GO. The Sunu Lean P0 overlay remains a historical NOT EFFECTIVE instrument; Rule 256 supersedes its conflicting routine administrative gates.
 
 ## Recorded Owner decision (ODAS-255-CONSENT-R2-20261220)
 

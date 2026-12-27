@@ -6,6 +6,8 @@ alwaysApply: false
 
 # Direct signed release approval — approval contract 3 (rule 236)
 
+**Rule 256:** for a routine release on a host that accepts approval contract 5, standing Owner authorization plus required CI GREEN on the exact SHA replaces the per-release Owner signature. Contract 3 remains for exceptional releases. Exact-SHA binding and host CI verification stay mandatory.
+
 **Status:** ACTIVE on a host once `DMS_PRODUCTION_RELEASE_APPROVAL_CONTRACTS` lists `3` there AND the operator
 entrypoint carries `submit-approval` (re-provisioned). **Biznet `DaengtisiaMS`: ACTIVE since 2026-11-16** (deploy
 `20261116-080258`, operator re-provisioned by the owner, proven by a withdrawn test approval; GO

@@ -1,6 +1,6 @@
 # Sunu Lean P0 execution overlay (Rule 255)
 
-**Status:** PUBLISHED CANDIDATE — **NOT EFFECTIVE**. Pending a later Owner exact-hash effectiveness decision.  
+**Status:** HISTORICAL CANDIDATE — **NOT EFFECTIVE** as a separate instrument. Rule 256 supersedes conflicting routine administrative gates after Rule 256 is EFFECTIVE. Incomplete Sunu evidence stays incomplete.
 **Scope:** Sunu-only overlay on existing Rule 255 / Production First / successor effectiveness.  
 **Rule number:** none. This is not a new sprint and not a new numbered rule.  
 **Proposal:** Lean Production Execution Policy minimum P0 amendment (P0-1 through P0-16).  

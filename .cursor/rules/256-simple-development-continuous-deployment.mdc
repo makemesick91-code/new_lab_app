@@ -1,0 +1,23 @@
+---
+description: SIMPLE DEVELOPMENT AND CONTINUOUS DEPLOYMENT (rule 256) — default workflow Owner request → implement → test → CI GREEN → merge → automatic production deploy → automated verification. Standing Owner authorization for routine merge and deploy when CI is genuinely GREEN. Exceptional authorization remains for destructive, irreversible, activation, Pilot GO, and R6-D production mutation. Canonical document governs if this mirror differs.
+globs:
+alwaysApply: true
+---
+
+# Simple development and continuous deployment (rule 256)
+
+Canonical document: `docs/governance/simple-development-continuous-deployment-policy.md`.
+Supersession matrix: `docs/governance/rule-256-supersession-matrix.md`.
+Owner directive record: `docs/governance/sdcd-256-owner-directive-20261227.md`.
+Always-loaded pointer: CLAUDE.md CG-25. Agent umbrella: `.cursor/rules/daengtisiams-governance.mdc`.
+
+1. **Default workflow.** Owner request → implement → test and fix → CI GREEN → merge → automatic production deployment of a runtime change → automated production verification.
+2. **Standing authorization.** Routine commit, push, PR, CI dispatch, merge, and routine production deploy are authorized when required CI on the exact SHA is genuinely GREEN. Do not request a new Owner approval for standing-scope acts.
+3. **CI truth.** Skipped is not passed. Docs-only skip of critical tests is not release evidence. Never weaken a gate to obtain GREEN.
+4. **Deploy locus.** Production deploys run on the production host through `scripts/deploy-vps-runner.sh`. GitHub Actions must not deploy. Backup, health, fail-closed refusal, and code rollback stay inside the runner.
+5. **Contract 5.** After the host accepts approval contract 5, a routine release needs no per-release Owner signature. The host still verifies exact SHA and required CI. Contracts 2 and 3 remain for exceptional or transitional releases.
+6. **Exceptional authorization.** Separate Owner decision for destructive or irreversible database operations, R6-D production mutation, consent activation, Pilot GO, real-patient processing, and first deploy on a new host.
+7. **Never remove.** Patient/guardian signatures; PTM countersignature; BranchContext; RBAC; ledger; billing integrity; rules 221, 245, 252; exact-SHA; backup; fail-closed consent.
+8. **Supersession.** Conflicting ODAS, Lean P0, Production First, R6-C/R6-D administrative gates, per-release routine signing, and blocking independent-review ceremonies are superseded as classified in the matrix. Preserve history. Do not mark incomplete work PASS.
+9. **Consent R2 and Sunu.** After effectiveness, follow this workflow. Activation and Pilot GO remain exceptional. Unperformed UAT/SIM221/AP2 stays NOT RUN.
+10. **Effectiveness.** EFFECTIVE upon merge of the published SHA after required CI GREEN. No second exact-hash ceremony.

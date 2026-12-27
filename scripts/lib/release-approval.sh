@@ -95,6 +95,9 @@ DMS_RELEASE_APPROVAL_KEYS="DMS_APPROVAL_CONTRACT DMS_APPROVAL_RELEASE_ID DMS_APP
 # falls back. Contract 3 is accepted only where the authority lists it in
 # DMS_PRODUCTION_RELEASE_APPROVAL_CONTRACTS.
 DMS_RELEASE_APPROVAL_DIRECT_CONTRACT=3
+# CONTRACT 5 (rule 256): standing Owner authorization. The host verifies the
+# exact SHA and required CI GREEN; no per-release Owner signature.
+DMS_RELEASE_APPROVAL_STANDING_CONTRACT=5
 DMS_RELEASE_APPROVAL_DIRECT_SCOPE="production-deploy"
 DMS_RELEASE_APPROVAL_DIRECT_KEYS="DMS_APPROVAL_CONTRACT DMS_APPROVAL_ID DMS_APPROVAL_RELEASE_ID DMS_APPROVAL_SCOPE DMS_APPROVAL_REPOSITORY DMS_APPROVAL_HOST DMS_APPROVAL_HOST_KEY_SHA256 DMS_APPROVAL_BASE_BRANCH DMS_APPROVAL_TARGET_SHA DMS_APPROVAL_TARGET_TREE DMS_APPROVAL_GO_TAG DMS_APPROVAL_APPROVED_BY DMS_APPROVAL_APPROVED_AT DMS_APPROVAL_NOT_AFTER"
 # A submitted bundle: the record followed by its armored signature.
@@ -239,7 +242,7 @@ dms_release_approval_verify_inner() {
   local tip path blob size content line key value object_type tree changed head
   local approved_epoch not_after_epoch manifest_tag evidence_blob local_branch
   local sig_path sig_blob sig_text verdict signer_key
-  local approval_contracts select_rc=0 direct_dir="" direct_id="" id_state
+  local approval_contracts select_rc=0 direct_dir="" direct_id="" id_state standing=0
   local -A record=()
 
   DMS_RELEASE_APPROVED_SHA=""
@@ -311,8 +314,13 @@ dms_release_approval_verify_inner() {
       direct_id="$DMS_RELEASE_APPROVAL_SELECTED_ID"
       ;;
     1)
-      dms_release_approval_in_words 2 "$approval_contracts" \
-        || { dms_release_approval_deny "release ${release_id} has no stored approval, and this host accepts approval contracts '${approval_contracts}' only (DMS_PRODUCTION_RELEASE_APPROVAL_CONTRACTS)"; return; }
+      if dms_release_approval_in_words "$DMS_RELEASE_APPROVAL_STANDING_CONTRACT" "$approval_contracts"; then
+        standing=1
+        echo "Standing authorization: contract 5 (rule 256) — required CI GREEN on the exact SHA; no per-release signature"
+      else
+        dms_release_approval_in_words 2 "$approval_contracts" \
+          || { dms_release_approval_deny "release ${release_id} has no stored approval, and this host accepts approval contracts '${approval_contracts}' only (DMS_PRODUCTION_RELEASE_APPROVAL_CONTRACTS)"; return; }
+      fi
       ;;
     *)
       return "$select_rc"
@@ -365,6 +373,16 @@ dms_release_approval_verify_inner() {
     path="${direct_dir}/${direct_id}.approval"
     blob=""
     sig_blob=""
+  elif [ "$standing" = 1 ]; then
+    dms_release_approval_standing_record "$approved_sha" || return
+    record[DMS_APPROVAL_APPROVED_BY]="standing-owner-authorization"
+    record[DMS_APPROVAL_APPROVED_AT]="standing"
+    record[DMS_APPROVAL_NOT_AFTER]="standing"
+    record[DMS_APPROVAL_GO_TAG]="$DMS_RELEASE_APPROVAL_STANDING_GO_TAG"
+    signer_key="standing"
+    path="standing-ci-green"
+    blob=""
+    sig_blob=""
   else
     dms_release_approval_git_record || return
   fi
@@ -413,8 +431,10 @@ dms_release_approval_verify_inner() {
     [ "$id_state" = "unspent" ] \
       || { dms_release_approval_deny "approval ${direct_id} was already used: ${id_state} — an approval deploys once"; return; }
     echo "PASS: approval ${direct_id} is unspent on this host"
+  fi
 
-    # ── 12. Required CI of the exact commit (contract 3) ─────────────────────
+  if [ -n "$direct_id" ] || [ "$standing" = 1 ]; then
+    # ── 12. Required CI of the exact commit (contracts 3 and 5) ──────────────
     # Asked of GitHub by the host itself, from the authority's repository,
     # branch, workflow, job names and accepted run events (push, and since
     # CI-CD-PR-ONLY-POLICY-1 phase B a manual dispatch on the base branch at the
@@ -444,6 +464,10 @@ dms_release_approval_verify_inner() {
     DMS_RELEASE_APPROVAL_STORE_PATH="$direct_dir"
     DMS_RELEASE_APPROVAL_VERIFIED_CI_RUN_ID="$DMS_RELEASE_APPROVAL_CI_RUN_ID"
     echo "PASS: contract 3 approval ${direct_id} (record sha256 ${DMS_RELEASE_APPROVAL_RECORD_SHA256}, signature sha256 ${DMS_RELEASE_APPROVAL_SIGNATURE_SHA256}); GO tag ${record[DMS_APPROVAL_GO_TAG]}"
+  elif [ "$standing" = 1 ]; then
+    DMS_RELEASE_APPROVAL_VERIFIED_CONTRACT="$DMS_RELEASE_APPROVAL_STANDING_CONTRACT"
+    DMS_RELEASE_APPROVAL_VERIFIED_CI_RUN_ID="$DMS_RELEASE_APPROVAL_CI_RUN_ID"
+    echo "PASS: contract 5 standing authorization; required CI run ${DMS_RELEASE_APPROVAL_CI_RUN_ID}; GO tag ${record[DMS_APPROVAL_GO_TAG]}"
   else
     DMS_RELEASE_APPROVAL_VERIFIED_CONTRACT="$DMS_RELEASE_APPROVAL_CONTRACT"
     echo "PASS: evidence ${record[DMS_APPROVAL_EVIDENCE]}; GO tag ${record[DMS_APPROVAL_GO_TAG]}"
@@ -589,6 +613,21 @@ dms_release_approval_git_record() {
   return 0
 }
 
+dms_release_approval_standing_record() {
+  # dms_release_approval_standing_record <approved_sha>
+  # Contract 5: bind the GO tag from the approved commit's own manifest.
+  local approved_sha="$1" manifest tag
+  DMS_RELEASE_APPROVAL_STANDING_GO_TAG=""
+  manifest="$(dms_release_approval_git show "${approved_sha}:.sprint/current.yml" 2>/dev/null)" \
+    || { dms_release_approval_deny "contract 5: the approved commit has no .sprint/current.yml"; return; }
+  tag="$(printf '%s\n' "$manifest" | sed -n 's/^go_tag:[[:space:]]*//p' | head -n 1)"
+  [[ "$tag" =~ ^[a-z0-9][a-z0-9.-]{0,78}-go$ ]] \
+    || { dms_release_approval_deny "contract 5: the approved commit declares no valid go_tag"; return; }
+  DMS_RELEASE_APPROVAL_STANDING_GO_TAG="$tag"
+  echo "PASS: contract 5 binds GO tag ${tag} from ${approved_sha}"
+  return 0
+}
+
 dms_release_approval_in_words() {
   local needle="$1" item
   # shellcheck disable=SC2086
@@ -696,8 +735,8 @@ dms_release_approval_contracts() {
   [ -n "$value" ] || value="$DMS_RELEASE_APPROVAL_CONTRACT"
   for word in $value; do
     case "$word" in
-      "$DMS_RELEASE_APPROVAL_CONTRACT"|"$DMS_RELEASE_APPROVAL_DIRECT_CONTRACT") ;;
-      *) echo "the authority's DMS_PRODUCTION_RELEASE_APPROVAL_CONTRACTS '${value}' is not a list of approval contracts (2, 3)"; return 1 ;;
+      "$DMS_RELEASE_APPROVAL_CONTRACT"|"$DMS_RELEASE_APPROVAL_DIRECT_CONTRACT"|"$DMS_RELEASE_APPROVAL_STANDING_CONTRACT") ;;
+      *) echo "the authority's DMS_PRODUCTION_RELEASE_APPROVAL_CONTRACTS '${value}' is not a list of approval contracts (2, 3, 5)"; return 1 ;;
     esac
   done
   printf '%s' "$value"

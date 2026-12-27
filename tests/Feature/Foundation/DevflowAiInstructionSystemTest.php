@@ -155,7 +155,7 @@ function aiCriticalGlobalRules(): array
         'CG-22' => ['owner decision'],
         'CG-23' => ['limit-saver', 'graphify query', 'graphify update .'],
         'CG-24' => ['docs/sprints/', '.cursor/rules/', 'DevflowAiInstructionSystemTest', 'the environment file', '-- never'],
-        'CG-25' => ['rule 255', 'digital', 'co-signatures', 'patient', '221'],
+        'CG-25' => ['rule 256', 'rule 255', 'digital', 'co-signatures', 'patient', '221', 'CI GREEN'],
     ];
 }
 
@@ -483,4 +483,32 @@ it('keeps the knowledge-base entry points the instructions depend on', function 
     expect($writer)->toContain('docs/sprints/')
         ->and($writer)->toContain('Never append sprint records to CLAUDE.md')
         ->and($writer)->toContain('Never edit `docs/sprints/claude-md-archive/`');
+});
+
+it('keeps the Rule 256 simple development contract on the always-on instruction gate', function () {
+    $policy = (string) file_get_contents(base_path('docs/governance/simple-development-continuous-deployment-policy.md'));
+    $matrix = (string) file_get_contents(base_path('docs/governance/rule-256-supersession-matrix.md'));
+    $rule = (string) file_get_contents(base_path('.cursor/rules/256-simple-development-continuous-deployment.mdc'));
+    $claude = (string) file_get_contents(base_path('CLAUDE.md'));
+    $agents = (string) file_get_contents(base_path('AGENTS.md'));
+    $umbrella = (string) file_get_contents(base_path('.cursor/rules/daengtisiams-governance.mdc'));
+    $authority = (string) file_get_contents(base_path('deploy/production-host.conf'));
+    $guard = (string) file_get_contents(base_path('scripts/lib/release-approval.sh'));
+    $deployWorkflow = (string) file_get_contents(base_path('.github/workflows/deploy-vps.yml'));
+
+    expect($policy)->toContain('SIMPLE DEVELOPMENT AND CONTINUOUS DEPLOYMENT')
+        ->and($policy)->toContain('CI GREEN')
+        ->and($policy)->toContain('Standing Owner authorization')
+        ->and($policy)->toContain('Do not mark R6-C, R6-D, A0, A1, Gate A, UAT, SIM221, AP2, activation, or Pilot GO as PASS')
+        ->and($policy)->toContain('GitHub Actions must not open a production SSH session')
+        ->and($matrix)->toContain('incomplete work is not reclassified as PASS')
+        ->and($matrix)->toContain('R6-D remains unauthorized unless separately decided')
+        ->and($rule)->toContain('alwaysApply: true')
+        ->and($claude)->toContain('rule 256')
+        ->and($agents)->toContain('rule 256')
+        ->and($umbrella)->toContain('rule 256')
+        ->and($authority)->toContain('DMS_PRODUCTION_RELEASE_APPROVAL_CONTRACTS="2 3 5"')
+        ->and($guard)->toContain('DMS_RELEASE_APPROVAL_STANDING_CONTRACT=5')
+        ->and($deployWorkflow)->toContain('Production deploy is not available from CI')
+        ->and($deployWorkflow)->toContain('exit 1');
 });
