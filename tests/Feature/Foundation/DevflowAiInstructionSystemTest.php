@@ -155,7 +155,7 @@ function aiCriticalGlobalRules(): array
         'CG-22' => ['owner decision'],
         'CG-23' => ['limit-saver', 'graphify query', 'graphify update .'],
         'CG-24' => ['docs/sprints/', '.cursor/rules/', 'DevflowAiInstructionSystemTest', 'the environment file', '-- never'],
-        'CG-25' => ['rule 255', 'digital', 'co-signatures', 'patient', '221'],
+        'CG-25' => ['rule 256', 'rule 255', 'digital', 'co-signatures', 'patient', '221', 'CI GREEN'],
     ];
 }
 

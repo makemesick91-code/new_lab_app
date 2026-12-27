@@ -402,6 +402,32 @@ dms_runner_assert_direct_fields() {
   return 0
 }
 
+dms_runner_assert_standing_log() {
+  # dms_runner_assert_standing_log <log> <approved_sha> <ci_run_id>
+  local log="$1" approved="$2" ci_run="$3" value
+  if [ "$(dms_runner_count_lines '^RELEASE APPROVAL: GO$' "$log")" -lt 1 ]; then
+    dms_runner_reject UNVERIFIED "the run's log carries no 'RELEASE APPROVAL: GO' — the deploy never proved its target was approved"
+    return 4
+  fi
+  if [ "$(dms_runner_count_lines '^DEPLOY_APPROVAL_RECORD=' "$log")" != "0" ]; then
+    dms_runner_reject MISMATCHED "the run's log names a contract-2 approval record, the record names contract 5"
+    return 4
+  fi
+  if ! value="$(dms_runner_log_single "$log" "DEPLOY_APPROVED_SHA")" || [ "$value" != "$approved" ]; then
+    dms_runner_reject MISMATCHED "the bootstrap verified DEPLOY_APPROVED_SHA=${value:-<none>}, the runner recorded ${approved}"
+    return 4
+  fi
+  if ! value="$(dms_runner_log_single "$log" "DEPLOY_APPROVAL_CONTRACT")" || [ "$value" != "5" ]; then
+    dms_runner_reject MISMATCHED "the bootstrap verified DEPLOY_APPROVAL_CONTRACT=${value:-<none>}, the runner recorded 5"
+    return 4
+  fi
+  if ! value="$(dms_runner_log_single "$log" "DEPLOY_APPROVAL_CI_RUN_ID")" || [ "$value" != "$ci_run" ]; then
+    dms_runner_reject MISMATCHED "the bootstrap verified DEPLOY_APPROVAL_CI_RUN_ID=${value:-<none>}, the runner recorded ${ci_run}"
+    return 4
+  fi
+  return 0
+}
+
 dms_runner_assert_direct_log() {
   # dms_runner_assert_direct_log <log> <approved_sha> <approval_id> <record_sha256> <signature_sha256> <signer> <ci_run_id>
   # The bootstrap, inside the lock, verified exactly the stored approval the
@@ -606,6 +632,10 @@ dms_runner_verify_run() {
       # Contract 3: a stored approval, bound by id and digests.
       dms_runner_assert_direct_fields "$authority" "$rec_release" "$rec_aid" "$rec_arecord_sha" "$rec_asig_sha" "$rec_astore" "$rec_signer" "$rec_aci_run" || return 4
       ;;
+    5)
+      [[ "$rec_aci_run" =~ ^[0-9]{1,20}$ ]] \
+        || { dms_runner_reject INCOMPLETE "the contract-5 record does not name the required CI run (approval_ci_run_id)"; return 4; }
+      ;;
     ''|2)
       rec_path="deploy/release-approvals/${rec_release}.approval"
       # Capture the groups at once: any later [[ =~ ]] (dms_runner_valid_sha)
@@ -626,7 +656,7 @@ dms_runner_verify_run() {
       fi
       ;;
     *)
-      dms_runner_reject INCOMPATIBLE "the record names approval contract '${rec_acontract}'; this verifier knows contracts 2 and 3"
+      dms_runner_reject INCOMPATIBLE "the record names approval contract '${rec_acontract}'; this verifier knows contracts 2, 3 and 5"
       return 4
       ;;
   esac
@@ -693,6 +723,9 @@ dms_runner_verify_run() {
     dms_runner_assert_direct_log "$log" "$rec_approved" "$rec_aid" "$rec_arecord_sha" "$rec_asig_sha" "$rec_signer" "$rec_aci_run" || return 4
     dms_runner_assert_direct_store "$rec_astore" "$rec_aid" "$rec_release" "$rec_approved" "$rec_arecord_sha" "$rec_asig_sha" "$app_dir" "$uid" || return 4
     echo "deploy-runner: approval contract 3, stored approval ${rec_aid} (record sha256 ${rec_arecord_sha}), required CI run ${rec_aci_run}"
+  elif [ "$rec_acontract" = "5" ]; then
+    dms_runner_assert_standing_log "$log" "$rec_approved" "$rec_aci_run" || return 4
+    echo "deploy-runner: approval contract 5, standing authorization, required CI run ${rec_aci_run}"
   else
     dms_runner_assert_approval_log "$log" "$rec_approved" "$rec_release" "$rec_path" "$app_dir" "$rec_signer" || return 4
     dms_runner_assert_approval_blob "$app_dir" "$rec_blob" "$rec_release" "$rec_approved" "$rec_tip" "$rec_path" || return 4

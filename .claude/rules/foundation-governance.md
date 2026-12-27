@@ -27,7 +27,7 @@ paths:
 
 # Enterprise foundation, governance commands & DEVFLOW — domain rules
 
-Loaded automatically when you open a file under the paths above. Global rules CG-01…CG-25 live in `CLAUDE.md` and are
+Loaded automatically when you open a file under the paths above. Global rules CG-01…CG-25 (rule 256 standing authorization) live in `CLAUDE.md` and are
 not repeated here. Authority: owner decisions > canonical `.cursor/rules/` > this file > archive; code is evidence of
 current behaviour. A mismatch is implementation drift: report it.
 

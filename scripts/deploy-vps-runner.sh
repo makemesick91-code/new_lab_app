@@ -259,6 +259,9 @@ start_detached() {
       printf 'approval_signature_sha256=%s\n' "$DMS_RELEASE_APPROVAL_SIGNATURE_SHA256"
       printf 'approval_store_path=%s\n' "$DMS_RELEASE_APPROVAL_STORE_PATH"
       printf 'approval_ci_run_id=%s\n' "$DMS_RELEASE_APPROVAL_VERIFIED_CI_RUN_ID"
+    elif [ "$DMS_RELEASE_APPROVAL_VERIFIED_CONTRACT" = "5" ]; then
+      # Rule 256: standing authorization, bound by the host-verified CI run.
+      printf 'approval_ci_run_id=%s\n' "$DMS_RELEASE_APPROVAL_VERIFIED_CI_RUN_ID"
     else
       printf 'approval_record=%s:%s\n' "$DMS_RELEASE_APPROVAL_TIP" "$DMS_RELEASE_APPROVAL_PATH"
       printf 'approval_blob=%s\n' "$DMS_RELEASE_APPROVAL_BLOB"

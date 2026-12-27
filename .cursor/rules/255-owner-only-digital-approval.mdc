@@ -1,14 +1,15 @@
 ---
-description: OWNER-ONLY DIGITAL APPROVAL AND SIMPLIFIED GOVERNANCE POLICY (ODAS), PERMANENT (owner mandate 2026-12-20) — Owner is the sole formal internal project approval authority; digital only; approval once; evidence first; minimum necessary governance. Does not remove legally required patient or clinical signatures, application RBAC, inventory/financial maker-checker, Rule 221 isolated testing, Rule 236 exact-SHA release, or Rule 252 fail-closed consent. Canonical document governs if this mirror differs.
+description: OWNER-ONLY DIGITAL APPROVAL (rule 255) — Owner remains the sole formal internal project approval authority. Conflicting administrative packets, repeated exact-hash ceremonies, and per-release routine signing are SUPERSEDED by rule 256 where they conflict. Does not remove legally required patient or clinical signatures, application RBAC, inventory/financial maker-checker, Rule 221 isolated testing, exact-SHA binding, or Rule 252 fail-closed consent.
 globs:
 alwaysApply: true
 ---
 
-# Owner-only digital approval (rule 255) — PERMANENT
+# Owner-only digital approval (rule 255) — PARTIALLY SUPERSEDED BY RULE 256
 
 Canonical document: `docs/governance/owner-only-digital-approval-and-simplified-governance-policy.md`.
 Template: `docs/governance/digital-owner-approval-template.md`.
-This rule is the durable mirror; where they differ, the document governs.
+Rule 256 (`docs/governance/simple-development-continuous-deployment-policy.md`) supersedes conflicting
+administrative gates. Owner-only digital authority remains.
 Always-loaded pointer: CLAUDE.md CG-25. Agent umbrella: `.cursor/rules/daengtisiams-governance.mdc`.
 
 1. **Sole internal approval authority.** The DaengtisiaMS Owner is the only formal internal

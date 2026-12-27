@@ -83,27 +83,29 @@ Before finalizing work:
 - Follow existing module conventions.
 
 
-## Internal project approval (rule 255 ODAS)
+## Simple development and continuous deployment (rule 256)
 
-- Canonical: `docs/governance/owner-only-digital-approval-and-simplified-governance-policy.md`.
-- The Owner is the sole formal internal project approval authority. Digital only; approval once; evidence first.
-- Do not request non-Owner administrative signatures or physical internal approvals.
-- Does not remove patient/clinical signatures, RBAC, inventory/financial maker-checker, or rules 221/236/252.
+- Canonical: `docs/governance/simple-development-continuous-deployment-policy.md`.
+- Default workflow: Owner request → implement → test → CI GREEN → merge → automatic production deploy → automated verification.
+- Standing Owner authorization covers routine merge and routine deploy when required CI on the exact SHA is genuinely GREEN.
+- Owner-only digital approval (rule 255) remains. Do not request non-Owner administrative signatures.
+- Does not remove patient/clinical signatures, RBAC, inventory/financial maker-checker, or rules 221/252.
+- Exceptional Owner authorization remains for destructive or irreversible changes, R6-D production mutation, consent activation, and Pilot GO.
 
 ## Deployment security (rule 233)
 
 - Deploy and rollback run only on the production VPS through `scripts/deploy-vps-runner.sh` (CLAUDE.md CG-15).
 - Never run application PHP (artisan, composer scripts) as root, and never chmod/chown/write a path in `storage/` or
   `bootstrap/cache` as root: use the runtime user (`.cursor/rules/233-deploy-privilege-separation.mdc`).
-- Release approvals are owner-signed and bound to the exact SHA (rules 229/231); BK-2 is manual-only (rule 232).
+- Routine releases bind the exact SHA and required CI GREEN (rules 229/256). Exceptional releases remain owner-signed (rules 231/236). BK-2 is manual-only (rule 232).
 - No account holds passwordless sudo (rule 235): deploys and read-only checks go through the deploy operator alias,
   whose key runs only the root-owned entrypoint's allowlisted actions; the administrator's sudo needs the owner's
   password (rollback, restore, provisioning). composer/npm run only as the sandboxed build identity; restores need
   trusted digest evidence (`.cursor/rules/235-deploy-least-privilege-sudo.mdc`).
-- Release approval (rule 236): where the host accepts approval contract 3, the owner signs locally
-  (`scripts/release-approval-sign.sh`, owner only) and the operator submits it (`submit-approval`); no approval-only
-  PR, commit or CI. The host re-verifies the signature, the exact SHA and the target's CI
-  (`.cursor/rules/236-direct-signed-release-approval.mdc`).
+- Release approval: where the host accepts approval contract 5 (rule 256), standing authorization plus host-verified
+  CI GREEN on the exact SHA is sufficient for a routine deploy. Where the host accepts contract 3, the owner signs
+  locally (`scripts/release-approval-sign.sh`, owner only) and the operator submits it (`submit-approval`). The host
+  always re-verifies the exact SHA and the target's CI (`.cursor/rules/236-direct-signed-release-approval.mdc`).
 
 ## Developer toolchain (rule 234)
 

@@ -127,18 +127,17 @@ after you open a file it covers. When you plan work in a domain before opening a
   first deploy on a new host needs explicit owner approval and a closed readiness checklist
   (`docs/runbooks/production-host-identity.md` §6). Biznet's first deploy ran on 2026-11-04 (deploy `20261104-151042`,
   commit `6f22beb7`); later deploys follow §6b under the owner's current release governance. Rule 229: the runner
-  deploys only the exact commit that a release approval record merged on the base names
-  (`deploy/release-approvals/<id>.approval`, recording the owner's written approval of that full SHA) and never
-  substitutes the base-branch tip; anything else is `DEPLOYMENT=DENIED`. Rule 236: where the host accepts approval
-  contract 3, the owner-signed record is submitted to the host (`submit-approval`) instead of merged — no approval PR —
-  and the host verifies the target's CI itself. A deploy is complete only
+  deploys only the exact named commit and never substitutes the base-branch tip; anything else is `DEPLOYMENT=DENIED`.
+  Rule 236: where the host accepts approval contract 3, the owner-signed record is submitted to the host
+  (`submit-approval`) instead of merged — no approval PR — and the host verifies the target's CI itself.
+  Rule 256: where the host accepts approval contract 5, standing Owner authorization plus required CI GREEN on the
+  exact SHA is sufficient for a routine deploy; `deploy/release-approvals/` remains the contract-2 path. A deploy is complete only
   when its status file reports `exit=0` and its log reports `DEPLOY OK`, proven with `verify <deploy-id>` →
   `DEPLOY RUNNER OK` (never read `latest.status` raw); the SSH pipe may drop while the detached runner carries on. The
   runner takes the backup, pins the SHA and runs from an immutable snapshot, so never pre-pull or hand-edit the
   production tree. Rule 233: deploy and rollback run every artisan command as the runtime user, never application PHP
   as root, and never mutate `storage/` or `bootstrap/cache` by path as root. Rule 235: composer and npm run only as
-  the sandboxed build identity, and no account holds passwordless sudo. Rollback is `scripts/rollback-vps.sh <commit>` on the host: code only, never an automatic data
-  restore, and never delete a backup or the rollback database. After a permission change run `PermissionSeeder`, then
+  the sandboxed build identity, and no account holds passwordless sudo. Rollback is `scripts/rollback-vps.sh <commit>` on the host: code only, never an automatic data restore, and never delete a backup or the rollback database. After a permission change run `PermissionSeeder`, then
   `RoleSeeder`, then `permission:cache-reset`. Rebuild config caches as the runtime user. If you edit the environment
   file, re-assert `root:daengtisiams 0640`.
 - **CG-16 GO tags.** Annotated, named by the lowercase `go_tag` declared in `.sprint/current.yml` (ending `-go`),
@@ -181,8 +180,9 @@ after you open a file it covers. When you plan work in a domain before opening a
   sub-sprint, phase, workstream, milestone or acceptance gate ends with the cumulative progress report of rule 251
   (`docs/governance/mandatory-progress-reporting-policy.md`): twelve indicators counted against canonical registers,
   NOT MEASURABLE rather than an invented figure, the deadline status, and a percentage never overrides a NO-GO gate.
-- **CG-22 Owner decisions are never inferred.** Activation, pilot scope, approvals and production data changes need
-  an explicit owner decision, recorded in the sprint doc.
+- **CG-22 Owner decisions are never inferred.** Activation, pilot scope, exceptional approvals and production data
+  changes need an explicit owner decision, recorded in the sprint doc. Rule 256 standing authorization is the explicit
+  Owner decision for routine CI-GREEN merge and routine deploy.
 - **CG-23 Keep context small.** Follow the `limit-saver` skill: targeted `grep` or graphify before reading files, and
   never read all of `docs/`, `docs/sprints/`, `.cursor/rules/` or the archive. When `graphify-out/graph.json` exists,
   use `graphify query "<question>"`, `graphify path "<A>" "<B>"` or `graphify explain "<concept>"` before raw reads;
@@ -196,4 +196,4 @@ after you open a file it covers. When you plan work in a domain before opening a
   presence of every rule above. Two scanners fail CI on doc text: never write the literal environment-file name in
   rule or governance text (write "the environment file"), and a runbook line that names a forbidden command must
   carry this repository's `-- never` marker (`tests/Feature/Deploy/ProductionShellCommandGuardTest.php`).
-- **CG-25 Owner-only digital internal approval (rule 255, `docs/governance/owner-only-digital-approval-and-simplified-governance-policy.md`).** The Owner is the sole formal internal project approval authority. Approvals are digital, once, evidence-first. Non-Owner staff provide attributable evidence, not co-signatures. Does not remove legally required patient or clinical signatures, application RBAC, inventory or financial maker-checker, or rules 221/236/252.
+- **CG-25 Simple development and continuous deployment (rule 256, `docs/governance/simple-development-continuous-deployment-policy.md`).** Default workflow: Owner request, implement, test, CI GREEN, merge, automatic production deploy, automated verification. Standing Owner authorization covers routine merge and deploy when CI is genuinely GREEN. Owner-only digital approval (rule 255) remains: digital, once, evidence-first, no non-Owner co-signatures. Does not remove legally required patient or clinical signatures, application RBAC, inventory or financial maker-checker, or rules 221/252.

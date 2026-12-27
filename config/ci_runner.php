@@ -1668,6 +1668,7 @@ return [
         // pays for 659K tokens again. Selected by the `Devflow` token;
         // declared so a rename cannot drop it.
         'tests/Feature/Foundation/DevflowAiInstructionSystemTest.php',
+        'tests/Feature/Foundation/FoundationGovernanceSimpleDevelopmentCicdTest.php',
 
         // CICD-GOVERNANCE-EVALUATION-MEMO-1 — one governance evaluation computes
         // each enterprise gate (ENT-5..ENT-16) once. The gates re-verify their
@@ -2313,6 +2314,7 @@ return [
         // Selected by the `DeployHarden` token in BOTH critical variants;
         // declared so it stays enforced.
         'tests/Feature/Deploy/DeployHardenDirectApprovalTest.php',
+        'tests/Feature/Deploy/DeployHardenStandingAuthorizationTest.php',
         // DMS-SPN4-READY-PILOT-1 G6 / R6-B6 (owner decisions D-Q6, D-Q7; findings
         // N-5, N-9): a restore never makes the application login role a database
         // owner, and the restore drill runs every database operation through the
@@ -2561,6 +2563,7 @@ return [
         // DEV-AI-CLAUDE-MEMORY-OPTIMIZATION-1 — the AI instruction-system contract in the
         // always-on NSF-R012 quality gate (the only gate an instructions-only change reaches).
         'AI instruction system contract',
+        'Rule 256 simple development CI contract',
 
         // DMS-POSTMIGRATION-PR-INTEGRATION-1 — `npm run test:js | tee` runs the
         // scanner agent's security suite (the only tests that prove an untrusted

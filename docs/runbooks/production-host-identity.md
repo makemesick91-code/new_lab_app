@@ -512,7 +512,7 @@ was re-provisioned with `submit-approval` (rule 236 §3). No approval branch, co
    `ssh daengtisiams-biznet-prod 'cat > ~/operator.pub' < <operator public key>` then
    `ssh -t daengtisiams-biznet-prod 'cd /var/www/asia-dental-lab-v2 && sudo bash scripts/provision-deploy-identities.sh --operator --operator-user <operator> --operator-key ~/operator.pub && sudo bash scripts/provision-deploy-identities.sh --operator --operator-user <operator> --operator-key ~/operator.pub --apply && rm -f ~/operator.pub'`.
    Then (no password): `ssh daengtisiams-biznet-deploy sudo-policy-check` → `DEPLOY_OPERATOR_ENTRYPOINT=CURRENT`,
-   `SUDO_POLICY=LEAST_PRIVILEGE`; `ssh daengtisiams-biznet-deploy trust-check` → `APPROVAL_CONTRACTS=2 3`,
+   `SUDO_POLICY=LEAST_PRIVILEGE`; `ssh daengtisiams-biznet-deploy trust-check` → `APPROVAL_CONTRACTS=2 3 5`,
    `APPROVAL_STORE=ABSENT|OK`, `RELEASE GUARD TRUST: READY`. The first contract-3 approval is proven with
    `check-approval` (step 4) before any contract-3 deploy.
 

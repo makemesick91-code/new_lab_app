@@ -3,12 +3,12 @@
 **Rule:** 255
 **Identifier:** DMS-GOV-ODAS-255
 **Title:** OWNER-ONLY DIGITAL APPROVAL AND SIMPLIFIED GOVERNANCE POLICY (ODAS)
-**Status:** ACTIVE (local adoption 2026-12-20 WITA; not a production, merge, or activation authorization)
+**Status:** PARTIALLY SUPERSEDED by Rule 256 where administrative gates conflict. Owner-only digital authority remains ACTIVE.
 **Authority:** DaengtisiaMS Owner mandate, 2026-12-20 — "OWNER ONLY — DIGITAL ONLY — APPROVAL ONCE — EVIDENCE FIRST."
 **Canonical mirrors:** `.cursor/rules/255-owner-only-digital-approval.mdc`, `.cursor/rules/daengtisiams-governance.mdc`
 **Template:** `docs/governance/digital-owner-approval-template.md`
 
-This document is the single canonical policy for internal DaengtisiaMS project approval after 2026-12-20.
+Rule 256 (`docs/governance/simple-development-continuous-deployment-policy.md`) is the canonical development, merge, and routine deploy workflow after 2026-12-27. This document remains the Owner-only digital approval record. Conflicting repeated packets, later exact-hash ceremonies, and per-release routine signing are superseded by Rule 256.
 Historical packs, templates and sprint records remain evidence. They do not reintroduce superseded
 administrative co-signatures.
 
