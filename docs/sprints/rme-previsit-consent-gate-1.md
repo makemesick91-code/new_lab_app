@@ -126,8 +126,8 @@ The planned tokens `RmeRegistrationConsent` / `PrevisitConsent` are not used.
 | 5 | Security review | OPEN | PR-A reviewed (three independent read-only rounds); PR-B…D pending |
 | 6 | CI PASS | OPEN | none on a candidate SHA yet |
 | 7 | Approved deployment | NOT AUTHORISED | Deploy may complete with the gate remaining OFF / `INACTIVE`. Steps 8–10 remain later. Roster, SOP storage, CA-6, K1–K10, AP2, SIM221, and formal UAT are not deploy prerequisites |
-| 8 | Authorised UAT | NOT AUTHORISED | §6 |
-| 9 | Feature activation | BLOCKED | OD-PVC-2 wording, steps 3–8. Emergency SOP remains required before real-patient processing, not as a technical-activation blocker |
+| 8 | Authorised UAT | NOT AUTHORISED | §6. After Rule 256's manual-UAT amendment is EFFECTIVE, step 8 is optional manual UAT and does not block technical activation. AP-3 is automated verification. Unperformed manual UAT is `OPTIONAL / NOT RUN`, never PASS |
+| 9 | Feature activation | BLOCKED | OD-PVC-2 wording, automated AP-3, and remaining technical activation prerequisites. Manual UAT is optional. Emergency SOP remains required before real-patient processing, not as a technical-activation blocker |
 | 10 | Owner acceptance | OPEN | — |
 
 **Progress: 2/10.** Steps 1–2 rest on a declared approval whose physical signature was not inspected.
@@ -140,10 +140,13 @@ Remaining: 8 authorised UAT, 9 activation, 10 Owner acceptance. A GO tag for tha
 
 ## 6. UAT acceptance criteria
 
-Production UAT only after its own authorisation; dedicated, clearly marked test identities (rule 221); never a real
-patient's record; never presented as operational proof (CG-13). Per item: step, expected result, actual result,
-evidence (screenshot with identity masked, consent number, visit number, WITA time), tester account (role), verdict.
-**NOT RUN is never PASS.**
+These U1–U13 rows remain the substantive functional criteria for General Consent R2. After Rule 256's manual-UAT
+amendment is EFFECTIVE, AP-3 is required automated functional and regression verification of those criteria. Valid
+isolated U1–U13 technical results may be reused after applicability and coverage verification. Manual human UAT is
+OPTIONAL and does not block technical activation. If manual UAT is performed: dedicated, clearly marked test identities
+(rule 221); never a real patient's record; never presented as operational proof (CG-13). Per item: step, expected
+result, actual result, evidence, tester account (role), verdict. If manual UAT has not been performed, record
+`MANUAL UAT: OPTIONAL / NOT RUN`. **NOT RUN is never PASS.**
 
 | # | Step | Expected |
 |---|---|---|

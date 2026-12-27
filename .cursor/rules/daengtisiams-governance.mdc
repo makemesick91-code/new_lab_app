@@ -27,6 +27,11 @@ required CI on the exact SHA is genuinely GREEN. Do not request a new approval f
 standing-scope acts. Exceptional authorization remains for destructive or irreversible
 changes, R6-D production mutation, consent activation, Pilot GO, and real-patient processing.
 
+Manual human UAT is OPTIONAL by default. It does not block routine development, testing,
+CI, merge, deployment, or technical feature activation when applicable automated tests
+and essential safety requirements are satisfied. Unperformed manual UAT is recorded
+`MANUAL UAT: OPTIONAL / NOT RUN` and is never recorded as PASS.
+
 ## Owner-only digital internal approval
 
 - Owner is the sole formal **internal project** approval authority.

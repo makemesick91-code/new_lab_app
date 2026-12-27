@@ -77,5 +77,5 @@ development-resumption record, and the "synthetic data belongs in tests" clause 
 20. **Sunu-pilot SIM221 only (NOT EFFECTIVE until dedicated publication, required CI, independent review, and a later exact-SHA Owner merge approval).** A consolidated IT-led technical SIM221 run for SPN4
     may use suitable isolated IT test equipment instead of a dedicated physical tablet solely for that SIM221 run,
     provided equivalent isolation and security are established. Operational clinic devices remain frozen. Dedicated
-    test devices remain required for other device testing, K2–K5 competency, and UAT. This clause does not authorize
-    production access, activation, formal UAT, or SIM221 execution.
+    test devices remain required for other device testing, K2–K5 competency, and any optional manual UAT that is actually performed. Manual human UAT is OPTIONAL by default under rule 256. This clause does not authorize
+    production access, activation, or SIM221 execution.

@@ -90,6 +90,7 @@ Before finalizing work:
 - Standing Owner authorization covers routine merge and routine deploy when required CI on the exact SHA is genuinely GREEN.
 - Owner-only digital approval (rule 255) remains. Do not request non-Owner administrative signatures.
 - Does not remove patient/clinical signatures, RBAC, inventory/financial maker-checker, or rules 221/252.
+- Manual UAT optional. AP-3 is required automated functional and regression verification. Unperformed manual UAT is `OPTIONAL / NOT RUN`, never PASS.
 - Exceptional Owner authorization remains for destructive or irreversible changes, R6-D production mutation, consent activation, and Pilot GO.
 
 ## Deployment security (rule 233)
