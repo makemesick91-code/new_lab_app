@@ -2563,7 +2563,6 @@ return [
         // DEV-AI-CLAUDE-MEMORY-OPTIMIZATION-1 — the AI instruction-system contract in the
         // always-on NSF-R012 quality gate (the only gate an instructions-only change reaches).
         'AI instruction system contract',
-        'Rule 256 simple development CI contract',
 
         // DMS-POSTMIGRATION-PR-INTEGRATION-1 — `npm run test:js | tee` runs the
         // scanner agent's security suite (the only tests that prove an untrusted

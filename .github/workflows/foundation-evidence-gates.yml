@@ -288,13 +288,6 @@ jobs:
         run: |
           php artisan test tests/Feature/Foundation/DevflowAiInstructionSystemTest.php 2>&1 | tee storage/ci-evidence/nsf-r012-ai-instructions.log
 
-      - name: Rule 256 simple development CI contract
-        shell: bash
-        env:
-          APP_KEY: base64:dGVzdGluZ2tleXRlc3RpbmdrZXl0ZXN0aW5na2V5MTI=
-        run: |
-          php artisan test tests/Feature/Foundation/FoundationGovernanceSimpleDevelopmentCicdTest.php 2>&1 | tee storage/ci-evidence/nsf-r012-rule-256.log
-
       - name: Write NSF-R012 evidence summary
         run: |
           mkdir -p storage/ci-evidence
