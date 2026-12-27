@@ -574,3 +574,26 @@ it('L-5: rejects a routine signature with unbalanced argument text', function ()
     $unclosed = ['iar0' => ['objects' => ['FUNCTION' => [2 => 'public.calc(integer, (text)']]]];
     expect(r6clLint(r6clFile(['GRANT EXECUTE ON FUNCTION public.calc(integer, (text) TO "syn_runtime"']), 'F', $unclosed))->not->toBe([]);
 });
+
+it('row 16 amendment: F may REVOKE CREATE ON DATABASE from the runtime, and T restores that IAR-0 grant', function () {
+    expect(r6clLint(r6clFile(array_merge(r6clForwardBody(), ['REVOKE CREATE ON DATABASE "syn_app" FROM "syn_runtime"']), 'F'), 'F'))->toBe([])
+        ->and(r6clLint(r6clFile(array_merge(r6clForwardBody(), ['REVOKE CREATE ON DATABASE "syn_app" FROM "syn_runtime"']), 'F-held'), 'F-held'))->toBe([])
+        ->and(r6clLint(r6clFile(array_merge(r6clInverseBody(), ['GRANT CREATE ON DATABASE "syn_app" TO "syn_runtime"']), 'T'), 'T'))->toBe([])
+        ->and(r6clLint(r6clFile(array_merge(r6clInverseBody(), ['GRANT CREATE ON DATABASE "syn_app" TO "syn_runtime"']), 'T-held'), 'T-held'))->toBe([]);
+});
+
+it('row 16 amendment: rejects CREATE ON DATABASE forms outside the runtime revoke/restore pair', function (string $statement, string $variant) {
+    $body = $variant === 'T' || $variant === 'T-held' ? r6clInverseBody() : r6clForwardBody();
+    expect(r6clLint(r6clFile(array_merge($body, [$statement]), $variant), $variant))->not->toBe([]);
+})->with([
+    'GRANT CREATE in F' => ['GRANT CREATE ON DATABASE "syn_app" TO "syn_runtime"', 'F'],
+    'REVOKE CREATE from PUBLIC in F' => ['REVOKE CREATE ON DATABASE "syn_app" FROM PUBLIC', 'F'],
+    'REVOKE CREATE from owner in F' => ['REVOKE CREATE ON DATABASE "syn_app" FROM "syn_owner"', 'F'],
+    'REVOKE CREATE from migrator in F' => ['REVOKE CREATE ON DATABASE "syn_app" FROM "syn_migrator"', 'F'],
+    'REVOKE CREATE from runtime in T' => ['REVOKE CREATE ON DATABASE "syn_app" FROM "syn_runtime"', 'T'],
+    'GRANT CREATE to PUBLIC in T' => ['GRANT CREATE ON DATABASE "syn_app" TO PUBLIC', 'T'],
+    'GRANT CREATE to owner in T' => ['GRANT CREATE ON DATABASE "syn_app" TO "syn_owner"', 'T'],
+    'GRANT CREATE to runtime on unknown database' => ['GRANT CREATE ON DATABASE "syn_ghost" TO "syn_runtime"', 'T'],
+    'mixed CREATE and CONNECT' => ['REVOKE CREATE, CONNECT ON DATABASE "syn_app" FROM "syn_runtime"', 'F'],
+    'GRANT CREATE in F-held' => ['GRANT CREATE ON DATABASE "syn_app" TO "syn_runtime"', 'F-held'],
+]);
