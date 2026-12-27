@@ -9,6 +9,7 @@ alwaysApply: true
 Canonical document: `docs/governance/simple-development-continuous-deployment-policy.md`.
 Supersession matrix: `docs/governance/rule-256-supersession-matrix.md`.
 Owner directive record: `docs/governance/sdcd-256-owner-directive-20261227.md`.
+Manual-UAT amendment: `docs/governance/sdcd-256-manual-uat-optional-owner-directive-20261227.md`.
 Always-loaded pointer: CLAUDE.md CG-25. Agent umbrella: `.cursor/rules/daengtisiams-governance.mdc`.
 
 1. **Default workflow.** Owner request → implement → test and fix → CI GREEN → merge → automatic production deployment of a runtime change → automated production verification.
@@ -19,5 +20,6 @@ Always-loaded pointer: CLAUDE.md CG-25. Agent umbrella: `.cursor/rules/daengtisi
 6. **Exceptional authorization.** Separate Owner decision for destructive or irreversible database operations, R6-D production mutation, consent activation, Pilot GO, real-patient processing, and first deploy on a new host.
 7. **Never remove.** Patient/guardian signatures; PTM countersignature; BranchContext; RBAC; ledger; billing integrity; rules 221, 245, 252; exact-SHA; backup; fail-closed consent.
 8. **Supersession.** Conflicting ODAS, Lean P0, Production First, R6-C/R6-D administrative gates, per-release routine signing, and blocking independent-review ceremonies are superseded as classified in the matrix. Preserve history. Do not mark incomplete work PASS.
-9. **Consent R2 and Sunu.** After effectiveness, follow this workflow. Activation and Pilot GO remain exceptional. Unperformed UAT/SIM221/AP2 stays NOT RUN.
-10. **Effectiveness.** EFFECTIVE upon merge of the published SHA after required CI GREEN. No second exact-hash ceremony.
+9. **Consent R2 and Sunu.** After effectiveness, follow this workflow. Activation and Pilot GO remain exceptional. Unperformed SIM221/AP2 stays NOT RUN.
+10. **Manual UAT.** Manual human UAT is OPTIONAL by default. It must not block routine development, testing, CI, merge, deployment, or technical feature activation when applicable automated tests and essential safety requirements are satisfied. AP-3 is required automated functional and regression verification. If manual UAT has not been performed, record `MANUAL UAT: OPTIONAL / NOT RUN`. Never falsely record unperformed manual UAT as PASS. Human-only checks independently required for clinical safety, actual patient consent, legal compliance, or real-patient pilot authorization remain.
+11. **Effectiveness.** EFFECTIVE upon merge of the published SHA after required CI GREEN. No second exact-hash ceremony. The 2026-12-27 manual-UAT amendment uses the same mechanism.

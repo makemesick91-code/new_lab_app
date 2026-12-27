@@ -38,3 +38,27 @@ it('declares standing approval contract 5 beside contracts 2 and 3', function ()
         ->and($guard)->toContain('DMS_RELEASE_APPROVAL_STANDING_CONTRACT=5')
         ->and($guard)->toContain('contract 5');
 });
+
+it('makes manual UAT optional and binds AP-3 to automated verification', function () {
+    $policy = (string) file_get_contents(base_path('docs/governance/simple-development-continuous-deployment-policy.md'));
+    $matrix = (string) file_get_contents(base_path('docs/governance/rule-256-supersession-matrix.md'));
+    $rule = (string) file_get_contents(base_path('.cursor/rules/256-simple-development-continuous-deployment.mdc'));
+    $runbook = (string) file_get_contents(base_path('docs/runbooks/rme-previsit-consent-gate-activation-runbook.md'));
+    $rule252 = (string) file_get_contents(base_path('.cursor/rules/252-rme-previsit-general-consent-gate.mdc'));
+    $directive = (string) file_get_contents(base_path('docs/governance/sdcd-256-manual-uat-optional-owner-directive-20261227.md'));
+
+    expect($policy)->toContain('Manual human UAT is OPTIONAL by default')
+        ->and($policy)->toContain('MANUAL UAT: OPTIONAL / NOT RUN')
+        ->and($policy)->toContain('Never falsely record unperformed manual UAT as PASS')
+        ->and($policy)->toContain('required automated functional and regression verification')
+        ->and($matrix)->toContain('Manual human UAT')
+        ->and($matrix)->toContain('OPTIONAL / NOT RUN')
+        ->and($rule)->toContain('Manual human UAT is OPTIONAL')
+        ->and($runbook)->toContain('Required automated functional and regression verification')
+        ->and($runbook)->toContain('MANUAL UAT: OPTIONAL / NOT RUN')
+        ->and($runbook)->not->toContain('| AP-3 | UAT U1–U13 PASS')
+        ->and($rule252)->toContain('automated functional and regression verification')
+        ->and($rule252)->not->toContain('UAT passed with dedicated test identities')
+        ->and($directive)->toContain('SDCD-256-MANUAL-UAT-OPTIONAL-20261227')
+        ->and($directive)->toContain('Decision: APPROVED');
+});

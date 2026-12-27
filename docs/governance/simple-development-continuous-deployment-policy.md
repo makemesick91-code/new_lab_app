@@ -3,8 +3,8 @@
 **Rule:** 256
 **Identifier:** DMS-GOV-SDCD-256
 **Title:** SIMPLE DEVELOPMENT AND CONTINUOUS DEPLOYMENT
-**Status:** CANDIDATE until this document is published, required CI is GREEN on the exact SHA, and that SHA is merged to the canonical base. After that merge, this Owner directive makes Rule 256 EFFECTIVE. No second exact-hash ceremony.
-**Authority:** DaengtisiaMS Owner directive, 2026-12-27 WITA — "OWNER DIRECTIVE — COMPLETE GOVERNANCE REFORM". Standing authorization for routine merge and production deployment when applicable CI checks are genuinely GREEN.
+**Status:** EFFECTIVE after merge of the published Rule 256 SHA. This amendment is CANDIDATE until it is published, required CI is GREEN on the exact SHA, and that SHA is merged to the canonical base. After that merge, this Owner directive makes the amendment EFFECTIVE. No second exact-hash ceremony.
+**Authority:** DaengtisiaMS Owner directive, 2026-12-27 WITA — "OWNER DIRECTIVE — COMPLETE GOVERNANCE REFORM", amended by "OWNER DIRECTIVE — MAKE MANUAL UAT OPTIONAL" (`docs/governance/sdcd-256-manual-uat-optional-owner-directive-20261227.md`). Standing authorization for routine merge and production deployment when applicable CI checks are genuinely GREEN.
 **Canonical mirrors:** `.cursor/rules/256-simple-development-continuous-deployment.mdc`, `.cursor/rules/daengtisiams-governance.mdc`, `CLAUDE.md` CG-25, `AGENTS.md`.
 
 This document is the single canonical replacement for conflicting administrative gate frameworks. Historical packs, R6-C/R6-D records, ODAS records, Production First records, and sprint evidence remain evidence. They do not reintroduce superseded administrative gates.
@@ -118,7 +118,10 @@ Still required, because they are safety, legal, or clinical controls rather than
 
 - Rule 252 fail-closed consent remains ON until a separate Owner activation;
 - wording identity of Commit D / General Consent R2 remains unchanged unless the Owner authorizes a wording change;
-- UAT, SIM221, AP2 operational facts, emergency SOP, and competency evidence remain evidence items; unperformed items stay NOT RUN;
+- AP-3 is required automated functional and regression verification of the substantive U1–U13 criteria; valid isolated U1–U13 technical results may be reused after applicability and coverage verification;
+- manual human UAT is OPTIONAL by default and does not block technical feature activation when automated tests and essential safety requirements are satisfied;
+- if manual UAT has not been performed, record `MANUAL UAT: OPTIONAL / NOT RUN`; never falsely record unperformed manual UAT as PASS;
+- SIM221, AP2 operational facts, emergency SOP, competency evidence, actual patient or guardian consent, and legal compliance remain independently required for real-patient pilot authorization; unperformed items stay NOT RUN;
 - Pilot GO and real-patient processing remain exceptional Owner decisions;
 - activation is not deploy, and deploy is not Pilot GO.
 
@@ -133,3 +136,27 @@ Cursor, Claude Code, Codex, and ChatGPT follow this same canonical policy. Do no
 This Owner directive authorizes publication, required CI, merge on genuine GREEN, and effectiveness of Rule 256 upon merge of the published SHA. Independent review is not a blocking gate. A later exact-hash Owner message is not required.
 
 Until that merge, current canonical governance remains binding.
+
+The 2026-12-27 manual-UAT amendment uses the same mechanism: publication, required CI GREEN, merge, effectiveness upon merge. Until that merge, the pre-amendment Rule 256 text remains binding.
+
+## K. Manual UAT
+
+Manual human UAT is OPTIONAL by default.
+
+Manual UAT must not block routine development, testing, CI, merge, deployment, or technical feature activation when applicable automated tests and essential safety requirements are satisfied.
+
+AP-3 replaces mandatory manual UAT acceptance with required automated functional and regression verification.
+
+If manual UAT has not been performed, record:
+
+`MANUAL UAT: OPTIONAL / NOT RUN`
+
+Never falsely record unperformed manual UAT as PASS.
+
+For General Consent R2, reuse valid isolated U1–U13 technical results, subject to applicability and coverage verification against the release SHA.
+
+Retain any specific human-only verification that is independently required for clinical safety, actual patient consent, legal compliance, or real-patient pilot authorization.
+
+Remove contradictory mandatory manual UAT clauses from applicable governance and activation contracts through this amendment. Do not introduce replacement administrative gates or repetitive approval ceremonies.
+
+Preserve automated security, privacy, functional, authorization, data-integrity, and regression tests. Preserve separate activation and real-patient authorization boundaries.

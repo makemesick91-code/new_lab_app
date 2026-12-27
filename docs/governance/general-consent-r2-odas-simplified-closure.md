@@ -17,14 +17,14 @@ H7G six PDFs (52 pages) are **historical preparation**. Do not rebuild another l
 
 B3 / OD-PVC-2 wording **may progress without AP2**.
 AP2 **may progress without** B3 wet supplements.
-Technical feature activation requires wording, UAT, Rule 236 release, R6-D, AP-11/AP-12, and Rule 252
-fail-closed controls before AP-10. AP-10 is the separate Owner activation decision and is not a prerequisite
+Technical feature activation requires wording, automated AP-3 verification, Rule 236 release, R6-D, AP-11/AP-12, and Rule 252
+fail-closed controls before AP-10. Manual human UAT is optional and is not a technical-activation blocker. AP-10 is the separate Owner activation decision and is not a prerequisite
 for itself. Activation execution follows AP-10. Technical activation does not authorize processing real patients.
 AP2 Owner approval, if still required, is a Pilot GO / real-patient readiness act, not a deploy act.
 Real-patient processing and Pilot GO still require the emergency SOP effective, SIM221, K1–K10, R6-C2, Gate A,
 Path B, G12/G13, and a separate Owner Pilot GO decision.
 
-**Rule 256.** After Rule 256 is EFFECTIVE, General Consent R2 follows `docs/governance/simple-development-continuous-deployment-policy.md`. Rule 252 fail-closed consent, wording identity, UAT/SIM221/AP2 evidence, activation, and Pilot GO remain. Unperformed items stay NOT RUN. This note is not activation and not Pilot GO. The Sunu Lean P0 overlay remains a historical NOT EFFECTIVE instrument; Rule 256 supersedes its conflicting routine administrative gates.
+**Rule 256.** After Rule 256 is EFFECTIVE, General Consent R2 follows `docs/governance/simple-development-continuous-deployment-policy.md`. Rule 252 fail-closed consent, wording identity, automated AP-3 verification, SIM221/AP2 evidence, activation, and Pilot GO remain. Manual human UAT is OPTIONAL by default. Unperformed manual UAT is `OPTIONAL / NOT RUN` and is never PASS. Unperformed SIM221/AP2 stay NOT RUN. This note is not activation and not Pilot GO. The Sunu Lean P0 overlay remains a historical NOT EFFECTIVE instrument; Rule 256 supersedes its conflicting routine administrative gates.
 
 ## Recorded Owner decision (ODAS-255-CONSENT-R2-20261220)
 
@@ -56,7 +56,7 @@ merge PR #774 into the Consent branch. See `docs/governance/rule-255-cg01-equiva
 | 5 | Documentation-only Commit E (`wording_status` record as required by 68kv §1.4 step 4) | **PUBLISHED** on PR #773 `4ef4fe643033c65cc0c4f29aa4b89b3c04c00c31` (docs-only; D ancestor preserved). Independent `COMMIT_E_DELTA_*` **pending** | `OD-PVC-2-COMMIT-E-CONSOLIDATED-R3`; implementing session must not self-certify |
 | 6 | PR #773 merge readiness + post-merge verification | **HOLD** | R3 conditional: this closure merged; Commit E independent PASS; required CI on exact E SHA; branch protection |
 | 7 | AP2 digital readiness (below) | NOT MET | evidence collection, not wet signatures. AP2 is not a deploy prerequisite |
-| 8 | Formal UAT U1–U13 (rule 221 test identities) | NOT RUN | separate Owner UAT authorization |
+| 8 | Formal manual UAT U1–U13 (rule 221 test identities) | OPTIONAL / NOT RUN | optional; AP-3 is automated verification. Isolated technical U1–U13 results may be reused after coverage verification |
 | 9 | Rule 236 release of the merged SHA | NOT AUTHORIZED | Owner cryptographic/local signed release |
 | 10 | R6-D | BLOCKED / NOT AUTHORIZED | separate Owner act |
 | 11 | Owner activation authorization (AP-10) | NOT AUTHORIZED | after pre-authorization technical prerequisites AP-1, AP-3, AP-4, AP-5, AP-6, AP-7, AP-8, AP-9, AP-11 and AP-12 substantive; AP-10 is not a prerequisite for itself; activation execution follows AP-10; AP-2 remains a real-patient / Pilot GO control |
@@ -94,7 +94,7 @@ Canonical four-branch AP2 and staff-observed SIM221 above remain binding until t
 9. Legal retention amendment remains a factual record only.
 10. One consolidated Sunu AP2 readiness confirmation and one Owner DIGITAL OWNER APPROVAL after the facts exist. Not effective if gaps remain.
 
-Formal UAT successor, also NOT EFFECTIVE until the same publication path (publication, required CI, independent review, and later exact-SHA Owner merge approval): one integrated IT-led execution covering every substantive U1–U13 criterion, with relevant user representatives. Status remains NOT RUN. Automated tests are not human acceptance. Canonical step 8 and runbook AP-3 remain binding until that merge.
+Formal UAT successor, also NOT EFFECTIVE: historical unpublished successor. After Rule 256's manual-UAT amendment is EFFECTIVE, mandatory manual UAT is not restored. Canonical AP-3 is automated verification. Manual UAT status remains OPTIONAL / NOT RUN unless actually performed.
 
 ## Unpublished Sunu successor notes for remaining amendments (NOT EFFECTIVE)
 

@@ -105,7 +105,7 @@ This is an amendment. It is not a restatement of already-effective law. Publicat
 - Exact-SHA `workflow_dispatch`; PR CI is not release evidence
 - CG-16: never move, recreate, or delete an existing GO tag; this overlay receives no GO tag of its own
 - Rule 252 fail-closed; first activation rollback is flag OFF + `SUSPENDED`; never return to `INACTIVE`
-- AP-3 UAT U1–U13; NOT RUN is never PASS; Rule 221 dedicated devices
+- AP-3 automated functional and regression verification of U1–U13; manual UAT optional; NOT RUN is never PASS; Rule 221 dedicated devices if optional manual UAT is performed. This overlay remains NOT EFFECTIVE.
 - AP-11 / AP-12 / R6-D before technical activation
 - AP-2 and emergency SOP before real-patient operation
 - R6-C2 before Pilot GO; never waived
