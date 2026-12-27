@@ -343,6 +343,37 @@ final class R6cLintL
             return;
         }
 
+        // Row 16 CREATE amendment: only the runtime revoke in F and the IAR-0
+        // restore GRANT in T. PUBLIC, other roles, GRANT in F, REVOKE in T, and
+        // mixed CREATE lists stay rejected.
+        if (preg_match('/\A(GRANT|REVOKE) CREATE ON DATABASE ('.$name.') (TO|FROM) (PUBLIC|'.$name.')\z/', $s, $m) === 1) {
+            $runtime = $this->context['roles']['runtime'];
+            $database = self::unquote($m[2]);
+            $grantee = self::unquote($m[4]);
+            if (! in_array($database, $this->context['iar0']['databases'], true)) {
+                $this->fail($n, 'row 16', 'the database is not named in IAR-0');
+
+                return;
+            }
+            if ($grantee !== $runtime) {
+                $this->fail($n, 'row 16', 'CREATE ON DATABASE is allowed only for the runtime role');
+
+                return;
+            }
+            if (! $inverse && ($m[1] !== 'REVOKE' || $m[3] !== 'FROM')) {
+                $this->fail($n, 'row 16', 'in F, CREATE ON DATABASE may only be revoked from the runtime');
+
+                return;
+            }
+            if ($inverse && ($m[1] !== 'GRANT' || $m[3] !== 'TO')) {
+                $this->fail($n, 'row 16', 'in T, CREATE ON DATABASE may only be restored to the runtime');
+
+                return;
+            }
+
+            return;
+        }
+
         // Row 16.
         if (preg_match('/\A(GRANT|REVOKE) ((?:CONNECT|TEMPORARY)(?:, (?:CONNECT|TEMPORARY))?) ON DATABASE ('.$name.') (TO|FROM) (PUBLIC|'.$name.')\z/', $s, $m) === 1) {
             if (($m[1] === 'GRANT') !== ($m[4] === 'TO')) {
